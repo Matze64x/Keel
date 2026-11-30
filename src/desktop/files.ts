@@ -12,7 +12,7 @@ function shareable(text: string, fileName: string, type: string): File | null {
 
 /**
  * Gives the file to the user: on touch devices via the share sheet ("Save to Files" on iOS),
- * elsewhere as a download. Returns false if the user cancelled the share sheet.
+ * elsewhere as a download. Returns false if the user canceled the share sheet.
  * Must be called directly from a click handler (browsers require a user action for both).
  * `type`: the file's media type, default 'application/json'.
  */

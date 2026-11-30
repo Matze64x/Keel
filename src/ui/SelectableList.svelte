@@ -60,7 +60,7 @@
 		cards?: boolean;
 		/** What opens a row: a click or tap, or a double click (a tap on a touch screen, where a double tap is no gesture) */
 		open?: 'click' | 'double-click';
-		/** A bar on the left of the selected row (accent while the list has the focus, else grey); false: only its background */
+		/** A bar on the left of the selected row (accent while the list has the focus, else gray); false: only its background */
 		selectionBar?: boolean;
 		/** Where the visible part of the page starts, in pixels from the top of the screen (below a sticky header); default: below the page's first `<header>` */
 		topInset?: () => number;
@@ -367,7 +367,7 @@
 	.bar .option.selected {
 		box-shadow: inset 3px 0 0 var(--accent);
 	}
-	/* a grey bar: the keys don't go to the list right now */
+	/* a gray bar: the keys don't go to the list right now */
 	.list.bar:not(:focus) .option.selected {
 		box-shadow: inset 3px 0 0 var(--control-border);
 	}

@@ -278,7 +278,7 @@ test.describe('dialogs', () => {
 		await expect(page.getByLabel('New note')).toBeVisible();
 	});
 
-	test('a cancelled dialog changes nothing', async ({ page }) => {
+	test('a canceled dialog changes nothing', async ({ page }) => {
 		await onFake(page, 'fake.dialogPath = null');
 		await page.getByRole('button', { name: 'Import…' }).click();
 		await page.getByRole('button', { name: 'Export' }).click();

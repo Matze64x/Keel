@@ -191,7 +191,7 @@ const path = await files.chooseFileToSave('Back up to', settings.backupPath ?? (
   (`{ path, portable }`), `onWindowClose(beforeClose)` (waits for it at most 5 s, then closes),
   `fileNameOf(path)`. Failures are `Error`s with Tauri's message.
 - Browser: `saveFile(text, fileName, type?)` hands a file to the user: the share sheet on touch
-  screens ("Save to Files" on iOS), else a download; false if the share sheet was cancelled. Call it
+  screens ("Save to Files" on iOS), else a download; false if the share sheet was canceled. Call it
   right from the click (no await before it). `requestPersistentStorage()` asks the browser not to
   evict the data.
 

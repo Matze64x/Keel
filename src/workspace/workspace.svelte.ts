@@ -216,7 +216,7 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 		return { ...source, ok: true, plan: this.#format.planImport(source.from, result.data), warnings: result.warnings };
 	}
 
-	/** Desktop app: lets the user pick a file and plans importing it. Null if cancelled. */
+	/** Desktop app: lets the user pick a file and plans importing it. Null if canceled. */
 	async chooseImport(): Promise<ImportCandidate<D, Plan> | null> {
 		const path = await this.#options.files.chooseExistingFile(`Import a ${this.#options.files.fileTypeName}`);
 		return path ? this.planImport(fileNameOf(path), await readFile(path)) : null;
@@ -239,7 +239,7 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	/**
 	 * Hands the working copy to the user as a file: in the browser as a download or via the share
 	 * sheet (it must start right from the click: browsers block it after an await), in the desktop
-	 * app saved where the user chooses. Returns false if cancelled.
+	 * app saved where the user chooses. Returns false if canceled.
 	 */
 	async exportFile(): Promise<boolean> {
 		const handedOut = this.#current.working;

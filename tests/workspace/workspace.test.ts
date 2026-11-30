@@ -1,4 +1,4 @@
-/** keel/workspace's behaviour: editing and undo, import, unreadable data, other tabs, sync's bases. */
+/** keel/workspace's behavior: editing and undo, import, unreadable data, other tabs, sync's bases. */
 import { describe, expect, it } from 'vitest';
 import { addNote, hashText, setTitle, type NotesData } from '../../demo/src/notes';
 import { format } from '../../demo/src/workspace.svelte';

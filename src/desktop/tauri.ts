@@ -43,7 +43,7 @@ export class DesktopFiles {
 		this.#filters = [{ name: fileTypeName, extensions: [extension] }];
 	}
 
-	/** Lets the user pick an existing file of the app. Returns its path, or null if cancelled. */
+	/** Lets the user pick an existing file of the app. Returns its path, or null if canceled. */
 	async chooseExistingFile(title: string): Promise<string | null> {
 		const { open } = await import('@tauri-apps/plugin-dialog');
 		return open({ title, filters: this.#filters, multiple: false, directory: false });
