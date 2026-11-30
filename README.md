@@ -124,7 +124,8 @@ app's folder (npm's, also from a subfolder), passes `CI`, `E2E_WORKERS` and the 
 ## GitHub workflows
 
 Reusable workflows for the apps, pinned to the same Keel commit as `package.json` (bump both
-together). The app's `.github/workflows/test-and-publish.yml`:
+together: the workflow runs `keel-test-e2e` from the app's `node_modules`). `<commit>` is the full
+40-character hash; GitHub doesn't resolve a short one. The app's `.github/workflows/test-and-publish.yml`:
 
 ```yaml
 # Tests the app on pushes to master and publishes it to GitHub Pages if the tests pass
