@@ -1,0 +1,31 @@
+# Keel's own tests, on every push: type checks, unit tests, and the end-to-end tests against the
+# demo app (in Playwright's Docker image, as the apps run theirs). Can also be started by hand.
+name: Test
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Checks, unit and browser tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run test:e2e
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-results
+          path: tests/e2e-results/
+          retention-days: 7

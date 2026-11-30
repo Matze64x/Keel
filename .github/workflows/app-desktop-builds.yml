@@ -1,0 +1,83 @@
+# For the apps (reusable): builds an app's desktop packages. The app's own workflow calls it, by
+# hand only (Actions tab -> "Desktop builds" -> Run workflow). The packages are attached to the run
+# as artifacts (kept 30 days):
+#   Linux:   an installer for the current user (-install.sh: program, menu entry and icons under
+#            ~/.local; run with sh), .deb, and the portable version (.tar.gz: the program +
+#            <App>-data folder); all use the system's WebKitGTK 4.1 (most desktops have it)
+#   Windows: installer (-setup.exe, no admin rights needed), and the portable version (.zip:
+#            <App>.exe + <App>-data folder; needs the WebView2 runtime, which Windows 10 and 11 have)
+# Windows packages are built here because Tauri can't fully build them on Linux.
+# Needs, in the app: scripts/desktop.sh (`packages`: the Linux packages), scripts/portable-readme.txt.
+name: Desktop builds (app)
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: The app's name, as in its window and files (e.g. Discipline)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux packages
+    # the oldest supported Ubuntu: the program then also runs on older distributions (glibc)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      # from https://v2.tauri.app/start/prerequisites/ (Debian/Ubuntu)
+      - name: Install Tauri's system libraries
+        run: >-
+          sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file
+          libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - run: rustup update stable && rustup default stable
+      - run: npm ci
+      - run: sh scripts/desktop.sh packages
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.name }}-linux
+          path: |
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/portable/*.tar.gz
+            src-tauri/target/release/bundle/installer/*.sh
+          retention-days: 30
+
+  windows:
+    name: Windows packages
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: rustup update stable && rustup default stable
+      - run: npm ci
+      - run: npm run tauri build -- --bundles nsis
+      # the program alone runs too (Tauri links everything in); the folder next to it makes it portable
+      - name: Pack the portable version
+        shell: pwsh
+        env:
+          APP_NAME: ${{ inputs.name }}
+        run: |
+          $name = $env:APP_NAME
+          $version = node -p "require('./src-tauri/tauri.conf.json').version"
+          $dir = "src-tauri/target/release/bundle/portable/${name}_${version}_x64-portable"
+          New-Item -ItemType Directory -Force "$dir/$name-data" | Out-Null
+          Copy-Item "src-tauri/target/release/$($name.ToLower()).exe" "$dir/$name.exe"
+          Copy-Item scripts/portable-readme.txt "$dir/$name-data/README.txt"
+          Compress-Archive -Path $dir -DestinationPath "$dir.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.name }}-windows
+          path: |
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/portable/*.zip
+          retention-days: 30

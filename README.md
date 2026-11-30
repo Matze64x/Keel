@@ -121,6 +121,56 @@ app's folder (npm's, also from a subfolder), passes `CI`, `E2E_WORKERS` and the 
 (`<envPrefix>_VERSION`: the image may have no git) into the container, and sets
 `<envPrefix>_IN_CONTAINER=1`.
 
+## GitHub workflows
+
+Reusable workflows for the apps, pinned to the same Keel commit as `package.json` (bump both
+together). The app's `.github/workflows/test-and-publish.yml`:
+
+```yaml
+# Tests the app on pushes to master and publishes it to GitHub Pages if the tests pass
+# (Keel's app-test-and-publish.yml). One-time setup: Settings -> Pages -> Source: "GitHub Actions".
+name: Test and publish
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+# one after the other, so a deployment is never cut off by a newer push
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+jobs:
+  app:
+    uses: Matze64x/Keel/.github/workflows/app-test-and-publish.yml@<commit>
+    with:
+      env-prefix: APP
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+```
+
+Jobs: the web app (check, unit tests, `keel-test-e2e`), the desktop app (build, `cargo test`,
+`cargo clippy`), and publishing `dist-pages` (on master, after the web app's tests only).
+
+The app's `.github/workflows/desktop-builds.yml` (by hand, from the Actions tab):
+
+```yaml
+name: Desktop builds
+on:
+  workflow_dispatch:
+jobs:
+  app:
+    uses: Matze64x/Keel/.github/workflows/app-desktop-builds.yml@<commit>
+    with:
+      name: App
+    permissions:
+      contents: read
+```
+
+Linux (installer script, .deb, portable .tar.gz) and Windows (installer, portable .zip) packages as
+artifacts; see the workflow's header. Needs the app's `scripts/desktop.sh packages` and
+`scripts/portable-readme.txt`; the Windows program is `src-tauri/target/release/<name in lower case>.exe`.
+
 ## Developing
 
 ```sh
@@ -128,3 +178,5 @@ npm install
 npm run test:all   # type check, unit tests, e2e tests (in Docker) against the demo app
 npm run demo       # the demo app (demo/), which uses the modules as an app does
 ```
+
+The same runs on every push (`.github/workflows/test.yml`).
