@@ -91,12 +91,12 @@ it. See `src/updates/update-server.mjs` and Keel's own `tests/e2e/updates.spec.t
 ### `keel/ui`: UI basics
 
 ```ts
-import { attempt, errorMessage, Modal, notices, Segmented, ShortcutHelp, shortcuts, touchFirst } from 'keel/ui';
+import { attempt, errorMessage, Modal, NoticeMessage, Notices, notices, Segmented, SelectableList, ShortcutHelp, shortcuts, touchFirst } from 'keel/ui';
 ```
 
 The parts work together (Modal counts open dialogs in `shortcuts`, ShortcutHelp lists `shortcuts`,
 `showError` writes to `notices`): switch an app's own copies over all at once, not one by one.
-Also exported: `INFO_MS`, `UNDO_MS`, `displayKeys`, the classes `Notices` and `ShortcutRegistry`,
+Also exported: `INFO_MS`, `UNDO_MS`, `displayKeys`, the classes `NoticeList` and `ShortcutRegistry`,
 and the types `Notice` and `Shortcut`.
 
 - `notices`: messages floating at the bottom. `info(text, undo?)` (one at a time, goes away by
@@ -113,11 +113,53 @@ and the types `Notice` and `Shortcut`.
   Escape, returns the focus; while open only `inDialog` shortcuts apply; Enter in a dropdown submits
   the dialog's form. Full screen on phones. `style` e.g. sets another `--accent`.
 - `<Segmented label bind:value options>`: a few options side by side (a radio group).
+- `<SelectableList items key bind:selected label active group itemName onopen row empty>`: a
+  keyboard-operated list (listbox): j/k, arrows, PageUp/PageDown, Home/End move the selection (as
+  shortcuts, listed in the help under `group`); only the rows near the screen are rendered, so
+  thousands stay fast. Options: `open` (`'click'`: a click or tap opens a row; `'double-click'`: a
+  double click, or a tap on a touch screen), `shared` (`'first'`/`'other'`: several lists in one
+  view, keys go to the focused one), `showSelection`, `cards`, `bind:element`, `topInset` (where
+  the visible part of the page starts, below a sticky header; default: below the page's first
+  `<header>`). `focus()` (on the component) puts the focus into the list without scrolling.
+
+- `<Notices position? undo?>`: renders `notices`, floating at the bottom (`position: 'top'`: over
+  the header, e.g. while the bottom of the screen is the app's), so a message never shifts the
+  page. The app's own messages (a new version, a failed backup, …) go in as children, as
+  `<NoticeMessage error? ondismiss>text{#snippet actions()}<button class="link">…</button>{/snippet}</NoticeMessage>`.
+  `undo: { available, run, keys? }` shows Undo on notices offering it (with its keys, e.g.
+  `'Mod+z'`, where there's a keyboard).
+- `preventPinchZoom()`: for mobile-first apps (see below), once at start.
 
 The components use the app's CSS variables: `--surface`, `--text`, `--muted`, `--border`,
-`--control-border`, `--accent`, `--accent-soft`, `--focus` (else `--accent`) and `--tap` (the least
+`--control-border`, `--accent`, `--accent-soft`, `--negative`, `--focus` (else `--accent`) and `--tap` (the least
 height of something to tap, else 2.25rem, the apps' desktop value). Buttons inside them get their
 look from the app's CSS (e.g. `.primary`). Texts are in English.
+
+### `keel/ui/*.css`: the base stylesheet and the two profiles
+
+Some apps are mobile-first (the phone's home screen app), some desktop-first; both are first-class.
+In the app's `main.ts`, before its own CSS:
+
+```ts
+import 'keel/ui/base.css';
+import 'keel/ui/mobile-first.css'; // or 'keel/ui/desktop-first.css'
+import './app.css'; // the app's colors and its own styles
+```
+
+- `base.css`, for every app: `--tap` (2.25rem, 2.75rem on touch screens; the app doesn't set it
+  itself, or its value would win on touch screens too), box-sizing, the body,
+  buttons (`.primary`, `.danger`, hover only where a pointer hovers), fields, the on/off switch
+  (`input[type=checkbox][role=switch]`), a dialog's button rows (`.buttons .item-actions` /
+  `.main-actions`), `kbd`, `.muted`, and "an app, not a page" (no text selection except in fields
+  and `.copyable`).
+- `mobile-first.css`: no scroll bars, no pinch or double-tap zoom (with `preventPinchZoom()` and
+  the viewport `width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no,
+  viewport-fit=cover`, for iOS).
+- `desktop-first.css`: scroll bars stay, pinch zoom works; double-tap zoom is off.
+
+The app defines the colors, light and dark: `--bg`, `--surface`, `--text`, `--muted`, `--border`,
+`--control-border`, `--accent`, `--accent-text`, `--accent-soft`, `--focus` (optional: else
+`--accent`), `--negative`.
 
 ### `keel/test/playwright`: the end-to-end test setup
 

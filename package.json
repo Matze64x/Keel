@@ -15,7 +15,10 @@
       "types": "./src/test/playwright.d.ts",
       "default": "./src/test/playwright.js"
     },
-    "./ui": "./src/ui/index.ts"
+    "./ui": "./src/ui/index.ts",
+    "./ui/base.css": "./src/ui/base.css",
+    "./ui/mobile-first.css": "./src/ui/mobile-first.css",
+    "./ui/desktop-first.css": "./src/ui/desktop-first.css"
   },
   "bin": {
     "keel-update-server": "src/updates/update-server.mjs",

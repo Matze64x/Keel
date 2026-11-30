@@ -4,8 +4,11 @@
 -->
 <script lang="ts">
 	import { APP_VERSION, Updates } from 'keel/updates';
+	import { NoticeMessage, Notices, notices } from 'keel/ui';
+	import { demo } from './demo.svelte';
 	import { onMount } from 'svelte';
 	import { POLICY_KEY } from './policy-key';
+	import ListDemo from './ListDemo.svelte';
 	import UiDemo from './UiDemo.svelte';
 
 	const SETTING_KEY = 'keel-demo-updates';
@@ -19,6 +22,7 @@
 		},
 	});
 	let dialog: HTMLDialogElement | undefined = $state();
+	let updateDismissed = $state(false);
 
 	onMount(() => {
 		const stop = updates.start(async () => {});
@@ -26,8 +30,12 @@
 	});
 </script>
 
-<main>
+<!-- sticky, as in the apps: SelectableList keeps the selection below it -->
+<header>
 	<h1>Keel demo</h1>
+</header>
+
+<main>
 	<p>Version {APP_VERSION}</p>
 	{#if updates.supported}
 		<p>
@@ -48,12 +56,41 @@
 	{/if}
 	<button onclick={() => dialog?.showModal()}>Open a dialog</button>
 	<UiDemo />
-	{#if updates.available && !automatic}
-		<p role="status">New version available. <button onclick={() => void updates.apply()}>Update</button></p>
-	{/if}
+	<ListDemo />
 </main>
+
+<!-- as in the apps: the app's own messages (a new version, …) first, then `notices` -->
+<Notices position={demo.onTop ? 'top' : 'bottom'} undo={{ available: demo.undoAvailable, run: () => demo.undone++, keys: 'Mod+z' }}>
+	{#if updates.available && !automatic && !updateDismissed}
+		<NoticeMessage ondismiss={() => (updateDismissed = true)}>
+			New version available.
+			{#snippet actions()}<button class="link" onclick={() => void updates.apply()}>Update</button>{/snippet}
+		</NoticeMessage>
+	{/if}
+	{#if demo.appMessage}
+		<NoticeMessage ondismiss={() => (demo.appMessage = false)}>
+			An app's own message.
+			{#snippet actions()}<button class="link" onclick={() => notices.info('Acted')}>Act</button>{/snippet}
+		</NoticeMessage>
+	{/if}
+</Notices>
 
 <dialog bind:this={dialog} aria-label="A dialog">
 	<p>Something being edited.</p>
 	<button onclick={() => dialog?.close()}>Close</button>
 </dialog>
+
+<style>
+	header {
+		position: sticky;
+		top: 0;
+		z-index: 5;
+		background: var(--surface);
+		border-bottom: 1px solid var(--border);
+		padding: 0 1rem;
+	}
+	h1 {
+		margin: 0.5rem 0;
+		font-size: 1.3rem;
+	}
+</style>

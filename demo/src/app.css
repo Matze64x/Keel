@@ -1,16 +1,14 @@
-/* the CSS variables `keel/ui` uses (the apps define them in their own base CSS) */
+/* the demo's colors: the variables keel/ui/base.css and the components use (an app's palette) */
 :root {
+	--bg: #f4f7f9;
 	--surface: #fff;
 	--text: #1a1a1a;
 	--muted: #666;
 	--border: #ddd;
-	--control-border: #bbb;
+	--control-border: #7d8a95;
 	--accent: #2563eb;
+	--accent-text: #fff;
 	--accent-soft: #dbe6fd;
 	--focus: #2563eb;
-	--tap: 2.75rem;
-}
-body {
-	background: var(--surface);
-	color: var(--text);
+	--negative: #c81e1e;
 }

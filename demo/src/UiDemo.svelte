@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
 	import { Modal, notices, Segmented, ShortcutHelp, shortcuts, type Shortcut } from 'keel/ui';
+	import { demo } from './demo.svelte';
 
 	let dialogOpen = $state(false);
 	let submitted = $state<string | null>(null);
@@ -25,6 +26,7 @@
 			{ keys: ['Enter'], description: 'Confirm', group: 'General', run: () => notices.info('Confirmed') },
 			{ keys: ['c'], description: 'Clear the info', group: 'General', run: () => notices.clearInfo() },
 			{ keys: ['u'], description: 'Something to undo', group: 'General', run: () => notices.info('Deleted', true) },
+			{ keys: ['Mod+z'], description: 'Undo', group: 'General', run: () => demo.undone++ },
 		];
 		return shortcuts.add(list);
 	});
@@ -45,17 +47,11 @@
 	<label>Name <input type="text" /></label>
 	<button onclick={() => (wideOpen = true)}>Long dialog</button>
 	<p>Closed: {closed}</p>
+	<p>Undone: {demo.undone}</p>
+	<label><input type="checkbox" bind:checked={demo.onTop} /> Notices on top</label>
+	<label><input type="checkbox" bind:checked={demo.undoAvailable} /> Undo available</label>
 	{#if submitted}<p>Saved: {submitted}</p>{/if}
 </section>
-
-<div class="notices">
-	{#each notices.list as n (n.id)}
-		<p class="notice" class:error={n.error} role={n.error ? 'alert' : 'status'}>
-			<span>{n.text}</span>
-			<button aria-label="Dismiss" title="Dismiss" onclick={() => notices.dismiss(n.id)}>×</button>
-		</p>
-	{/each}
-</div>
 
 {#if dialogOpen}
 	<Modal

@@ -3,10 +3,13 @@
  * the segmented choice.
  */
 import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 
 test.beforeEach(async ({ page }) => {
 	await page.goto('/');
 	await expect(page.getByRole('heading', { name: 'UI' })).toBeVisible();
+	// (the app's own message, for its own test: out of the way of the others)
+	if (!test.info().title.startsWith('Notices')) await page.getByRole('status').filter({ hasText: "An app's own message" }).getByRole('button', { name: 'Dismiss' }).click();
 });
 
 test('a shortcut opens the dialog; Escape closes it and the focus returns', async ({ page }) => {
@@ -137,6 +140,7 @@ test('a sequence: g then a key that continues none runs that key', async ({ page
 test('notices go away by themselves: info after 6 s, one offering undo after 30 s', async ({ page }) => {
 	await page.clock.install();
 	await page.goto('/');
+	await page.getByRole('status').filter({ hasText: "An app's own message" }).getByRole('button', { name: 'Dismiss' }).click();
 	await page.keyboard.press('i');
 	await expect(page.getByRole('status')).toBeVisible();
 	await page.clock.runFor(6100);
@@ -150,4 +154,70 @@ test('notices go away by themselves: info after 6 s, one offering undo after 30 
 	await page.keyboard.press('i');
 	await page.keyboard.press('c');
 	await expect(page.getByRole('status')).toHaveCount(0);
+});
+
+test('Notices: the app\'s own messages first, Undo with its keys, at the top on request', async ({ page }) => {
+	const own = page.getByRole('status').filter({ hasText: "An app's own message" });
+	await own.getByRole('button', { name: 'Act' }).click();
+	await expect(page.getByRole('status').filter({ hasText: 'Acted' })).toBeVisible();
+	await page.locator('body').click({ position: { x: 1, y: 1 } });
+	await page.keyboard.press('u');
+	const deleted = page.getByRole('status').filter({ hasText: 'Deleted' });
+	const undo = deleted.getByRole('button', { name: /^Undo/ });
+	await expect(undo).toBeVisible();
+	// (the shortcut is shown where there's a keyboard, not on a touch screen)
+	if (test.info().project.name === 'iphone') await expect(undo.locator('kbd')).toHaveCount(0);
+	else await expect(undo.locator('kbd')).toBeVisible();
+	// the app's own messages come first
+	await expect(page.locator('.notices').getByRole('status').first()).toContainText("An app's own message");
+	// no Undo while there's nothing to undo
+	await page.getByLabel('Undo available').uncheck();
+	await expect(undo).toHaveCount(0);
+	await page.getByLabel('Undo available').check();
+	await undo.click();
+	await expect(page.getByText('Undone: 1')).toBeVisible();
+	// at the bottom, or the top
+	const box = async () => (await page.locator('.notices').boundingBox())!;
+	const height = page.viewportSize()!.height;
+	expect((await box()).y).toBeGreaterThan(height / 2);
+	await page.getByLabel('Notices on top').check();
+	expect((await box()).y).toBeLessThan(height / 2);
+	await own.getByRole('button', { name: 'Dismiss' }).click();
+	await expect(own).toHaveCount(0);
+});
+
+test('the mobile-first profile: no zoom gestures, no scroll bars; base styles apply', async ({ page }) => {
+	expect(await page.evaluate(() => getComputedStyle(document.body).touchAction)).toBe('pan-x pan-y');
+	expect(await page.evaluate(() => getComputedStyle(document.documentElement).userSelect)).toBe('none');
+	expect(await page.getByLabel('Name').evaluate((e) => getComputedStyle(e).userSelect)).toBe('text');
+	const tap = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--tap').trim());
+	expect(tap).toBe(test.info().project.name === 'iphone' ? '2.75rem' : '2.25rem');
+});
+
+test('an error notice is an alert, in the negative color', async ({ page }) => {
+	await page.keyboard.press('g');
+	await page.keyboard.press('e');
+	const alert = page.getByRole('alert');
+	await expect(alert).toHaveText(/Something failed/);
+	const negative = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--negative').trim());
+	const [color, expected] = await alert.evaluate((e, n) => {
+		const probe = document.createElement('span');
+		probe.style.color = n;
+		document.body.append(probe);
+		const result = [getComputedStyle(e).color, getComputedStyle(probe).color];
+		probe.remove();
+		return result;
+	}, negative);
+	expect(color).toBe(expected);
+});
+
+test('mobile-first: no scroll bars', async ({ page, browserName }) => {
+	test.skip(browserName !== 'firefox', 'scrollbar-width is only readable in Firefox (WebKit uses ::-webkit-scrollbar)');
+	expect(await page.evaluate(() => getComputedStyle(document.body).scrollbarWidth)).toBe('none');
+});
+
+test('desktop-first instead: pinch zoom stays (only double-tap zoom is off)', async ({ page }) => {
+	// (the demo is mobile-first: the desktop-first sheet added on top, as the last word)
+	await page.addStyleTag({ content: readFileSync('src/ui/desktop-first.css', 'utf8') });
+	expect(await page.evaluate(() => getComputedStyle(document.documentElement).touchAction)).toBe('manipulation');
 });
