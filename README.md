@@ -21,6 +21,9 @@ keel = { git = "https://github.com/Matze64x/Keel", rev = "<commit>" }
 npm 12 refuses git dependencies by default: commit an `.npmrc` with `allow-git=root` (only the
 project's own git dependencies; also needed for `npm ci` in CI).
 
+After changing the pin, restart a running dev server with `vite --force`: it may still serve the old
+Keel (e.g. "doesn't provide an export named …").
+
 Every module has its own entry point (`keel/<module>`), so an app takes only what it uses.
 
 ## Modules
