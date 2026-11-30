@@ -170,7 +170,8 @@ The app defines the colors, light and dark: `--bg`, `--surface`, `--text`, `--mu
 ### `keel/desktop`: files in the desktop app and the browser
 
 The TypeScript half of the desktop app's files; the Rust half (commands `read_file`, `write_file`
-(atomic), `file_exists`, `data_location`, and Tauri's dialog plugin) stays the app's. The Tauri
+(atomic), `file_exists`, `data_location`, and Tauri's dialog plugin) is the Rust crate's
+`keel::desktop` (below). The Tauri
 modules (`@tauri-apps/api`, `@tauri-apps/plugin-dialog`, which the app has) are loaded on demand,
 only in the desktop app.
 
@@ -305,9 +306,9 @@ rounds against the base each pair of devices last agreed on) runs in the page on
 keel/workspace's working copy and bases. Networking is off at every start; the header's switch
 turns it on.
 
-The Rust side (`src-tauri/src/sync/`) is still the app's: keel/sync calls its commands and listens
-to its events by the names it has (`sync_start`, `sync_send`, …, `sync-connected`, `sync-message`,
-…; see `desktop-sync.svelte.ts`).
+The Rust side is the Rust crate's `keel::sync` (below): keel/sync calls its commands and listens to
+its events by the names the apps' own Rust code had (`sync_start`, `sync_send`, …,
+`sync-connected`, `sync-message`, …; see `desktop-sync.svelte.ts`).
 
 The app wires it once, e.g. in `lib/sync.ts`:
 
@@ -411,6 +412,104 @@ Rust side against keel/sync.
   page in the middle of a test: the `appVersion` plugin pre-bundles `jsqr` and `idb-keyval`; add
   the Tauri modules the app uses to its own `optimizeDeps.include` if that happens.
 
+### Rust crate `keel`: the desktop shell and sync's Rust side
+
+`crates/keel`: the Tauri desktop app's shell (feature `desktop`: one instance at a time, the file
+commands, the portable folder, the main window) and the Rust side of keel/sync (feature `sync`, which
+includes `desktop`: phones over WebRTC with str0m as an ICE-lite endpoint, other PCs over TLS 1.3 with
+pinned certificates and mDNS, pairing both, `sync.json`). The commands are plain app commands with
+the names keel/desktop and keel/sync invoke (no plugin: no `plugin:…` names, no capability entries).
+
+```toml
+# src-tauri/Cargo.toml
+[dependencies]
+tauri = { version = "2.12.7", features = [] }
+# (also for its permissions in capabilities/: tauri-build finds them only in direct dependencies)
+tauri-plugin-dialog = "2"
+keel = { git = "https://github.com/Matze64x/Keel", rev = "<commit>", features = ["sync"] }
+```
+
+The app's names come in once, literally (they're on users' devices and on the wire: never change or
+derive them; Keel's `crates/keel/tests/golden.rs` holds each app's):
+
+```rust
+// src-tauri/src/lib.rs
+/// Discipline's names for Keel: literal, as on users' devices and on the wire (never change them)
+pub const KEEL: keel::Config = keel::Config {
+    desktop: keel::desktop::Config { portable_dir: "Discipline-data" },
+    sync: keel::sync::Config {
+        default_port: 47680,                       // UDP and TCP port of a new identity
+        code_prefix: "DS1",                        // the QR code's first field (keel/sync's codePrefix)
+        channel_label: "discipline",               // the data channel (keel/sync's channelLabel)
+        service_type: "_discipline._tcp.local.",   // mDNS: PCs find each other by it
+        mdns_host_prefix: "discipline-",           // mDNS host: + device id + ".local."
+        tls_name: "discipline",                    // TLS server name a PC dials with
+        pair_hash_prefix: "discipline-pair-v2",    // the PC pairing code's hash: both PCs must agree
+        thread_name: "discipline-sync",
+    },
+};
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    keel::desktop::builder(&KEEL).run(tauri::generate_context!()).expect("error while running the Discipline desktop app");
+}
+```
+
+`main.rs` stays (`discipline_lib::run()`), as do `tauri.conf.json` (its identifier decides the data
+folder and the single instance; the window is `"create": false`, the builder creates the first one,
+in the portable folder's `webview` if there is one) and `capabilities/`.
+
+`keel::desktop::builder(&KEEL)` registers, in this order, the single-instance plugin (it must be
+first; a second start focuses the running window), the dialog plugin, sync's state, Keel's commands,
+and the setup (the log plugin in debug builds, the data folder, the window). The app adds its own
+plugins or state to it. Its own commands: `.invoke_handler(keel::generate_handler![my_command])`
+(Keel's and the app's; `tauri::generate_handler!` alone would drop Keel's). Its own setup:
+`.setup(|app| { keel::desktop::setup(app, &KEEL)?; …; Ok(()) })` (a second `.setup` replaces Keel's).
+Start from `builder()`: a `tauri::Builder` of the app's own with `keel::generate_handler!` lacks
+sync's state (its commands fail at run time). Don't register the dialog plugin again: `builder()`
+does (the app keeps it as a dependency only for its capabilities).
+
+The e2e test endpoint for phones (the app's phone-sync spec runs `src-tauri/target/debug/examples/sync_endpoint`),
+`src-tauri/examples/sync_endpoint.rs`:
+
+```rust
+fn main() {
+    keel::sync::test_endpoint::run(discipline_lib::KEEL.sync);
+}
+```
+
+Same contract as before: `sync_endpoint <state folder>`, the pairing code on the first stdout line
+(secret `E2eTestSecret0123456`), then JSON lines per event; JSON commands on stdin.
+
+The apps' values (`default_port`; the rest is the app's name in lower case in the pattern above):
+Discipline 47680 `DS1`, CashGuard 47652 `CG1`, Cogito 47720 `CO1`, Clavile 47750 `CL1`;
+`portable_dir` `<App>-data` (`Discipline-data`, `CashGuard-data`, `Cogito-data`, `Clavile-data`).
+`keel::known` has them all, pinned against the apps' own builds; the app writes its `KEEL`
+literally and keeps a test that it's unchanged, since a typo loses a portable copy's data, or
+the discovery by and pairing with PCs on older builds:
+
+```rust
+#[test]
+fn keel_config_is_unchanged() {
+    assert_eq!(KEEL, keel::known::DISCIPLINE);
+}
+```
+
+Moving an app to it: delete `src-tauri/src/files.rs`, `data_dir.rs` and `sync/`; replace `lib.rs`
+and `examples/sync_endpoint.rs` as above; in `Cargo.toml` keep `tauri`, `tauri-build` and
+`tauri-plugin-dialog`, add `keel`, drop the rest (`log`, `tauri-plugin-log`,
+`tauri-plugin-single-instance`, `str0m`, `serde`, `serde_json`, `qrcode`, `gethostname`, `sha2`,
+`getrandom`, `rustls`, `tokio-rustls`, `tokio`, `mdns-sd`, and `tempfile`); keep the release
+profile. The Rust tests move to Keel; the app keeps `cargo test`/`cargo clippy` (they build it) and
+its phone-sync e2e (its web app against its real endpoint: the QR prefix and the handshake). Bump the Cargo pin with the npm
+one, in one commit: the TypeScript side invokes what the Rust side registers.
+
+Wire and disk are pinned by `crates/keel/tests/golden.rs` against the apps' own builds from before
+Keel (each app's `sync.json` loads and is written back byte for byte, its key gives the fingerprint
+its QR code had, the QR layout, the PC pairing code, the mDNS announcement); a file from before PCs
+synced gets the app's default TCP port. CashGuard's stricter reading of `sync.json` isn't kept:
+Keel reads every app's files (all of them write every field).
+
 ### `keel/test/playwright`: the end-to-end test setup
 
 The whole Playwright config, in `playwright.config.ts`:
@@ -501,6 +600,8 @@ artifacts; see the workflow's header. Needs the app's `scripts/desktop.sh packag
 npm install
 npm run test:all   # type check, unit tests, e2e tests (in Docker) against the demo app
 npm run demo       # the demo app (demo/), which uses the modules as an app does
+# the Rust crate (needs Tauri's system libraries, see .github/workflows/test.yml)
+(cd crates/keel && cargo test --all-features && cargo clippy --all-features --all-targets -- -D warnings)
 ```
 
 The same runs on every push (`.github/workflows/test.yml`).

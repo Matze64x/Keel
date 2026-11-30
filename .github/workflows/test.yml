@@ -1,5 +1,6 @@
 # Keel's own tests, on every push: type checks, unit tests, and the end-to-end tests against the
-# demo app (in Playwright's Docker image, as the apps run theirs). Can also be started by hand.
+# demo app (in Playwright's Docker image, as the apps run theirs); the Rust crate's tests and clippy.
+# Can also be started by hand.
 name: Test
 
 on:
@@ -29,3 +30,21 @@ jobs:
           name: playwright-results
           path: tests/e2e-results/
           retention-days: 7
+
+  rust:
+    name: Rust crate (tests, clippy)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: crates/keel
+    steps:
+      - uses: actions/checkout@v7
+      # from https://v2.tauri.app/start/prerequisites/ (Debian/Ubuntu), as the apps' desktop job
+      - name: Install Tauri's system libraries
+        run: >-
+          sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file
+          libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - run: cargo test --all-features --locked
+      - run: cargo clippy --all-features --all-targets --locked -- -D warnings
+      # (an app may take only the desktop shell)
+      - run: cargo clippy --features desktop --all-targets --locked -- -D warnings

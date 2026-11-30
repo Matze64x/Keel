@@ -1,0 +1,53 @@
+[package]
+name = "keel"
+version = "0.0.0"
+description = "The Rust side the apps share: the Tauri desktop shell and the transport and pairing of sync"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+[features]
+# the desktop shell: single instance, the file commands, portable mode, the main window
+desktop = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-plugin-log", "dep:tauri-plugin-single-instance", "dep:log"]
+# syncing with phones (WebRTC) and other PCs (TLS), and pairing them
+sync = [
+  "desktop",
+  "dep:str0m",
+  "dep:serde",
+  "dep:serde_json",
+  "dep:qrcode",
+  "dep:gethostname",
+  "dep:sha2",
+  "dep:getrandom",
+  "dep:rustls",
+  "dep:tokio-rustls",
+  "dep:tokio",
+  "dep:mdns-sd",
+]
+
+[dependencies]
+log = { version = "0.4", optional = true }
+tauri = { version = "2.12.7", features = [], optional = true }
+tauri-plugin-log = { version = "2", optional = true }
+tauri-plugin-dialog = { version = "2", optional = true }
+tauri-plugin-single-instance = { version = "2", optional = true }
+str0m = { version = "0.25", default-features = false, features = ["rust-crypto"], optional = true }
+serde_json = { version = "1", optional = true }
+qrcode = { version = "0.14", default-features = false, features = ["svg"], optional = true }
+gethostname = { version = "1", optional = true }
+sha2 = { version = "0.10", optional = true }
+getrandom = { version = "0.3", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+rustls = { version = "0.23.46", default-features = false, features = ["std", "aws_lc_rs"], optional = true }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"], optional = true }
+tokio = { version = "1.54.1", features = ["net", "io-util", "time", "macros", "rt", "sync"], optional = true }
+mdns-sd = { version = "0.22.0", features = ["async"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+# (the PC tests run a multi-threaded runtime of their own)
+tokio = { version = "1.54.1", features = ["rt-multi-thread"] }
+
+[[example]]
+name = "sync_endpoint"
+required-features = ["sync"]

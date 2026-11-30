@@ -1,0 +1,79 @@
+//! The desktop app's shell: one instance at a time, the file commands keel/desktop invokes
+//! (`read_file`, `write_file`, `file_exists`, `data_location`), Tauri's dialog plugin, the data
+//! folder (portable mode), and the main window.
+//!
+//! ```text
+//! pub const KEEL: keel::Config = keel::Config { desktop: keel::desktop::Config { … }, sync: keel::sync::Config { … } };
+//!
+//! pub fn run() {
+//!     keel::desktop::builder(&KEEL).run(tauri::generate_context!()).expect("error while running the Discipline desktop app");
+//! }
+//! ```
+
+pub mod data_dir;
+pub mod files;
+
+pub use data_dir::DataDir;
+pub use files::{write_atomic, write_private};
+
+use tauri::{App, Builder, Manager, WebviewWindowBuilder, Wry};
+
+/// The app's names for the desktop shell: literal values, as on users' devices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Config {
+    /// The folder next to the program that makes it portable, e.g. `"Discipline-data"`. Never
+    /// change it: a portable copy's data is in that folder.
+    pub portable_dir: &'static str,
+}
+
+/// A Tauri builder with Keel's parts: the single-instance plugin (registered first, as it must
+/// be), the dialog plugin, sync's state (feature `sync`), Keel's commands, and the setup (the data
+/// folder and the main window). The app adds its own plugins and state, and runs it with its
+/// `tauri::generate_context!()`.
+///
+/// Its own commands: `.invoke_handler(keel::generate_handler![my_command])` (which keeps Keel's).
+/// Its own setup: `.setup(|app| { keel::desktop::setup(app, &KEEL)?; …; Ok(()) })` (a second
+/// `.setup` replaces this one).
+pub fn builder(config: &'static crate::Config) -> Builder<Wry> {
+    let builder = Builder::default()
+        // a second instance would keep its own copy of the data; focus the running one instead
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = main_label(app).and_then(|label| app.get_webview_window(&label)) {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init());
+    #[cfg(feature = "sync")]
+    let builder = builder.manage(crate::sync::SyncService::new(config.sync));
+    builder.invoke_handler(crate::generate_handler![]).setup(move |app| setup(app, config))
+}
+
+/// The main window: the first in tauri.conf.json (`"create": false`: it's created here).
+fn main_label<M: Manager<Wry>>(app: &M) -> Option<String> {
+    app.config().app.windows.first().map(|w| w.label.clone())
+}
+
+/// What `builder` does at setup: for an app that has a setup of its own, called first in it.
+pub fn setup(app: &mut App<Wry>, config: &crate::Config) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(feature = "sync")]
+    str0m::crypto::from_feature_flags().install_process_default();
+    if cfg!(debug_assertions) {
+        app.handle().plugin(tauri_plugin_log::Builder::default().level(log::LevelFilter::Info).build())?;
+    }
+    let data_dir = data_dir::resolve(config.desktop.portable_dir, app.path().app_data_dir().ok());
+    let webview_dir = data_dir.as_ref().and_then(DataDir::webview);
+    // (before the window exists, so its first commands find it)
+    if let Some(dir) = data_dir {
+        app.manage(dir);
+    }
+    // the window is created here (`create: false` in tauri.conf.json): the portable version
+    // needs its webview storage in the portable folder
+    let window_config = app.config().app.windows.first().ok_or("tauri.conf.json has no window")?.clone();
+    let mut window = WebviewWindowBuilder::from_config(app.handle(), &window_config)?;
+    if let Some(dir) = webview_dir {
+        window = window.data_directory(dir);
+    }
+    window.build()?;
+    Ok(())
+}
