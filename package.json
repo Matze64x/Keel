@@ -22,7 +22,8 @@
     "./desktop": "./src/desktop/index.ts",
     "./workspace": "./src/workspace/index.ts",
     "./sync": "./src/sync/index.ts",
-    "./sync/core": "./src/sync/core.ts"
+    "./sync/core": "./src/sync/core.ts",
+    "./sync/types": "./src/sync/types.ts"
   },
   "bin": {
     "keel-update-server": "src/updates/update-server.mjs",
@@ -32,7 +33,7 @@
     "src"
   ],
   "scripts": {
-    "check": "svelte-check --tsconfig ./tsconfig.json && tsc -p tsconfig.sw.json && tsc -p tsconfig.node.json",
+    "check": "svelte-check --tsconfig ./tsconfig.json && tsc -p tsconfig.sw.json && tsc -p tsconfig.node.json && tsc -p tsconfig.types.json",
     "test": "vitest run",
     "test:e2e": "sh src/test/test-e2e.sh KEEL_DEMO",
     "test:all": "npm run check && npm test && npm run test:e2e",

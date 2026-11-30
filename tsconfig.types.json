@@ -1,0 +1,14 @@
+{
+  // the DOM-free type entries (keel/sync/types and what it imports): checked without the DOM, as an
+  // app's `core` is
+  "extends": "@tsconfig/svelte/tsconfig.json",
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["ES2023"],
+    "types": [],
+    "noEmit": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true
+  },
+  "files": ["src/sync/types.ts"]
+}

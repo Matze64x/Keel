@@ -346,9 +346,10 @@ The apps' names: CashGuard `CashGuard`, `CG1`, `cashguard`, `cashguard-sync-v1`,
 `cashguard-last-synced-v1`; Cogito `Cogito`, `CO1`, `cogito`, …; Clavile `Clavile`, `CL1`,
 `clavile`, … (`tests/sync/apps.test.ts` has them all).
 
-Start it after the workspace: `const stop = await sync.start()`. If the desktop app's Rust side
-can't start, `start()` doesn't throw: `sync.problem` says why (show it, e.g. "Syncing can't start:
-…"). The screens:
+Start it after the workspace: `const stop = await sync.start()`. On the desktop, a Rust side that
+can't start doesn't make `start()` throw: `sync.problem` says why. On a phone or in a browser,
+`start()` throws if this device's pairings can't be read (IndexedDB failing): catch it and show
+"Syncing can't start: …", as the apps do. The screens:
 
 ```svelte
 <SyncSwitch {sync} />                       <!-- the header's switch: on/off and how it goes -->
@@ -368,6 +369,11 @@ Also exported, for tests and the desktop's own tools: `PeerSession`, `SyncManage
 `hashText`, `SYNC_PROTOCOL`, `splitFrames`/`Reassembler`/`FRAME_PAYLOAD`, `parsePairingCode(text,
 prefix)`, `answerFor`, `connectToPc`, `pairMessage`/`authMessage`, `QrScanner` and the types.
 `jsqr` comes with Keel (loaded only while scanning).
+
+`keel/sync/types` has only the types (`SyncFormat`, `SyncReport`, `SyncMessage`, `DeviceInfo`), free
+of the DOM: for the app's `core`, which is type-checked without the DOM (e.g. `export const
+syncFormat = { … } satisfies SyncFormat<Data, ChangeSummary>`). Its other entries pull in browser
+modules.
 
 `keel/sync/core` is the same without the screens and Svelte state (the protocol, frames, pairing
 codes, the handshake), for e2e tests that play the other device in Node. Node doesn't load
