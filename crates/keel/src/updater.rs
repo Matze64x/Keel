@@ -162,8 +162,13 @@ pub fn mode<R: Runtime>(app: &AppHandle<R>) -> Mode {
         debug: cfg!(debug_assertions),
     };
     // (an AppImage would be replaced by Tauri's own step; none is built, so it's not installed here)
+    #[cfg(target_os = "linux")]
+    let appimage = app.env().appimage.is_some();
+    // (Tauri knows AppImages only on Linux)
+    #[cfg(not(target_os = "linux"))]
+    let appimage = false;
     match mode_of(copy) {
-        Mode::Installed if app.env().appimage.is_some() => Mode::Other,
+        Mode::Installed if appimage => Mode::Other,
         mode => mode,
     }
 }
