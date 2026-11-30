@@ -167,6 +167,135 @@ The app defines the colors, light and dark: `--bg`, `--surface`, `--text`, `--mu
 `--control-border`, `--accent`, `--accent-text`, `--accent-soft`, `--focus` (optional: else
 `--accent`), `--negative`.
 
+### `keel/desktop`: files in the desktop app and the browser
+
+The TypeScript half of the desktop app's files; the Rust half (commands `read_file`, `write_file`
+(atomic), `file_exists`, `data_location`, and Tauri's dialog plugin) stays the app's. The Tauri
+modules (`@tauri-apps/api`, `@tauri-apps/plugin-dialog`, which the app has) are loaded on demand,
+only in the desktop app.
+
+```ts
+import { DesktopFiles, dataLocation, fileNameOf, isDesktop, onWindowClose, readFile, requestPersistentStorage, saveFile, writeFile } from 'keel/desktop';
+
+// the app's files in the dialogs, e.g. in its lib/desktop.ts
+export const files = new DesktopFiles({ fileTypeName: 'Discipline file', backupFileName: 'discipline-backup.json' });
+const path = await files.chooseFileToSave('Back up to', settings.backupPath ?? (await files.suggestedBackupPath()));
+```
+
+- `DesktopFiles({ fileTypeName, backupFileName, extension? })` (extension default `json`):
+  `chooseExistingFile(title)`, `chooseFileToSave(title, defaultPath)` (adds the extension to a name
+  typed without it, and then asks "<name> already exists. Replace it?" itself), and
+  `suggestedBackupPath()` (in the Documents folder: a bare name would mean the folder the app was
+  started from).
+- `isDesktop`, `readFile(path)`, `writeFile(path, text)`, `fileExists(path)`, `dataLocation()`
+  (`{ path, portable }`), `onWindowClose(beforeClose)` (waits for it at most 5 s, then closes),
+  `fileNameOf(path)`. Failures are `Error`s with Tauri's message.
+- Browser: `saveFile(text, fileName, type?)` hands a file to the user: the share sheet on touch
+  screens ("Save to Files" on iOS), else a download; false if the share sheet was cancelled. Call it
+  right from the click (no await before it). `requestPersistentStorage()` asks the browser not to
+  evict the data.
+
+### `keel/workspace`: the app's data in the browser storage
+
+The working copy in IndexedDB (also in the desktop app, whose window is a browser engine): every
+change is saved before it's shown, one at a time; undo/redo; import (planned, applied, undone) and
+export; the desktop app's backup file (a few seconds after each change and when the window closes);
+clearing; other tabs (a save tells them to reload; a tab whose save comes after another tab's
+reloads and applies its change again); the peers' bases for sync, saved in one transaction with the
+working copy (`SyncStore`).
+
+The app subclasses `Workspace` with its data format, keys and names, in its own
+`lib/workspace.svelte.ts`, so its screens keep importing `Workspace` and `ImportCandidate` from there:
+
+```ts
+import { Workspace as KeelWorkspace, type ImportCandidate as KeelImportCandidate } from 'keel/workspace';
+import { files } from './desktop';
+import { settings } from './settings.svelte';
+
+export class Workspace extends KeelWorkspace<DisciplineData, ImportPlan, UtcSeconds> {
+  constructor() {
+    super({
+      format: {
+        empty: EMPTY_DATA,
+        parse: parseDiscipline,
+        serialize: serializeDiscipline,
+        // the stored data was written by a newer version: an update helps, clearing would lose it
+        isNewer: (errors) => errors[0]?.path === 'version' && errors[0].message.includes('newer version'),
+        planImport, // core/sync.ts
+        // nothing worth backing up (the backup keeps the last data instead)
+        isEmpty: (d) => d.habits.length + d.entries.length === 0,
+        // what clearing keeps (null: the data couldn't be read); default: `empty`
+        cleared: (d) => (d && d.preferences !== EMPTY_DATA.preferences ? { ...EMPTY_DATA, preferences: d.preferences } : EMPTY_DATA),
+      },
+      // literal keys, as on users' devices: never change or derive them
+      storage: { layout: 'single', key: 'discipline-workspace-v1' },
+      basePrefix: 'discipline-base-v1:',
+      channel: 'discipline-workspace',
+      hash: hashText,
+      now: nowUtcSeconds,
+      defaultFileName: 'discipline.json',
+      files, // keel/desktop's DesktopFiles; dialogs titled "Import a Discipline file"
+      backupPath: { get: () => settings.backupPath, set: (path) => (settings.backupPath = path) },
+    });
+  }
+}
+
+export type ImportCandidate = KeelImportCandidate<DisciplineData, ImportPlan>;
+```
+
+With each record under its own key (a change writes only the records that changed):
+
+```ts
+storage: {
+  layout: 'records',
+  headKey: 'cogito-workspace-v2',     // { withoutGames: text, fileName, revision }
+  headTextField: 'withoutGames',
+  recordPrefix: 'cogito-game-v2:',    // + id → the record's line
+  beforeImportKey: 'cogito-before-import-v2',
+  legacyKey: 'cogito-workspace-v1',   // optional: an older single value, read once
+  records: (d) => d.games,
+  recordText: gameToJson,
+  textWithoutRecords: serializeWithoutGames,
+  textWithRecords: withGames,
+  // else everything is written anew once (record lines of an older format would read differently)
+  isCurrentFormat: (text) => text.startsWith(`{\n\t"version": ${FORMAT_VERSION},`),
+},
+```
+
+The data must be immutable, and a change must keep the unchanged objects: the workspace compares by
+identity (whether something changed, what undo still applies to, which records to write, what the
+backup has). All apps on one origin share idb-keyval's default store: every key and prefix must be
+the app's own (an empty one is refused); nothing outside them is ever deleted.
+
+Moving an app to it: the options carry the app's existing keys, literally (they're on users'
+devices). Keep an e2e test in the app that seeds its stored keys (workspace, records, before import,
+a base) and loads them: a typo in a key reads as lost data. Delete the app's own `storage.ts`,
+`files.ts` and the copied parts of `desktop.ts` (a leftover module-level BroadcastChannel would be a
+second one with the same name). The subclass must not redeclare the reactive fields below (an own
+field hides them, and they stop being reactive); its own `$state` needs a `.svelte.ts` file.
+
+Options also: `backupDelayMs` (3000), `undoDepth` (50).
+
+The workspace (reactive: `ready`, `unreadable`, `revision`, `backupError`, `data`, `fileName`,
+`canUndoImport`, `undoLabel`, `redoLabel`; and `isDesktop`):
+
+- `start()` (loads, watches the other tabs, the desktop app's window closing; returns the stop
+  function; throws if the data can't be loaded: `unreadable` says clearing is the way out, i.e. it
+  isn't from a newer version), `load()`, `settled()` (for `keel/updates`' `start`).
+- `edit(label, (data, now) => data, { undoable? })`, `undo()`, `redo()` (the label, or null).
+- `planImport(fileName, text)` → `ImportCandidate` (`ok` with `plan` and `warnings`, or `errors`),
+  `chooseImport()` (desktop), `applyImport(candidate)` (refused if the data changed since),
+  `undoImport()`, `exportFile()` (call right from the click).
+- `setBackupPath(path | null)`, `backupNow()`, `flushBackup()`.
+- `clear()`: no undo; forgets every peer's base (only while sync is off); the backup file keeps
+  the last data. If the data was `unreadable`, the app reloads the page afterwards.
+- Sync (`SyncStore`): `current()`, `transact(peer, change)`, `onChange(listener)`, `forgetPeer(peer)`.
+
+Messages (thrown, in English): "The data stored in this browser can't be read (…)."
+(`UnreadableDataError`), "Another tab changed the data at the same time. Please try again."
+(`StaleWorkspaceError`, after 3 tries), "Your data changed in the meantime. Please try again.", "The
+file wasn't written: it wouldn't read back correctly. Please report this."
+
 ### `keel/test/playwright`: the end-to-end test setup
 
 The whole Playwright config, in `playwright.config.ts`:

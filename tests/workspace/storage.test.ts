@@ -1,0 +1,204 @@
+/**
+ * What each app has stored on users' devices loads through keel/workspace and is written back in
+ * the same shape (golden fixtures: the keys and values the apps write, as their e2e tests seed
+ * them); deleting never touches another app's keys (all apps on one origin share the store).
+ */
+import { describe, expect, it } from 'vitest';
+import { hashText, noteToJson, textWithoutNotes, type NotesData } from '../../demo/src/notes';
+import { SingleStorage, StaleWorkspaceError } from 'keel/workspace';
+import { APPS, data, dump, note, seed, text, workspace, type App } from './helpers';
+
+const BEFORE = data('Mine', note('a', 'first', 10));
+const NOW = data('Mine', note('a', 'first', 10), note('b', 'second', 20), note('c', 'third "quoted"\nline', 30));
+const BASE = data('Mine', note('a', 'first', 10), note('b', 'second', 20));
+
+/** Exactly what the app stores for NOW (with BEFORE to undo an import, and a peer's base) */
+function stored(app: App): Record<string, unknown> {
+	const base = { [`${APPS[app].basePrefix}peer-1`]: { text: text(BASE), hash: hashText(text(BASE)), previous: null } };
+	const storage = APPS[app].storage;
+	if (storage.layout === 'single') {
+		return { [storage.key]: { current: { working: text(NOW), fileName: 'mine.json' }, beforeImport: { working: text(BEFORE), fileName: null }, revision: 5 }, ...base };
+	}
+	return {
+		[storage.headKey]: { [storage.headTextField]: textWithoutNotes(NOW), fileName: 'mine.json', revision: 5 },
+		...Object.fromEntries(NOW.notes.map((n) => [`${storage.recordPrefix}${n.id}`, noteToJson(n)])),
+		[storage.beforeImportKey]: { working: text(BEFORE), fileName: null },
+		...base,
+	};
+}
+
+/** Keys of everyone else on the origin: the other apps, keel/updates' policy, look-alike prefixes */
+function others(app: App): Record<string, unknown> {
+	const all = Object.fromEntries((Object.keys(APPS) as App[]).filter((a) => a !== app).flatMap((a) => Object.entries(stored(a))));
+	return {
+		...all,
+		'discipline-update-policy-v1': { auto: true, approved: false, stored: 1 },
+		[`${app.toLowerCase()}-settings-v1`]: 'not the workspace',
+		// (a key that only starts like the base prefix, without its colon)
+		[APPS[app].basePrefix.replace(':', '-other')]: 'keep',
+		'cogito-game-v2': 'keep (no colon)',
+	};
+}
+
+describe.each(Object.keys(APPS) as App[])('%s', (app) => {
+	it('loads what the app stored, and writes it back in the same shape', async () => {
+		await seed({ ...stored(app), ...others(app) });
+		const w = workspace(app);
+		await w.load();
+		expect(w.data).toEqual(NOW);
+		expect(w.fileName).toBe('mine.json');
+		expect(w.canUndoImport).toBe(true);
+		// the base is read (and checked against its hash); a change of only the base keeps the rest
+		let base: NotesData | undefined;
+		await w.transact('peer-1', (working, b) => {
+			base = b?.data;
+			return { working, base: { data: NOW, hash: hashText(text(NOW)) }, value: null };
+		});
+		expect(base).toEqual(BASE);
+
+		const expected = { ...stored(app), ...others(app), [`${APPS[app].basePrefix}peer-1`]: { text: text(NOW), hash: hashText(text(NOW)), previous: null } };
+		const storage = APPS[app].storage;
+		const key = storage.layout === 'single' ? storage.key : storage.headKey;
+		expected[key] = { ...(expected[key] as object), revision: 6 };
+		expect(await dump()).toEqual(expected);
+
+		// and undoing the import restores it as the app did
+		await w.undoImport();
+		const reloaded = workspace(app);
+		await reloaded.load();
+		expect(reloaded.data).toEqual(BEFORE);
+		expect(reloaded.canUndoImport).toBe(false);
+		expect(reloaded.fileName).toBe(null);
+	});
+
+	it('clearing deletes only its own keys (and keeps what the format keeps)', async () => {
+		await seed({ ...stored(app), ...others(app) });
+		const w = workspace(app);
+		await w.load();
+		await w.clear();
+		expect(w.data).toEqual(data('Mine'));
+		const after = await dump();
+		// everyone else's keys are untouched
+		for (const [key, value] of Object.entries(others(app))) expect(after[key], key).toEqual(value);
+		// its own: the bases are gone, the working copy is the cleared data
+		const own = Object.keys(after).filter((k) => !(k in others(app)));
+		const storage = APPS[app].storage;
+		if (storage.layout === 'single') {
+			expect(own).toEqual([storage.key]);
+			expect(after[storage.key]).toEqual({ current: { working: text(data('Mine')), fileName: null }, beforeImport: null, revision: 6 });
+		} else {
+			expect(own).toEqual([storage.headKey]);
+			expect(after[storage.headKey]).toEqual({ [storage.headTextField]: textWithoutNotes(data('Mine')), fileName: null, revision: 6 });
+		}
+	});
+});
+
+describe('records layout', () => {
+	it("a change writes only the records that changed (others keep their stored text)", async () => {
+		const s = APPS.Clavile.storage;
+		// stored lines not in the form the app writes them now: rewriting one would show
+		await seed({
+			[s.headKey]: { [s.headTextField]: textWithoutNotes(NOW), fileName: null, revision: 1 },
+			'clavile-round-v1:a': '{"id":"a","text":"first","edited":10}',
+			'clavile-round-v1:b': '{"id":"b","text":"second","edited":20}',
+		});
+		const w = workspace('Clavile');
+		await w.load();
+		await w.edit('Change b', (d) => ({ ...d, notes: d.notes.map((n) => (n.id === 'b' ? { ...n, text: 'changed' } : n)) }));
+		await w.edit('Delete a', (d) => ({ ...d, notes: d.notes.filter((n) => n.id !== 'a') }));
+		const after = await dump();
+		expect(after['clavile-round-v1:a']).toBeUndefined();
+		expect(after['clavile-round-v1:b']).toBe('{"id": "b", "text": "changed", "edited": 20}');
+		expect(after[s.headKey]).toEqual({ withoutRounds: textWithoutNotes(NOW), fileName: null, revision: 3 });
+	});
+
+	it('stored data of an older format is written anew in full on the first change', async () => {
+		const storage = { ...APPS.Clavile.storage, isCurrentFormat: () => false };
+		await seed({
+			'clavile-workspace-v1': { withoutRounds: textWithoutNotes(NOW), fileName: null, revision: 1 },
+			'clavile-round-v1:a': '{"id":"a","text":"first","edited":10}',
+			'clavile-round-v1:b': '{"id":"b","text":"second","edited":20}',
+		});
+		const w = workspace('Clavile', { storage });
+		await w.load();
+		await w.edit('Title', (d) => ({ ...d, title: 'New' }));
+		const after = await dump();
+		expect(after['clavile-round-v1:a']).toBe('{"id": "a", "text": "first", "edited": 10}');
+		expect(after['clavile-round-v1:b']).toBe('{"id": "b", "text": "second", "edited": 20}');
+	});
+
+	it("Cogito's legacy single value is read once, and replaced by the first save", async () => {
+		await seed({ 'cogito-workspace-v1': { current: { working: text(NOW), fileName: 'old.json' }, beforeImport: null, revision: 7 }, ...others('Cogito') });
+		const w = workspace('Cogito');
+		await w.load();
+		expect(w.data).toEqual(NOW);
+		expect(w.fileName).toBe('old.json');
+		await w.edit('Title', (d) => ({ ...d, title: 'New' }));
+		const after = await dump();
+		expect(after['cogito-workspace-v1']).toBeUndefined();
+		// (its revision counted under the old key: the new one starts over)
+		expect(after['cogito-workspace-v2']).toEqual({ withoutGames: textWithoutNotes({ ...NOW, title: 'New' }), fileName: 'old.json', revision: 1 });
+		expect(Object.keys(after).filter((k) => k.startsWith('cogito-game-v2:')).sort()).toEqual(['cogito-game-v2:a', 'cogito-game-v2:b', 'cogito-game-v2:c']);
+		for (const [key, value] of Object.entries(others('Cogito'))) expect(after[key], key).toEqual(value);
+		const reloaded = workspace('Cogito');
+		await reloaded.load();
+		expect(reloaded.data).toEqual({ ...NOW, title: 'New' });
+	});
+
+	it('as the apps seed it in their e2e tests: the whole text in the head, a stray record; clearing removes the record', async () => {
+		await seed({ 'cogito-workspace-v2': { withoutGames: text(data('Old', note('x', 'x'))).replace('"version": 1', '"version": 0'), fileName: null, revision: 5 }, 'cogito-game-v2:999': '{"id": "999"}', ...others('Cogito') });
+		const w = workspace('Cogito');
+		await expect(w.load()).rejects.toThrow("The data stored in this browser can't be read (version: An old format (0) the demo no longer reads.).");
+		expect(w.unreadable).toBe(true);
+		await w.clear();
+		expect(w.unreadable).toBe(false);
+		const after = await dump();
+		expect(after['cogito-game-v2:999']).toBeUndefined();
+		for (const [key, value] of Object.entries(others('Cogito'))) expect(after[key], key).toEqual(value);
+	});
+
+	it('a damaged undo-import snapshot drops undo import, not the data', async () => {
+		const s = APPS.Clavile.storage;
+		await seed({
+			[s.headKey]: { [s.headTextField]: textWithoutNotes(NOW), fileName: null, revision: 1 },
+			'clavile-round-v1:a': noteToJson(NOW.notes[0]!),
+			[s.beforeImportKey]: { working: 'damaged', fileName: null },
+		});
+		const w = workspace('Clavile');
+		await w.load();
+		expect(w.data.notes).toHaveLength(1);
+		expect(w.canUndoImport).toBe(false);
+		// the next save deletes it (what's stored there isn't known)
+		await w.edit('Title', (d) => ({ ...d, title: 'New' }));
+		expect((await dump())[s.beforeImportKey]).toBeUndefined();
+	});
+});
+
+describe('keys', () => {
+	it('must be the app’s own: an empty key or prefix is refused', () => {
+		expect(() => workspace('Discipline', { basePrefix: '' })).toThrow('basePrefix');
+		expect(() => workspace('Discipline', { storage: { layout: 'single', key: ' ' } })).toThrow('workspace key');
+		expect(() => workspace('Cogito', { storage: { ...APPS.Cogito.storage, recordPrefix: '' } })).toThrow('recordPrefix');
+	});
+});
+
+describe('saves', () => {
+	it('a save on top of another tab\'s writes nothing, not even the base it carries', async () => {
+		const stored = { current: { working: 'a', fileName: null }, beforeImport: null, revision: 3 };
+		await seed({ 'discipline-workspace-v1': stored });
+		const storage = new SingleStorage('discipline-workspace-v1', 'discipline-base-v1:', 'test-channel');
+		const save = storage.save({ current: { working: 'b', fileName: null }, beforeImport: null }, 2, { peer: 'p', value: { text: 't', hash: 'h' } });
+		await expect(save).rejects.toBeInstanceOf(StaleWorkspaceError);
+		expect(await dump()).toEqual({ 'discipline-workspace-v1': stored });
+	});
+
+	it('a wrong headTextField in the options is an error, not unreadable data (which would offer to clear it)', async () => {
+		const s = APPS.Cogito.storage;
+		const seeded = { [s.headKey]: { [s.headTextField]: textWithoutNotes(data('Mine')), fileName: null, revision: 1 } };
+		await seed(seeded);
+		const w = workspace('Cogito', { storage: { ...s, headTextField: 'withoutRounds' } });
+		await expect(w.load()).rejects.toThrow(/withoutRounds/);
+		expect(w.unreadable).toBe(false);
+		expect(await dump()).toEqual(seeded);
+	});
+});

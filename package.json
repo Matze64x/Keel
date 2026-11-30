@@ -18,7 +18,9 @@
     "./ui": "./src/ui/index.ts",
     "./ui/base.css": "./src/ui/base.css",
     "./ui/mobile-first.css": "./src/ui/mobile-first.css",
-    "./ui/desktop-first.css": "./src/ui/desktop-first.css"
+    "./ui/desktop-first.css": "./src/ui/desktop-first.css",
+    "./desktop": "./src/desktop/index.ts",
+    "./workspace": "./src/workspace/index.ts"
   },
   "bin": {
     "keel-update-server": "src/updates/update-server.mjs",
@@ -35,16 +37,24 @@
     "demo": "vite --config demo/vite.config.ts"
   },
   "peerDependencies": {
+    "@playwright/test": "^1.65.1",
     "svelte": "^5.57.3",
     "vite": "^8.3.6",
     "vite-plugin-pwa": "^2.0.0",
-    "@playwright/test": "^1.65.1"
+    "@tauri-apps/api": "^2.12.5",
+    "@tauri-apps/plugin-dialog": "^2.8.4"
   },
   "peerDependenciesMeta": {
     "@playwright/test": {
       "optional": true
     },
     "vite-plugin-pwa": {
+      "optional": true
+    },
+    "@tauri-apps/api": {
+      "optional": true
+    },
+    "@tauri-apps/plugin-dialog": {
       "optional": true
     }
   },
@@ -55,15 +65,18 @@
     "workbox-routing": "^7.4.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.8.4",
     "@tsconfig/svelte": "^5.0.8",
     "@types/node": "^24.19.2",
+    "fake-indexeddb": "^6.2.8",
     "svelte": "^5.57.3",
     "svelte-check": "^4.7.7",
     "typescript": "~6.0.3",
     "vite": "^8.3.6",
-    "vitest": "^5.1.1",
-    "@playwright/test": "^1.65.1",
-    "vite-plugin-pwa": "^2.0.0"
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^5.1.1"
   }
 }
