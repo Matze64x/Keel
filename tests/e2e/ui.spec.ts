@@ -221,3 +221,16 @@ test('desktop-first instead: pinch zoom stays (only double-tap zoom is off)', as
 	await page.addStyleTag({ content: readFileSync('src/ui/desktop-first.css', 'utf8') });
 	expect(await page.evaluate(() => getComputedStyle(document.documentElement).touchAction)).toBe('manipulation');
 });
+
+test('stopTouchDefaults: a touch on the element starts no default gesture, pointer events still arrive', async ({ page, isMobile }) => {
+	test.skip(!isMobile, 'touch events: the iPhone project');
+	const pad = page.getByRole('button', { name: /Press pad/ });
+	const prevented = await pad.evaluate((element) => {
+		const event = new TouchEvent('touchstart', { cancelable: true, bubbles: true });
+		element.dispatchEvent(event);
+		return event.defaultPrevented;
+	});
+	expect(prevented).toBe(true);
+	await pad.tap();
+	await expect(pad).toHaveText('Press pad (1)');
+});

@@ -132,6 +132,9 @@ and the types `Notice` and `Shortcut`.
   `undo: { available, run, keys? }` shows Undo on notices offering it (with its keys, e.g.
   `'Mod+z'`, where there's a keyboard).
 - `preventPinchZoom()`: for mobile-first apps (see below), once at start.
+- `stopTouchDefaults` (`{@attach stopTouchDefaults}`): no iOS text selection, Look Up or magnifier
+  while a finger presses or drags on the element; for elements handled with pointer events (the
+  click that would follow doesn't come).
 
 The components use the app's CSS variables: `--surface`, `--text`, `--muted`, `--border`,
 `--control-border`, `--accent`, `--accent-soft`, `--negative`, `--focus` (else `--accent`) and `--tap` (the least

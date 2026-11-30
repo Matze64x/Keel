@@ -4,7 +4,7 @@
 	form whose dropdown submits on Enter; one with a close button) and the segmented choice.
 -->
 <script lang="ts">
-	import { Modal, notices, Segmented, ShortcutHelp, shortcuts, type Shortcut } from 'keel/ui';
+	import { Modal, notices, Segmented, ShortcutHelp, shortcuts, stopTouchDefaults, type Shortcut } from 'keel/ui';
 	import { demo } from './demo.svelte';
 
 	let dialogOpen = $state(false);
@@ -15,6 +15,7 @@
 	/** How often the dialog's `onclose` fired (not when it goes away after Save) */
 	let closed = $state(0);
 	let wideOpen = $state(false);
+	let padPresses = $state(0);
 
 	$effect(() => {
 		const list: Shortcut[] = [
@@ -48,6 +49,7 @@
 	<button onclick={() => (wideOpen = true)}>Long dialog</button>
 	<p>Closed: {closed}</p>
 	<p>Undone: {demo.undone}</p>
+	<div class="pad" role="button" tabindex="-1" {@attach stopTouchDefaults} onpointerdown={() => (padPresses++)}>Press pad ({padPresses})</div>
 	<label><input type="checkbox" bind:checked={demo.onTop} /> Notices on top</label>
 	<label><input type="checkbox" bind:checked={demo.undoAvailable} /> Undo available</label>
 	{#if submitted}<p>Saved: {submitted}</p>{/if}
