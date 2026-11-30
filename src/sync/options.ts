@@ -41,8 +41,8 @@ export interface SyncWorkspace<D> extends SyncStore<D> {
 export interface SyncOptions<D extends object, S> {
 	/** The app's workspace (keel/workspace's `Workspace` subclass): the working copy and the bases */
 	readonly workspace: SyncWorkspace<D>;
-	/** The app's data format, merge and change summary */
-	readonly format: SyncFormat<D, S>;
+	/** The app's data format, merge and change summary (the data type comes from the workspace) */
+	readonly format: SyncFormat<NoInfer<D>, S>;
 	/** The app's names: literal, as on users' devices and on the wire */
 	readonly names: SyncNames;
 	/** Called after each round that changed something here (e.g. a notice "Synced with …") */

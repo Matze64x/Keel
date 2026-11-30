@@ -167,8 +167,8 @@ export interface PeerSessionOptions<D extends object, S> {
 	/** Whether this side merges (else it's the client and starts the rounds) */
 	readonly merger: boolean;
 	readonly store: SyncStore<D>;
-	/** The app's data format, merge and change summary */
-	readonly format: SyncFormat<D, S>;
+	/** The app's data format, merge and change summary (the data type comes from the store) */
+	readonly format: SyncFormat<NoInfer<D>, S>;
 	/** The app's name, in a message: "<device> runs another version of <appName>. Update both." */
 	readonly appName: string;
 	/**
