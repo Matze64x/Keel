@@ -288,7 +288,7 @@ The workspace (reactive: `ready`, `unreadable`, `revision`, `backupError`, `data
   `undoImport()`, `exportFile()` (call right from the click).
 - `setBackupPath(path | null)`, `backupNow()`, `flushBackup()`.
 - `clear()`: no undo; forgets every peer's base (only while sync is off); the backup file keeps
-  the last data. If the data was `unreadable`, the app reloads the page afterwards.
+  the last data. If the data was `unreadable`, the app reloads the page afterward.
 - Sync (`SyncStore`): `current()`, `transact(peer, change)`, `onChange(listener)`, `forgetPeer(peer)`.
 
 Messages (thrown, in English): "The data stored in this browser can't be read (…)."
