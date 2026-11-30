@@ -34,7 +34,7 @@
     "src"
   ],
   "scripts": {
-    "check": "svelte-check --tsconfig ./tsconfig.json && tsc -p tsconfig.sw.json && tsc -p tsconfig.node.json && tsc -p tsconfig.types.json",
+    "check": "node scripts/check-case.mjs && svelte-check --tsconfig ./tsconfig.json && tsc -p tsconfig.sw.json && tsc -p tsconfig.node.json && tsc -p tsconfig.types.json",
     "test": "vitest run",
     "test:e2e": "sh src/test/test-e2e.sh KEEL_DEMO",
     "test:all": "npm run check && npm test && npm run test:e2e",

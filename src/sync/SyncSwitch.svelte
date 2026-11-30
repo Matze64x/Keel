@@ -4,7 +4,7 @@
 -->
 <script lang="ts" generics="D extends object, S">
 	import { errorMessage } from '../ui/errors';
-	import { showError } from '../ui/notices.svelte';
+	import { showError } from '../ui/notice-list.svelte';
 	import { DesktopSync } from './desktop-sync.svelte';
 	import type { PhoneSync } from './phone-sync.svelte';
 

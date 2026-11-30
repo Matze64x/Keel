@@ -7,7 +7,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import NoticeMessage from './NoticeMessage.svelte';
-	import { notices } from './notices.svelte';
+	import { notices } from './notice-list.svelte';
 	import { touchFirst } from './pointer';
 	import { displayKeys } from './shortcuts.svelte';
 

@@ -16,7 +16,7 @@ export { errorMessage } from './errors';
 export { default as Modal } from './Modal.svelte';
 export { default as NoticeMessage } from './NoticeMessage.svelte';
 export { default as Notices } from './Notices.svelte';
-export { INFO_MS, Notices as NoticeList, notices, showError, UNDO_MS, type Notice } from './notices.svelte';
+export { INFO_MS, Notices as NoticeList, notices, showError, UNDO_MS, type Notice } from './notice-list.svelte';
 export { touchFirst } from './pointer';
 export { default as Segmented } from './Segmented.svelte';
 export { default as SelectableList } from './SelectableList.svelte';
