@@ -4,14 +4,34 @@
   "version": "0.0.0",
   "description": "Shared infrastructure for a set of Svelte 5 PWA + Tauri apps, used as source",
   "type": "module",
-  "exports": {},
+  "exports": {
+    "./updates": "./src/updates/updates.svelte.ts",
+    "./updates/sw": "./src/updates/sw.ts",
+    "./updates/vite": {
+      "types": "./src/updates/vite.d.ts",
+      "default": "./src/updates/vite.js"
+    }
+  },
+  "files": [
+    "src"
+  ],
   "scripts": {
-    "check": "svelte-check --tsconfig ./tsconfig.json",
-    "test": "vitest run --passWithNoTests",
-    "test:all": "npm run check && npm test"
+    "check": "svelte-check --tsconfig ./tsconfig.json && tsc -p tsconfig.sw.json && tsc -p tsconfig.node.json",
+    "test": "vitest run",
+    "test:e2e": "sh scripts/test-e2e.sh",
+    "test:all": "npm run check && npm test && npm run test:e2e",
+    "demo": "vite --config demo/vite.config.ts"
   },
   "peerDependencies": {
-    "svelte": "^5.57.3"
+    "svelte": "^5.57.3",
+    "vite": "^8.3.6",
+    "vite-plugin-pwa": "^2.0.0"
+  },
+  "dependencies": {
+    "idb-keyval": "^6.3.0",
+    "workbox-core": "^7.4.1",
+    "workbox-precaching": "^7.4.1",
+    "workbox-routing": "^7.4.1"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
@@ -21,6 +41,8 @@
     "svelte-check": "^4.7.7",
     "typescript": "~6.0.3",
     "vite": "^8.3.6",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.1",
+    "@playwright/test": "^1.65.1",
+    "vite-plugin-pwa": "^2.0.0"
   }
 }

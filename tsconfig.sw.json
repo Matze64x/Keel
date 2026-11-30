@@ -1,0 +1,14 @@
+{
+  // service workers: no DOM
+  "extends": "@tsconfig/svelte/tsconfig.json",
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023", "WebWorker"],
+    "types": ["vite-plugin-pwa/client"],
+    "noEmit": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "skipLibCheck": true
+  },
+  "include": ["src/updates/sw.ts", "src/updates/policy.ts", "demo/src/sw.ts"]
+}

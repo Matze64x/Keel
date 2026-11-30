@@ -1,9 +1,11 @@
 {
+  // the page side (DOM): the modules, their unit tests and the demo app. The service worker has its
+  // own (tsconfig.sw.json: no DOM), the Node side too (tsconfig.node.json).
   "extends": "@tsconfig/svelte/tsconfig.json",
   "compilerOptions": {
     "target": "es2023",
     "module": "esnext",
-    "types": ["svelte", "node"],
+    "types": ["svelte", "vite/client", "vite-plugin-pwa/client"],
     "noEmit": true,
     "strict": true,
     "moduleDetection": "force",
@@ -12,5 +14,6 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src/**/*.ts", "src/**/*.svelte", "tests/**/*.ts", "vite.config.ts"]
+  "include": ["src/**/*.ts", "src/**/*.svelte", "tests/updates/**/*.ts", "demo/src/**/*.ts", "demo/src/**/*.svelte"],
+  "exclude": ["src/updates/sw.ts", "demo/src/sw.ts"]
 }

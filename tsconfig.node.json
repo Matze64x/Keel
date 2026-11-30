@@ -1,0 +1,21 @@
+{
+  // what runs in Node: Vite configs and plugins, test servers, Playwright (DOM: its page.evaluate)
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["ES2023", "DOM"],
+    "types": ["node"],
+    "skipLibCheck": true,
+    "module": "nodenext",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "moduleDetection": "force",
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": ["vite.config.ts", "demo/vite.config.ts", "playwright.config.ts", "src/updates/vite.js", "src/updates/update-server.mjs", "tests/e2e/**/*.ts"]
+}
