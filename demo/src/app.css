@@ -1,0 +1,16 @@
+/* the CSS variables `keel/ui` uses (the apps define them in their own base CSS) */
+:root {
+	--surface: #fff;
+	--text: #1a1a1a;
+	--muted: #666;
+	--border: #ddd;
+	--control-border: #bbb;
+	--accent: #2563eb;
+	--accent-soft: #dbe6fd;
+	--focus: #2563eb;
+	--tap: 2.75rem;
+}
+body {
+	background: var(--surface);
+	color: var(--text);
+}

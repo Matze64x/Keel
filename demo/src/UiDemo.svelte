@@ -1,0 +1,89 @@
+<!--
+	The demo of `keel/ui`, as the apps use it: shortcuts (n: a dialog, i: a notice, g e: an error,
+	u: a notice offering undo, c: clear it, Enter: confirm, ?: the help), notices, the modal dialog (a
+	form whose dropdown submits on Enter; one with a close button) and the segmented choice.
+-->
+<script lang="ts">
+	import { Modal, notices, Segmented, ShortcutHelp, shortcuts, type Shortcut } from 'keel/ui';
+
+	let dialogOpen = $state(false);
+	let submitted = $state<string | null>(null);
+	let size = $state<'s' | 'm' | 'l'>('m');
+	let fruit = $state('apple');
+	let infoCount = 0;
+	/** How often the dialog's `onclose` fired (not when it goes away after Save) */
+	let closed = $state(0);
+	let wideOpen = $state(false);
+
+	$effect(() => {
+		const list: Shortcut[] = [
+			{ keys: ['n'], description: 'New thing', group: 'Things', run: () => (dialogOpen = true) },
+			{ keys: ['i'], description: 'Say something', group: 'Things', run: () => notices.info(`Info ${++infoCount}`) },
+			{ keys: ['g e'], description: 'Show an error', group: 'Things', run: () => notices.error('Something failed') },
+			{ keys: ['Mod+Enter'], description: 'Save the thing', group: 'Dialog', inDialog: true, inFields: true, when: () => dialogOpen, run: () => save() },
+			{ keys: ['?'], description: 'Keyboard shortcuts', group: 'General', run: () => (shortcuts.helpOpen = true) },
+			{ keys: ['Enter'], description: 'Confirm', group: 'General', run: () => notices.info('Confirmed') },
+			{ keys: ['c'], description: 'Clear the info', group: 'General', run: () => notices.clearInfo() },
+			{ keys: ['u'], description: 'Something to undo', group: 'General', run: () => notices.info('Deleted', true) },
+		];
+		return shortcuts.add(list);
+	});
+
+	function save() {
+		submitted = fruit;
+		dialogOpen = false;
+	}
+</script>
+
+<svelte:window onkeydown={shortcuts.handle} />
+
+<section>
+	<h2>UI</h2>
+	<button onclick={() => (dialogOpen = true)}>New thing</button>
+	<Segmented label="Size" bind:value={size} options={[{ value: 's', label: 'Small' }, { value: 'm', label: 'Medium' }, { value: 'l', label: 'Large' }]} />
+	<p>Size: {size}</p>
+	<label>Name <input type="text" /></label>
+	<button onclick={() => (wideOpen = true)}>Long dialog</button>
+	<p>Closed: {closed}</p>
+	{#if submitted}<p>Saved: {submitted}</p>{/if}
+</section>
+
+<div class="notices">
+	{#each notices.list as n (n.id)}
+		<p class="notice" class:error={n.error} role={n.error ? 'alert' : 'status'}>
+			<span>{n.text}</span>
+			<button aria-label="Dismiss" title="Dismiss" onclick={() => notices.dismiss(n.id)}>×</button>
+		</p>
+	{/each}
+</div>
+
+{#if dialogOpen}
+	<Modal
+		title="New thing"
+		onclose={() => {
+			closed++;
+			dialogOpen = false;
+		}}
+		style="--accent: #c33"
+	>
+		<form
+			onsubmit={(event) => {
+				event.preventDefault();
+				save();
+			}}
+		>
+			<label>Fruit <select bind:value={fruit}><option>apple</option><option>pear</option></select></label>
+			<button type="submit">Save</button>
+		</form>
+	</Modal>
+{/if}
+
+{#if wideOpen}
+	<Modal title="Long dialog" onclose={() => (wideOpen = false)} wide closeButton>
+		<p>Long content.</p>
+	</Modal>
+{/if}
+
+{#if shortcuts.helpOpen}
+	<ShortcutHelp onclose={() => (shortcuts.helpOpen = false)} />
+{/if}

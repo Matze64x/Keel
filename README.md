@@ -88,6 +88,37 @@ For e2e tests, `keel-update-server <port> <base> <dir>` serves two published bui
 (`<dir>/first`, `<dir>/next`) and switches between them on request; `keel/test/playwright` starts
 it. See `src/updates/update-server.mjs` and Keel's own `tests/e2e/updates.spec.ts`.
 
+### `keel/ui`: UI basics
+
+```ts
+import { attempt, errorMessage, Modal, notices, Segmented, ShortcutHelp, shortcuts, touchFirst } from 'keel/ui';
+```
+
+The parts work together (Modal counts open dialogs in `shortcuts`, ShortcutHelp lists `shortcuts`,
+`showError` writes to `notices`): switch an app's own copies over all at once, not one by one.
+Also exported: `INFO_MS`, `UNDO_MS`, `displayKeys`, the classes `Notices` and `ShortcutRegistry`,
+and the types `Notice` and `Shortcut`.
+
+- `notices`: messages floating at the bottom. `info(text, undo?)` (one at a time, goes away by
+  itself; one offering undo stays longer), `error(text)` (stays until dismissed, each text once),
+  `clearInfo()`, `dismiss(id)`, and the reactive `list` the app renders. `showError` for `attempt`.
+- `attempt(notify, action)`: runs a change and shows a failure ("Couldn't save: …") instead of losing
+  it. `errorMessage(e)`: a readable message for anything thrown (Tauri rejects with strings).
+- `shortcuts`: one registry that handles the keys and feeds the help, so the help lists exactly
+  what works. Register with `shortcuts.add([...])` in an effect (it returns the removal), handle with
+  `<svelte:window onkeydown={shortcuts.handle} />`, show `<ShortcutHelp>` while `shortcuts.helpOpen`.
+  Keys like `n`, `?`, `Mod+Enter` (Ctrl, or ⌘ on Apple devices), sequences like `g t`; see `Shortcut`.
+- `touchFirst`: the device is used by touch (hints speak of tapping, keyboard help is left out).
+- `<Modal title onclose wide? closeButton? style?>`: a modal `<dialog>`: traps the focus, closes on
+  Escape, returns the focus; while open only `inDialog` shortcuts apply; Enter in a dropdown submits
+  the dialog's form. Full screen on phones. `style` e.g. sets another `--accent`.
+- `<Segmented label bind:value options>`: a few options side by side (a radio group).
+
+The components use the app's CSS variables: `--surface`, `--text`, `--muted`, `--border`,
+`--control-border`, `--accent`, `--accent-soft`, `--focus` (else `--accent`) and `--tap` (the least
+height of something to tap, else 2.25rem, the apps' desktop value). Buttons inside them get their
+look from the app's CSS (e.g. `.primary`). Texts are in English.
+
 ### `keel/test/playwright`: the end-to-end test setup
 
 The whole Playwright config, in `playwright.config.ts`:

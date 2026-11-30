@@ -1,11 +1,12 @@
 <!--
 	The demo app: what an app's update UI does with `keel/updates` (as in the apps' settings dialog
-	and update notice). The update setting is kept in localStorage.
+	and update notice; the update setting is kept in localStorage), and `keel/ui` (UiDemo).
 -->
 <script lang="ts">
 	import { APP_VERSION, Updates } from 'keel/updates';
 	import { onMount } from 'svelte';
 	import { POLICY_KEY } from './policy-key';
+	import UiDemo from './UiDemo.svelte';
 
 	const SETTING_KEY = 'keel-demo-updates';
 	let automatic = $state(localStorage.getItem(SETTING_KEY) !== 'ask');
@@ -46,6 +47,7 @@
 		</fieldset>
 	{/if}
 	<button onclick={() => dialog?.showModal()}>Open a dialog</button>
+	<UiDemo />
 	{#if updates.available && !automatic}
 		<p role="status">New version available. <button onclick={() => void updates.apply()}>Update</button></p>
 	{/if}
