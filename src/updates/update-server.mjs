@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // A test server for an app's e2e update tests: serves a published build below <base>, from
 // <dir>/first, or from <dir>/next (a build with another version) after a GET of /publish/next
 // (/publish/first switches back), as GitHub Pages would after a new version was published. A
@@ -6,15 +7,15 @@
 // GET /publish/next/lag/<ms> publishes the next version, but its service worker script only after
 // <ms> (a CDN that still has the old sw.js while version.json is already new).
 //
-// Usage: node node_modules/keel/src/updates/update-server.mjs <port> <base> <dir>
-//   e.g. node node_modules/keel/src/updates/update-server.mjs 5398 /Discipline/ dist-update
+// Usage: keel-update-server <port> <base> <dir>   (an app gets it with Keel, e.g. `npx keel-update-server`)
+//   e.g. keel-update-server 5418 /Discipline/ dist-update
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
 
 const [port, BASE, DIR] = process.argv.slice(2);
 if (!port || !BASE?.startsWith('/') || !BASE.endsWith('/') || !DIR) {
-	console.error('Usage: update-server.mjs <port> <base, e.g. /App/> <dir with first/ and next/>');
+	console.error('Usage: keel-update-server <port> <base, e.g. /App/> <dir with first/ and next/>');
 	process.exit(2);
 }
 /** @type {Record<string, string>} */

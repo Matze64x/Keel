@@ -12,6 +12,9 @@
       "default": "./src/updates/vite.js"
     }
   },
+  "bin": {
+    "keel-update-server": "src/updates/update-server.mjs"
+  },
   "files": [
     "src"
   ],

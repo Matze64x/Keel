@@ -15,10 +15,11 @@ export default defineConfig({
 	use: { trace: 'retain-on-failure' },
 	webServer: [
 		// two published builds of different versions, for updates (src/updates/update-server.mjs):
-		// one server per project (5398 Firefox, 5399 iPhone), since publishing switches a whole server
+		// one server per project (5458 Firefox, 5459 iPhone), since publishing switches a whole
+		// server. Keel's ports are 545x, each app has its own range: test runs can overlap.
 		{
-			command: `${build('dist-update/first')} && ${build('dist-update/next', 'next')} && (node src/updates/update-server.mjs 5399 /Demo/ demo/dist-update & node src/updates/update-server.mjs 5398 /Demo/ demo/dist-update)`,
-			url: 'http://127.0.0.1:5398/Demo/',
+			command: `${build('dist-update/first')} && ${build('dist-update/next', 'next')} && (node src/updates/update-server.mjs 5459 /Demo/ demo/dist-update & node src/updates/update-server.mjs 5458 /Demo/ demo/dist-update)`,
+			url: 'http://127.0.0.1:5458/Demo/',
 			reuseExistingServer: false,
 		},
 	],

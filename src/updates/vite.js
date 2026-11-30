@@ -39,3 +39,28 @@ export function appVersion(envPrefix) {
 		},
 	};
 }
+
+/** What the service worker precaches by default: the whole app (never version.json, see `pwaOptions`) */
+const GLOB_PATTERNS = ['**/*.{js,css,html,svg,png}'];
+
+/**
+ * The vite-plugin-pwa options `keel/updates` needs, given the app's manifest: its own service
+ * worker (`<srcDir>/<filename>`, calling `startServiceWorker`), registered by `Updates` (not by the
+ * plugin), none in the desktop app (Tauri ships its files itself). `version.json` must never be
+ * precached: the service worker would answer the check from its cache and no update would be seen.
+ * @param {{ manifest: Partial<import('vite-plugin-pwa').ManifestOptions>, srcDir?: string, filename?: string, globPatterns?: string[] }} options
+ * @returns {Partial<import('vite-plugin-pwa').VitePWAOptions>}
+ */
+export function pwaOptions({ manifest, srcDir = 'src/sw', filename = 'sw.ts', globPatterns = GLOB_PATTERNS }) {
+	if (globPatterns.some((pattern) => pattern.includes('json'))) throw new Error('pwaOptions: version.json must not be precached (no "json" in globPatterns)');
+	return {
+		disable: Boolean(process.env['TAURI_ENV_PLATFORM']),
+		strategies: 'injectManifest',
+		srcDir,
+		filename,
+		registerType: 'prompt',
+		injectRegister: false,
+		manifest,
+		injectManifest: { globPatterns },
+	};
+}

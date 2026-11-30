@@ -12,7 +12,7 @@ test.describe.configure({ mode: 'serial', timeout: 90_000 });
 let server = '';
 let PUBLISHED = '';
 test.beforeEach(async ({ request }, testInfo) => {
-	server = `http://127.0.0.1:${testInfo.project.name === 'iphone' ? 5399 : 5398}`;
+	server = `http://127.0.0.1:${testInfo.project.name === 'iphone' ? 5459 : 5458}`;
 	PUBLISHED = `${server}/Demo/`;
 	await request.get(`${server}/publish/first`);
 });
@@ -72,7 +72,7 @@ test('manual updates: a new version waits until Update, then takes over', async 
 		const registration = await navigator.serviceWorker.ready;
 		for (let i = 0; i < 3; i++) {
 			await registration.update().catch(() => undefined);
-			await new Promise((r) => setTimeout(r, 1000));
+			await new Promise((r) => setTimeout(r, 500));
 		}
 		return registration.waiting === null && registration.installing === null;
 	});
@@ -97,9 +97,10 @@ test('manual updates: a new version waits until Update, then takes over', async 
 test('manual: Update tapped while the server still has the old service worker (just published): it keeps trying', async ({ page }) => {
 	await openPublished(page);
 	await page.getByLabel('Manual').check();
-	// version.json is new at once, sw.js only 10 s later (longer than one try without the retries:
-	// it waited 60 s after its single try, so the poll below would fail)
-	await page.request.get(`${server}/publish/next/lag/10000`);
+	// version.json is new at once, sw.js only 4 s later: the first try (at most ~2.5 s in, after the
+	// Check guard below) still gets the old one, so only a retry brings the new version (code that
+	// tried once and then waited 60 s, as before the retries, fails the poll below)
+	await page.request.get(`${server}/publish/next/lag/4000`);
 	// (the app may notice the new version by itself first: the button then says Update)
 	await page
 		.getByRole('button', { name: 'Check for updates' })

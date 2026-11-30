@@ -36,14 +36,16 @@ The desktop app (Tauri) and the dev server do nothing.
 The app needs `vite-plugin-pwa`, `svelte` and `vite`. In `vite.config.ts`:
 
 ```ts
-import { appVersion } from 'keel/updates/vite';
+import { appVersion, pwaOptions } from 'keel/updates/vite';
 
 plugins: [
   svelte(),
   // __APP_VERSION__ and version.json, from git; env APP_VERSION replaces it, APP_VERSION_SUFFIX is
   // appended. Also keeps Keel out of the dev server's pre-bundling (optimizeDeps.exclude).
   appVersion('APP'),
-  VitePWA({ strategies: 'injectManifest', srcDir: 'src/sw', filename: 'sw.ts', registerType: 'prompt', injectRegister: false, /* … */ }),
+  // the service worker src/sw/sw.ts, no service worker in the desktop app, and never version.json
+  // in the precache (the update check would be answered from the cache)
+  VitePWA(pwaOptions({ manifest: { name: 'App', /* … */ } })),
 ],
 ```
 
@@ -51,7 +53,7 @@ The service worker (`src/sw/sw.ts`):
 
 ```ts
 import { startServiceWorker } from 'keel/updates/sw';
-startServiceWorker({ policyKey: 'app-update-policy-v1' });
+startServiceWorker({ policyKey: POLICY_KEY });
 ```
 
 The page:
@@ -60,9 +62,10 @@ The page:
 import { APP_VERSION, Updates } from 'keel/updates';
 
 export const updates = new Updates({
-  // the same as the service worker's. Never change it: an app moving to Keel keeps its old key, or
-  // the installed version finds no policy and installs the next one without asking
-  policyKey: 'app-update-policy-v1',
+  // the same as the service worker's (keep it in one small module both import). Never change it:
+  // an app moving to Keel keeps its old key, or the installed version finds no policy and installs
+  // the next one without asking
+  policyKey: POLICY_KEY,
   isAutomatic: () => settings.updates === 'auto',
   setAutomatic: (auto) => (settings.updates = auto ? 'auto' : 'ask'),
 });
@@ -70,15 +73,20 @@ export const updates = new Updates({
 const stop = await updates.start(() => workspace.settled());
 ```
 
-`APP_VERSION` and the page's `__APP_VERSION__` are declared in Keel: an app needs no declaration of
-its own. `idb-keyval` and `workbox-*` come with Keel.
+Type checking: the page's tsconfig needs the types `vite/client` and `vite-plugin-pwa/client`; the
+service worker's needs the lib `WebWorker` and the types `vite-plugin-pwa/client`. Use
+`APP_VERSION`: `__APP_VERSION__` is only declared inside Keel. `idb-keyval` and `workbox-*` come
+with Keel.
+
+The app is expected to use native `<dialog>` elements for anything being edited: an automatic
+update never switches while one is open. Messages (`failure`) are in English.
 
 `updates` has `supported`, `available`, `busy`, `updating`, `checked` and `failure` (reactive), and
 `check()`, `apply()` and `setAutomatic(auto)`.
 
-For e2e tests, `src/updates/update-server.mjs <port> <base> <dir>` serves two published builds
-(`<dir>/first`, `<dir>/next`) and switches between them on request; see its header and Keel's own
-`tests/e2e/updates.spec.ts`.
+For e2e tests, `keel-update-server <port> <base> <dir>` (`npx keel-update-server` in the app)
+serves two published builds (`<dir>/first`, `<dir>/next`) and switches between them on request;
+see `src/updates/update-server.mjs` and Keel's own `tests/e2e/updates.spec.ts`.
 
 ## Developing
 
