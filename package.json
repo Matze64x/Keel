@@ -10,10 +10,15 @@
     "./updates/vite": {
       "types": "./src/updates/vite.d.ts",
       "default": "./src/updates/vite.js"
+    },
+    "./test/playwright": {
+      "types": "./src/test/playwright.d.ts",
+      "default": "./src/test/playwright.js"
     }
   },
   "bin": {
-    "keel-update-server": "src/updates/update-server.mjs"
+    "keel-update-server": "src/updates/update-server.mjs",
+    "keel-test-e2e": "src/test/test-e2e.sh"
   },
   "files": [
     "src"
@@ -21,14 +26,23 @@
   "scripts": {
     "check": "svelte-check --tsconfig ./tsconfig.json && tsc -p tsconfig.sw.json && tsc -p tsconfig.node.json",
     "test": "vitest run",
-    "test:e2e": "sh scripts/test-e2e.sh",
+    "test:e2e": "sh src/test/test-e2e.sh KEEL_DEMO",
     "test:all": "npm run check && npm test && npm run test:e2e",
     "demo": "vite --config demo/vite.config.ts"
   },
   "peerDependencies": {
     "svelte": "^5.57.3",
     "vite": "^8.3.6",
-    "vite-plugin-pwa": "^2.0.0"
+    "vite-plugin-pwa": "^2.0.0",
+    "@playwright/test": "^1.65.1"
+  },
+  "peerDependenciesMeta": {
+    "@playwright/test": {
+      "optional": true
+    },
+    "vite-plugin-pwa": {
+      "optional": true
+    }
   },
   "dependencies": {
     "idb-keyval": "^6.3.0",

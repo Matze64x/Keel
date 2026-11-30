@@ -5,6 +5,7 @@
  * the other (they switch it).
  */
 import { expect, test, type Page } from '@playwright/test';
+import { e2eUrls } from 'keel/test/playwright';
 
 // (serial: they switch the server; slow: they wait for downloads and installs on purpose)
 test.describe.configure({ mode: 'serial', timeout: 90_000 });
@@ -12,8 +13,9 @@ test.describe.configure({ mode: 'serial', timeout: 90_000 });
 let server = '';
 let PUBLISHED = '';
 test.beforeEach(async ({ request }, testInfo) => {
-	server = `http://127.0.0.1:${testInfo.project.name === 'iphone' ? 5459 : 5458}`;
-	PUBLISHED = `${server}/Demo/`;
+	const urls = e2eUrls(testInfo);
+	server = urls.updateServer;
+	PUBLISHED = `${server}${urls.base}`;
 	await request.get(`${server}/publish/first`);
 });
 

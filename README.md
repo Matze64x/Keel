@@ -84,9 +84,42 @@ update never switches while one is open. Messages (`failure`) are in English.
 `updates` has `supported`, `available`, `busy`, `updating`, `checked` and `failure` (reactive), and
 `check()`, `apply()` and `setAutomatic(auto)`.
 
-For e2e tests, `keel-update-server <port> <base> <dir>` (`npx keel-update-server` in the app)
-serves two published builds (`<dir>/first`, `<dir>/next`) and switches between them on request;
-see `src/updates/update-server.mjs` and Keel's own `tests/e2e/updates.spec.ts`.
+For e2e tests, `keel-update-server <port> <base> <dir>` serves two published builds
+(`<dir>/first`, `<dir>/next`) and switches between them on request; `keel/test/playwright` starts
+it. See `src/updates/update-server.mjs` and Keel's own `tests/e2e/updates.spec.ts`.
+
+### `keel/test/playwright`: the end-to-end test setup
+
+The whole Playwright config, in `playwright.config.ts`:
+
+```ts
+import { defineConfig } from '@playwright/test';
+import { e2eConfig } from 'keel/test/playwright';
+
+export default defineConfig(e2eConfig({ name: 'App', envPrefix: 'APP', port: 5410 }));
+```
+
+- Tests in `tests/e2e`, in Firefox and in WebKit as on the iPhone (projects `firefox`, `iphone`).
+- Servers: the dev server, the build as published below `/<name>/` (in `dist-pages`, which the
+  publish workflow uploads), and two published versions for the update tests (`dist-update`).
+- Ports from the app's own range, so the apps' tests can run at the same time: `port` the dev
+  server, +1 the published build, +8 / +9 the update servers. Ranges: Discipline 5410,
+  CashGuard 5420, Cogito 5430, Clavile 5440, Keel 5450.
+- 4 workers on a developer's machine (the apps' runs may overlap), Playwright's default in CI;
+  `E2E_WORKERS=<n>` overrides it.
+- A test finds the servers with `e2eUrls(testInfo)`: `published` (the published build's URL),
+  `updateServer` (this project's update server), `base`. `e2ePorts(port)` gives the ports.
+- More servers, projects or options: `defineConfig(e2eConfig({ … }), { webServer: …, projects: […] })`
+  (Playwright adds the servers and merges `use` and projects by name). Options `viteConfig` (a Vite
+  config file other than the default) and `root` (the Vite root, if not the app's folder) are for
+  apps laid out differently, like Keel's demo.
+
+Run the tests in Docker, in Microsoft's Playwright image (as in CI, so both render alike):
+`keel-test-e2e <envPrefix> [playwright arguments]`, e.g. in `package.json`
+`"test:e2e": "keel-test-e2e APP"`, and in the CI workflow `npx keel-test-e2e APP`. It runs in the
+app's folder (npm's, also from a subfolder), passes `CI`, `E2E_WORKERS` and the app's version
+(`<envPrefix>_VERSION`: the image may have no git) into the container, and sets
+`<envPrefix>_IN_CONTAINER=1`.
 
 ## Developing
 

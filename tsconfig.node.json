@@ -17,5 +17,5 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["vite.config.ts", "demo/vite.config.ts", "playwright.config.ts", "src/updates/vite.js", "src/updates/update-server.mjs", "tests/e2e/**/*.ts"]
+  "include": ["vite.config.ts", "demo/vite.config.ts", "playwright.config.ts", "src/updates/vite.js", "src/updates/update-server.mjs", "src/test/playwright.js", "tests/e2e/**/*.ts"]
 }
