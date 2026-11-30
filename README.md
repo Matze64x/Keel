@@ -118,7 +118,7 @@ and the types `Notice` and `Shortcut`.
   shortcuts, listed in the help under `group`); only the rows near the screen are rendered, so
   thousands stay fast. Options: `open` (`'click'`: a click or tap opens a row; `'double-click'`: a
   double click, or a tap on a touch screen), `shared` (`'first'`/`'other'`: several lists in one
-  view, keys go to the focused one), `showSelection`, `cards`, `bind:element`, `topInset` (where
+  view, keys go to the focused one), `showSelection`, `selectionBar` (false: the selected row only tinted, no bar on its left), `cards`, `bind:element`, `topInset` (where
   the visible part of the page starts, below a sticky header; default: below the page's first
   `<header>`). `focus()` (on the component) puts the focus into the list without scrolling.
 

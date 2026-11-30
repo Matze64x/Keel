@@ -95,3 +95,16 @@ test('showSelection: off, the selected row isn\'t highlighted (but still selecte
 	await expect(option).toHaveAttribute('aria-selected', 'true');
 	await expect(option).not.toHaveClass(/selected/);
 });
+
+test('selectionBar: off, the selected row has only its background, no bar', async ({ page }) => {
+	await rows(page).evaluate((list) => (list as HTMLElement).focus({ preventScroll: true }));
+	const option = rows(page).getByRole('option', { selected: true });
+	const shadow = () => option.evaluate((e) => getComputedStyle(e).boxShadow);
+	const background = () => option.evaluate((e) => getComputedStyle(e).backgroundColor);
+	expect(await shadow()).toContain('inset');
+	const tinted = await background();
+	await page.getByLabel('Selection bar').uncheck();
+	await rows(page).evaluate((list) => (list as HTMLElement).focus({ preventScroll: true }));
+	expect(await shadow()).toBe('none');
+	expect(await background()).toBe(tinted);
+});
