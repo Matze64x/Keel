@@ -18,6 +18,9 @@ Keel ships TypeScript and Svelte source, no build step: the app's Vite compiles 
 keel = { git = "https://github.com/Matze64x/Keel", rev = "<commit>" }
 ```
 
+npm 12 refuses git dependencies by default: commit an `.npmrc` with `allow-git=root` (only the
+project's own git dependencies; also needed for `npm ci` in CI).
+
 Every module has its own entry point (`keel/<module>`), so an app takes only what it uses.
 
 ## Modules
@@ -66,6 +69,9 @@ export const updates = new Updates({
 // when the app starts; `settled` waits until all changes are saved (the update reloads the page)
 const stop = await updates.start(() => workspace.settled());
 ```
+
+`APP_VERSION` and the page's `__APP_VERSION__` are declared in Keel: an app needs no declaration of
+its own. `idb-keyval` and `workbox-*` come with Keel.
 
 `updates` has `supported`, `available`, `busy`, `updating`, `checked` and `failure` (reactive), and
 `check()`, `apply()` and `setAutomatic(auto)`.
