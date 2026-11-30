@@ -1,0 +1,13 @@
+node_modules/
+dist/
+target/
+test-results/
+playwright-report/
+tests/e2e-results/
+*.log
+.DS_Store
+
+# local notes, plans and messages from the app sessions: not part of the repository
+/.claude/
+/docs/
+/inbox/
