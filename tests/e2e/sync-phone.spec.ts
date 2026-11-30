@@ -1,0 +1,313 @@
+/**
+ * keel/sync's phone side (PhoneSync, the WebRTC link, Devices, SyncSwitch) in the demo app
+ * (`/?sync`). The browser's `RTCPeerConnection` is replaced by a fake whose other end is the PC,
+ * played here in the test: it answers the first message (pairing secret or token) as the desktop
+ * app's Rust side does, then runs the PC's side of the sync (`PeerSession`). What the phone puts on
+ * the wire (data channel label, the answer it made from the QR code, frames, first messages) is
+ * checked as it is. The real thing (the apps' Rust endpoint over real WebRTC) is each app's own
+ * phone-sync.spec.ts.
+ */
+import { expect, test, type Page } from '@playwright/test';
+import { addNote, EMPTY, FORMAT_VERSION, mergeNotes, parseNotes, serializeNotes, summarizeNotes, totalNoteChanges, type NoteChanges, type NotesData } from '../../demo/src/notes';
+import type { StoredBase, SyncFormat, SyncMessage } from 'keel/sync/core';
+import { runnerImport } from 'vite';
+
+// (Node doesn't load TypeScript from node_modules: an app's test loads Keel's through Vite, so this one does too)
+const { answerFor, parsePairingCode, PeerSession, Reassembler, splitFrames } = (await runnerImport<typeof import('keel/sync/core')>('keel/sync/core')).module;
+
+const format: SyncFormat<NotesData, NoteChanges> = { version: FORMAT_VERSION, parse: parseNotes, serialize: serializeNotes, merge: mergeNotes, summarize: summarizeNotes, total: totalNoteChanges };
+
+const PC_ID = '00000000000000aa';
+const TOKEN = 'ab'.repeat(32);
+const CODE = `KD1|192.168.1.20|47680|pcufrag1|pcpassword0123456789abcd|${'0c'.repeat(32)}|SecretSecret12345678|${PC_ID}`;
+/** The offer the fake browser makes */
+const OFFER = 'v=0\r\no=- 4 2 IN IP4 127.0.0.1\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=mid:0\r\n';
+
+const notes = (page: Page) => page.getByRole('list', { name: 'Notes' }).getByRole('listitem');
+const note = (page: Page, text: string) => notes(page).filter({ has: page.getByText(text, { exact: true }) });
+const syncState = (page: Page) => page.locator('header .sync');
+
+/** The PC: answers the phone's connections as the desktop app does, and syncs with it */
+class Pc {
+	working: NotesData = EMPTY;
+	readonly bases = new Map<string, StoredBase<NotesData>>();
+	/** Each connection: its data channel's label, the phone's answer, and the messages it sent */
+	readonly connections = new Map<number, { label: string; answer: string; messages: string[]; session: InstanceType<typeof PeerSession<NotesData, NoteChanges>> | null; reassembler: InstanceType<typeof Reassembler> }>();
+	/** The answer to the phone's first message */
+	reply: (first: { t: string; id: string; name: string }) => Record<string, unknown> = (first) => ({ t: 'ok', id: PC_ID, name: 'Desk', ...(first.t === 'pair' ? { token: TOKEN } : {}) });
+	errors: string[] = [];
+	#out: Promise<unknown> = Promise.resolve();
+
+	constructor(readonly page: Page) {}
+
+	async install() {
+		await this.page.exposeBinding('__pcConnect', (_source, conn: number, label: string, answer: string) => {
+			this.connections.set(conn, { label, answer, messages: [], session: null, reassembler: new Reassembler(Infinity) });
+		});
+		await this.page.exposeBinding('__pcFrame', (_source, conn: number, frame: string | null) => this.#frame(conn, frame));
+		await this.page.addInitScript(
+			({ offer }) => {
+				let nextConn = 1;
+				const channels: Record<number, { onmessage: ((e: { data: string }) => void) | null; close(): void }> = {};
+				const w = window as never as Record<string, (...args: unknown[]) => Promise<void>>;
+				Object.assign(window, { __pcDeliver: (conn: number, frame: string) => channels[conn]?.onmessage?.({ data: frame }), __pcDrop: (conn: number) => channels[conn]?.close() });
+				class FakeChannel {
+					readyState = 'connecting';
+					bufferedAmount = 0;
+					bufferedAmountLowThreshold = 0;
+					onopen: (() => void) | null = null;
+					onclose: (() => void) | null = null;
+					onerror: (() => void) | null = null;
+					onmessage: ((e: { data: string }) => void) | null = null;
+					onbufferedamountlow: (() => void) | null = null;
+					constructor(
+						readonly label: string,
+						readonly conn: number,
+					) {}
+					send(frame: string) {
+						void w['__pcFrame']!(this.conn, frame);
+					}
+					close() {
+						if (this.readyState === 'closed') return;
+						this.readyState = 'closed';
+						void w['__pcFrame']!(this.conn, null);
+						this.onclose?.();
+					}
+				}
+				class FakePeerConnection {
+					connectionState = 'new';
+					onconnectionstatechange: (() => void) | null = null;
+					channel: FakeChannel | null = null;
+					createDataChannel(label: string, options: { negotiated: boolean; id: number }) {
+						if (!options.negotiated || options.id !== 0) throw new Error('not the negotiated channel 0');
+						const conn = nextConn++;
+						return (this.channel = channels[conn] = new FakeChannel(label, conn));
+					}
+					async createOffer() {
+						return { type: 'offer', sdp: offer };
+					}
+					async setLocalDescription() {}
+					async setRemoteDescription(description: { sdp: string }) {
+						const channel = this.channel!;
+						await w['__pcConnect']!(channel.conn, channel.label, description.sdp);
+						setTimeout(() => {
+							channel.readyState = 'open';
+							this.connectionState = 'connected';
+							channel.onopen?.();
+						}, 10);
+					}
+					close() {
+						this.connectionState = 'closed';
+						this.channel?.close();
+					}
+				}
+				Object.assign(window, { RTCPeerConnection: FakePeerConnection });
+			},
+			{ offer: OFFER },
+		);
+	}
+
+	#send(conn: number, text: string) {
+		for (const frame of splitFrames(text)) this.#out = this.#out.then(() => this.page.evaluate(([conn, frame]) => (window as never as { __pcDeliver: (c: number, f: string) => void }).__pcDeliver(conn, frame), [conn, frame] as const)).catch(() => undefined);
+	}
+
+	#frame(conn: number, frame: string | null) {
+		const c = this.connections.get(conn)!;
+		if (frame === null) return c.session?.close();
+		const message = c.reassembler.push(frame);
+		if (message === null) return;
+		c.messages.push(message);
+		if (c.session) return c.session.receive(JSON.parse(message) as SyncMessage);
+		const first = JSON.parse(message) as { t: string; id: string; name: string };
+		const reply = this.reply(first);
+		this.#send(conn, JSON.stringify(reply));
+		if (reply['t'] !== 'ok') return;
+		c.session = new PeerSession({
+			self: { id: PC_ID, name: 'Desk', kind: 'pc' },
+			merger: true,
+			format,
+			appName: 'Demo',
+			peerId: first.id,
+			store: {
+				current: () => this.working,
+				transact: async (peer, change) => {
+					const r = change(this.working, this.bases.get(peer) ?? null);
+					this.working = r.working;
+					if (r.base) this.bases.set(peer, r.base);
+					return r.value;
+				},
+			},
+			send: (m) => this.#send(conn, JSON.stringify(m)),
+			onFailed: (e) => this.errors.push(e.message),
+		});
+		c.session.start();
+	}
+
+	/** An edit on the PC, passed on to the phone */
+	edit(change: (data: NotesData) => NotesData) {
+		this.working = change(this.working);
+		for (const c of this.connections.values()) c.session?.localChanged();
+	}
+
+	texts() {
+		return this.working.notes.map((n) => n.text).sort();
+	}
+}
+
+async function openSettings(page: Page) {
+	await page.getByRole('button', { name: 'Settings' }).click();
+	return page.getByRole('dialog', { name: 'Settings' });
+}
+
+async function add(page: Page, text: string) {
+	await page.getByLabel('New note').fill(text);
+	await page.getByRole('button', { name: 'Add', exact: true }).click();
+	await expect(note(page, text)).toBeVisible();
+}
+
+async function typeCode(page: Page, text: string) {
+	const dialog = await openSettings(page);
+	await dialog.getByText('Enter the code instead').click();
+	await dialog.getByLabel('Pairing code').fill(text);
+	await dialog.getByRole('button', { name: 'Pair', exact: true }).click();
+	return dialog;
+}
+
+/** What the phone stores under the demo's `storageKey` */
+const stored = (page: Page) =>
+	page.evaluate(async () => {
+		const db = await new Promise<IDBDatabase>((resolve, reject) => {
+			const request = indexedDB.open('keyval-store');
+			request.onsuccess = () => resolve(request.result);
+			request.onerror = () => reject(request.error);
+		});
+		return new Promise<unknown>((resolve) => {
+			const request = db.transaction('keyval').objectStore('keyval').get('keel-demo-sync-v1');
+			request.onsuccess = () => resolve(request.result);
+		});
+	});
+
+async function open(page: Page) {
+	await page.goto('/?sync');
+	await expect(page.getByRole('switch', { name: 'Sync' })).toBeEnabled();
+}
+
+test('pairing with a PC by its code, then syncing both ways; after a restart it connects with its token', async ({ page }) => {
+	const pc = new Pc(page);
+	await pc.install();
+	pc.working = addNote(addNote(EMPTY, 'On the PC', 1), 'Also on the PC', 2);
+	await open(page);
+	await add(page, 'On the phone');
+	await expect(syncState(page)).toHaveText('Sync off');
+	await page.getByRole('switch', { name: 'Sync' }).check();
+	await expect(syncState(page)).toHaveText('Not paired');
+
+	const dialog = await typeCode(page, CODE);
+	await expect(dialog.getByRole('status')).toHaveText('Paired with Desk.');
+	await expect(dialog.getByText('Desk', { exact: true })).toBeVisible();
+	await expect(dialog.getByText('connected', { exact: true })).toBeVisible();
+	await dialog.getByRole('button', { name: 'Done' }).click();
+
+	// on the wire as the desktop app expects it
+	const [first] = [...pc.connections.values()];
+	expect(first!.label).toBe('keel-demo');
+	expect(first!.answer).toBe(answerFor(parsePairingCode(CODE, 'KD1')!, OFFER));
+	const device = ((await stored(page)) as { device: { id: string; name: string } }).device;
+	expect(first!.messages[0]).toBe(JSON.stringify({ t: 'pair', secret: 'SecretSecret12345678', id: device.id, name: device.name }));
+	expect(first!.messages[1]).toBe(JSON.stringify({ type: 'hello', protocol: 1, format: FORMAT_VERSION, device: { id: device.id, name: device.name, kind: 'phone' } }));
+
+	// both sides combined, and reported
+	await expect(notes(page)).toHaveCount(3);
+	await expect.poll(() => pc.texts()).toEqual(['Also on the PC', 'On the PC', 'On the phone']);
+	await expect(page.getByRole('status')).toContainText('Synced with Desk. Notes: 2 added.');
+	await expect(syncState(page)).toHaveText('1 connected');
+
+	// edits travel both ways
+	await add(page, 'Later on the phone');
+	await expect.poll(() => pc.texts()).toContain('Later on the phone');
+	pc.edit((d) => addNote(d, 'Later on the PC', 3));
+	await expect(note(page, 'Later on the PC')).toBeVisible();
+
+	// stored in the apps' shape
+	const saved = (await stored(page)) as { pairings: { pairedAt: number }[] };
+	expect(saved.pairings[0]!.pairedAt).toBeGreaterThan(Date.now() - 60_000);
+	expect(JSON.stringify(saved)).toBe(
+		JSON.stringify({
+			device,
+			pairings: [{ ip: '192.168.1.20', port: 47680, ufrag: 'pcufrag1', pass: 'pcpassword0123456789abcd', fingerprint: '0c'.repeat(32), pcId: PC_ID, name: 'Desk', token: TOKEN, pairedAt: saved.pairings[0]!.pairedAt }],
+		}),
+	);
+
+	// restarted: off at every start; turned on, it connects with its token
+	await page.reload();
+	await expect(page.getByRole('switch', { name: 'Sync' })).toBeEnabled();
+	await expect(syncState(page)).toHaveText('Sync off');
+	await page.getByRole('switch', { name: 'Sync' }).check();
+	await expect(syncState(page)).toHaveText('1 connected');
+	const again = [...pc.connections.values()].at(-1)!;
+	expect(again.messages[0]).toBe(JSON.stringify({ t: 'auth', id: device.id, token: TOKEN, name: device.name }));
+	expect(pc.errors).toEqual([]);
+});
+
+test('a code of another app, or a PC that refuses: the reason shows', async ({ page }) => {
+	const pc = new Pc(page);
+	await pc.install();
+	await open(page);
+	await page.getByRole('switch', { name: 'Sync' }).check();
+	const dialog = await typeCode(page, CODE.replace('KD1', 'DS1'));
+	await expect(dialog.getByRole('alert')).toHaveText('That’s not a Demo pairing code.');
+	pc.reply = () => ({ t: 'denied', reason: 'The pairing code expired. Show a new one.' });
+	await dialog.getByLabel('Pairing code').fill(CODE);
+	await dialog.getByRole('button', { name: 'Pair', exact: true }).click();
+	await expect(dialog.getByRole('alert')).toHaveText('The pairing code expired. Show a new one.');
+	await expect(dialog).toContainText('No PCs paired.');
+});
+
+test('the stored pairings (as the apps store them) are listed; renaming and removing write them back', async ({ page }) => {
+	await page.goto('/?sync');
+	await expect(page.getByRole('switch', { name: 'Sync' })).toBeEnabled();
+	const pairing = { ip: '192.168.1.20', port: 47680, ufrag: 'pcufrag1', pass: 'pcpassword0123456789abcd', fingerprint: '0c'.repeat(32), pcId: PC_ID, name: 'Office PC', token: TOKEN, pairedAt: 1_700_000_000_000 };
+	await page.evaluate(
+		async ({ pairing }) => {
+			const db = await new Promise<IDBDatabase>((resolve) => {
+				const request = indexedDB.open('keyval-store');
+				request.onsuccess = () => resolve(request.result);
+			});
+			const transaction = db.transaction('keyval', 'readwrite');
+			transaction.objectStore('keyval').put({ device: { id: '0123456789abcdef', name: 'My iPhone' }, pairings: [pairing] }, 'keel-demo-sync-v1');
+			localStorage.setItem('keel-demo-last-synced-v1', JSON.stringify({ [pairing.pcId]: Date.UTC(2026, 0, 15, 12) }));
+			await new Promise((resolve) => (transaction.oncomplete = resolve));
+		},
+		{ pairing },
+	);
+	await page.reload();
+	const dialog = await openSettings(page);
+	await expect(dialog.getByText('Office PC', { exact: true })).toBeVisible();
+	// (the demo's date format)
+	await expect(dialog.getByText('synced on 2026-01-15')).toBeVisible();
+	await expect(dialog.getByLabel('Name')).toHaveValue('My iPhone');
+	await dialog.getByLabel('Name').fill('Pocket');
+	await dialog.getByRole('button', { name: 'Save' }).click();
+	await expect(dialog.getByRole('status')).toHaveText('Name saved.');
+	expect(await stored(page)).toEqual({ device: { id: '0123456789abcdef', name: 'Pocket' }, pairings: [pairing] });
+
+	await dialog.getByRole('button', { name: 'Remove' }).click();
+	await dialog.getByRole('button', { name: 'Remove for good' }).click();
+	await expect(dialog).toContainText('No PCs paired.');
+	expect(await stored(page)).toEqual({ device: { id: '0123456789abcdef', name: 'Pocket' }, pairings: [] });
+	expect(await page.evaluate(() => localStorage.getItem('keel-demo-last-synced-v1'))).toBe('{}');
+});
+
+test('one tab syncs: another one says so and changes nothing', async ({ page, context }) => {
+	await open(page);
+	const other = await context.newPage();
+	await other.goto('/?sync');
+	await expect(syncState(other)).toHaveText('Other tab syncs');
+	await expect(other.getByRole('switch', { name: 'Sync' })).toBeDisabled();
+	const dialog = await openSettings(other);
+	await expect(dialog).toContainText('Change devices in the tab that syncs.');
+	await expect(dialog.getByLabel('Name')).toBeDisabled();
+	// the tab that synced closes: the other takes over
+	await page.close();
+	await expect(other.getByRole('switch', { name: 'Sync' })).toBeEnabled();
+});

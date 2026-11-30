@@ -20,7 +20,9 @@
     "./ui/mobile-first.css": "./src/ui/mobile-first.css",
     "./ui/desktop-first.css": "./src/ui/desktop-first.css",
     "./desktop": "./src/desktop/index.ts",
-    "./workspace": "./src/workspace/index.ts"
+    "./workspace": "./src/workspace/index.ts",
+    "./sync": "./src/sync/index.ts",
+    "./sync/core": "./src/sync/core.ts"
   },
   "bin": {
     "keel-update-server": "src/updates/update-server.mjs",
@@ -60,6 +62,7 @@
   },
   "dependencies": {
     "idb-keyval": "^6.3.0",
+    "jsqr": "^1.4.0",
     "workbox-core": "^7.4.1",
     "workbox-precaching": "^7.4.1",
     "workbox-routing": "^7.4.1"

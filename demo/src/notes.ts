@@ -146,3 +146,50 @@ export function planImport(working: NotesData, theirs: NotesData): ImportPlan {
 export function cleared(current: NotesData | null): NotesData {
 	return current && current.title !== '' ? { ...EMPTY, title: current.title } : EMPTY;
 }
+
+// ------------------------------------------------------------------------------------- sync
+
+/** A three-way merge, note by note (`base` null: nothing counts as deleted); a note changed on both sides keeps the later edit */
+export function mergeNotes(base: NotesData | null, ours: NotesData, theirs: NotesData): { data: NotesData; conflicts: number } {
+	const b = new Map((base?.notes ?? []).map((n) => [n.id, n]));
+	const o = new Map(ours.notes.map((n) => [n.id, n]));
+	const t = new Map(theirs.notes.map((n) => [n.id, n]));
+	const same = (x: Note | undefined, y: Note | undefined) => (x && y ? noteToJson(x) === noteToJson(y) : x === y);
+	let conflicts = 0;
+	const notes: Note[] = [];
+	for (const id of new Set([...o.keys(), ...t.keys(), ...b.keys()])) {
+		const [bn, on, tn] = [b.get(id), o.get(id), t.get(id)];
+		let pick: Note | undefined;
+		if (same(on, tn)) pick = on;
+		else if (!base) pick = on && tn ? (tn.edited > on.edited ? tn : on) : (on ?? tn);
+		else if (same(on, bn)) pick = tn;
+		else if (same(tn, bn)) pick = on;
+		else {
+			conflicts++;
+			pick = on && tn ? (tn.edited > on.edited ? tn : on) : (on ?? tn);
+		}
+		if (pick) notes.push(pick);
+	}
+	const sameTitle = ours.title === theirs.title || (base !== null && theirs.title === base.title);
+	const title = sameTitle ? ours.title : theirs.title;
+	const unchanged = title === ours.title && notes.length === ours.notes.length && notes.every((n) => o.get(n.id) === n);
+	return { data: unchanged ? ours : { title, notes }, conflicts };
+}
+
+export interface NoteChanges {
+	readonly added: number;
+	readonly changed: number;
+	readonly deleted: number;
+}
+
+export function summarizeNotes(before: NotesData, after: NotesData): NoteChanges {
+	const b = new Map(before.notes.map((n) => [n.id, n]));
+	const a = new Map(after.notes.map((n) => [n.id, n]));
+	return {
+		added: [...a.keys()].filter((id) => !b.has(id)).length,
+		changed: [...a].filter(([id, n]) => b.has(id) && noteToJson(b.get(id)!) !== noteToJson(n)).length + (before.title !== after.title ? 1 : 0),
+		deleted: [...b.keys()].filter((id) => !a.has(id)).length,
+	};
+}
+
+export const totalNoteChanges = (c: NoteChanges) => c.added + c.changed + c.deleted;

@@ -296,6 +296,115 @@ Messages (thrown, in English): "The data stored in this browser can't be read (�
 (`StaleWorkspaceError`, after 3 tries), "Your data changed in the meantime. Please try again.", "The
 file wasn't written: it wouldn't read back correctly. Please report this."
 
+### `keel/sync`: syncing between the user's devices
+
+Phones (the web app) pair with a PC (the desktop app) by its QR code and connect over WebRTC on the
+local network; PCs pair with each other (a code to compare) and connect over TLS. The desktop app's
+Rust side is only the transport and the pairing; the sync itself (`PeerSession`: three-way merge
+rounds against the base each pair of devices last agreed on) runs in the page on both sides, over
+keel/workspace's working copy and bases. Networking is off at every start; the header's switch
+turns it on.
+
+The Rust side (`src-tauri/src/sync/`) is still the app's: keel/sync calls its commands and listens
+to its events by the names it has (`sync_start`, `sync_send`, …, `sync-connected`, `sync-message`,
+…; see `desktop-sync.svelte.ts`).
+
+The app wires it once, e.g. in `lib/sync.ts`:
+
+```ts
+import { createSync, type SyncFormat } from 'keel/sync';
+
+export const syncFormat: SyncFormat<DisciplineData, ChangeSummary> = {
+  version: FORMAT_VERSION, // sent in `hello`; both devices must have the same (a number, or a string)
+  parse: parseDiscipline,
+  serialize: serializeDiscipline, // sent and hashed: equal data must give equal text, on every version
+  merge: (base, ours, theirs) => {
+    const r = merge(base, ours, theirs);
+    return { data: r.data, conflicts: r.conflicts.habits.length + r.conflicts.entries.length };
+  },
+  summarize: summarizeChanges, // the app's ChangeSummary, handed to `report`
+  total: totalChanges, // 0: nothing to report
+};
+
+export const sync = createSync({
+  workspace, // keel/workspace's Workspace (its `hash` must be keel/sync's `hashText`)
+  format: syncFormat,
+  // literal, as on users' devices and on the wire: never change or derive them
+  names: {
+    appName: 'Discipline', // in messages ("Is Discipline running there?")
+    codePrefix: 'DS1', // the QR code's first field (the Rust side writes it)
+    channelLabel: 'discipline', // the WebRTC data channel (as the Rust side has it)
+    storageKey: 'discipline-sync-v1', // IndexedDB: this phone's id and its pairings
+    lockName: 'discipline-sync', // Web Lock: one tab syncs
+    lastSyncedKey: 'discipline-last-synced-v1', // localStorage
+  },
+  report: (r) => notices.info(`Synced with ${r.peer.name}. …`), // after a round that changed something here
+});
+```
+
+The apps' names: CashGuard `CashGuard`, `CG1`, `cashguard`, `cashguard-sync-v1`, `cashguard-sync`,
+`cashguard-last-synced-v1`; Cogito `Cogito`, `CO1`, `cogito`, …; Clavile `Clavile`, `CL1`,
+`clavile`, … (`tests/sync/apps.test.ts` has them all).
+
+Start it after the workspace: `const stop = await sync.start()`. If the desktop app's Rust side
+can't start, `start()` doesn't throw: `sync.problem` says why (show it, e.g. "Syncing can't start:
+…"). The screens:
+
+```svelte
+<SyncSwitch {sync} />                       <!-- the header's switch: on/off and how it goes -->
+<Devices {sync} formatDate={(ms) => formatDay(Math.floor(ms / 1000))} />   <!-- in Settings: pairing, the devices, this device's name -->
+```
+
+`formatDate(ms)` for "synced on …" (default: the browser's date format). `sync` is a `DesktopSync`
+or a `PhoneSync` (`Sync<D, S>`); both have `manager` (`connections`, `problems`, `lastSynced`),
+`enabled`, `setEnabled(on)`, `rename(name)`, `forget(id)`. `PhoneSync`: `status`, `pairings`,
+`device`, `canChange` (only the tab that syncs), `pair(code)`. `DesktopSync`: `info`, `phones`,
+`pcs`, `found`, the PC pairing (`pcPairing`, `pairPc`, `confirmPcPairing`, `cancelPcPairing`,
+`setPairingAllowed`), `startPairing()`/`stopPairing()` (the QR code), `forgetPc(id)`, `problem`,
+`onPaired(listener)`. Clearing the
+workspace forgets the bases: allow it only while `sync.enabled` is false, as the apps do.
+
+Also exported, for tests and the desktop's own tools: `PeerSession`, `SyncManager`, `isMerger`,
+`hashText`, `SYNC_PROTOCOL`, `splitFrames`/`Reassembler`/`FRAME_PAYLOAD`, `parsePairingCode(text,
+prefix)`, `answerFor`, `connectToPc`, `pairMessage`/`authMessage`, `QrScanner` and the types.
+`jsqr` comes with Keel (loaded only while scanning).
+
+`keel/sync/core` is the same without the screens and Svelte state (the protocol, frames, pairing
+codes, the handshake), for e2e tests that play the other device in Node. Node doesn't load
+TypeScript from `node_modules`, so load it through Vite there:
+
+```ts
+import { runnerImport } from 'vite';
+const { PeerSession } = (await runnerImport<typeof import('keel/sync/core')>('keel/sync/core')).module;
+```
+
+Everything on the wire and on disk is pinned by tests (`tests/sync/`): the messages and their
+order, recorded from the apps' own code and replayed against Keel's both ways (a phone on the new
+web app syncs with a PC on an old desktop build, and back), `hashText`, frames, the QR layout, the
+SDP answer, the first messages, and each app's names and stored shapes. `SYNC_PROTOCOL` stays 1: a
+change must be additive (both sides ignore unknown fields) or come with a plan for older devices.
+
+The components use the app's CSS variables like keel/ui's, plus `--positive` (connected, on; else
+`--accent`). Texts are in English and name the app.
+
+Moving an app to it: delete `src/core/peer-sync.ts` and `src/lib/sync/` (framing, pairing code, phone link, phone/desktop sync, manager,
+Devices, QrScanner, SyncSwitch); `jsqr` can leave the app's dependencies. Keep the app's own tests
+of what stays its own (format, merge, change summary), an e2e test that seeds `<app>-sync-v1` and
+the last-synced key and loads them, its desktop-sync e2e against its fake Tauri backend, and its
+phone-sync e2e against its Rust endpoint (`sync_endpoint` example), which checks the app's real
+Rust side against keel/sync.
+
+- Don't re-export keel/sync's values (`PeerSession`, `hashText`) from the app's `src/core`: the
+  app's Node-side e2e specs import `src/core`, and Node can't load Keel's TypeScript from
+  `node_modules`, so every spec importing `src/core` would fail. Import them from `keel/sync` in
+  `src/lib`, and get them in Node-side specs through `runnerImport` (above). Types may be
+  re-exported (`export type`).
+- The app's e2e hook that builds a `SyncManager` (e.g. `__disciplineTest` in sync.spec) changes to
+  `new SyncManager({ workspace, format, names, report }, self)`.
+- The dev server finds Keel's own dependencies late (Keel isn't pre-bundled), and may reload the
+  page in the middle of a test: the `appVersion` plugin pre-bundles `jsqr` and `idb-keyval`; add
+  the Tauri modules the app uses to its own `optimizeDeps.include` if that happens.
+
 ### `keel/test/playwright`: the end-to-end test setup
 
 The whole Playwright config, in `playwright.config.ts`:

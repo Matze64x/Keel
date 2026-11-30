@@ -14,6 +14,6 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src/**/*.ts", "src/**/*.svelte", "tests/updates/**/*.ts", "tests/workspace/**/*.ts", "demo/src/**/*.ts", "demo/src/**/*.svelte"],
+  "include": ["src/**/*.ts", "src/**/*.svelte", "tests/updates/**/*.ts", "tests/workspace/**/*.ts", "tests/sync/**/*.ts", "tests/e2e/sync-desktop.spec.ts", "tests/e2e/sync-phone.spec.ts", "demo/src/**/*.ts", "demo/src/**/*.svelte"],
   "exclude": ["src/updates/sw.ts", "demo/src/sw.ts"]
 }

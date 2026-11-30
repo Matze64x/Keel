@@ -1,0 +1,5103 @@
+{
+ "recordedFrom": {
+  "Discipline": "f2b3baf",
+  "CashGuard": "c064e7d",
+  "Cogito": "0749719",
+  "Clavile": "94a087f"
+ },
+ "hashes": [
+  [
+   "",
+   "811c9dc501000193",
+   "811c9dc501000193"
+  ],
+  [
+   "a",
+   "e40c292c8f2a4f6f",
+   "e40c292c8f2a4f6f"
+  ],
+  [
+   "abc",
+   "1a47e90b8cab34e3",
+   "1a47e90b8cab34e3"
+  ],
+  [
+   "Hello, world!",
+   "ed90f09402b6f9ab",
+   "ed90f09402b6f9ab"
+  ],
+  [
+   "{\n\t\"version\": 3\n}\n",
+   "6d62abe592146b37",
+   "6d62abe592146b37"
+  ],
+  [
+   "ü€😀",
+   "676f09482995b036",
+   "676f09482995b036"
+  ],
+  [
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "07d18165638c49cc",
+   "07d18165638c49cc"
+  ],
+  [
+   "\u0000￿\ud800",
+   "9e1815e0d89f1dc1",
+   "9e1815e0d89f1dc1"
+  ],
+  [
+   "\u0000ĆƉȌʏ̒ΕИқԞ֡ؤڧܪޭ࠰ࢳशহ਼િୂ௅ైೋൎෑ๔໗ཚ࿝ၠუᅦᇩቬዯ፲Ᏽᑸᓻᕾᘁᚄᜇដ᠍ᢐᤓᦖᨙ᪜ᬟᮢᰥᲨᴫᶮḱẴἷᾺ‽⃀⅃⇆≉⋌⍏⏒⑕ⓘ╛◞♡⛤❧⟪⡭⣰⥳⧶⩹⫼⭿Ⰲⲅⴈⶋ⸎⺑⼔⾗〚ゝㄠㆣ㈦㊩㌬㎯㐲㒵㔸㖻㘾㛁㝄㟇㡊㣍㥐㧓㩖㫙㭜㯟㱢㳥㵨㷫㹮㻱㽴㿷䁺䃽䆀䈃䊆䌉䎌䐏䒒䔕䖘䘛䚞䜡䞤䠧䢪䤭䦰䨳䪶䬹䮼䰿䳂䵅䷈之从佑俔偗僚兝几剣勦卩召呯哲啵嗸噻图垁堄墇夊妍娐媓嬖宙尜岟崢嶥帨庫弮徱怴悷愺憽所拃捆揉摌擏敒旕晘曛杞柡桤棧楪槭橰櫳歶毹汼泿涂清溈漋澎瀑炔焗熚爝犠猣玦琩璬甯疲瘵皸眻瞾硁磄祇秊積竐筓篖籙糜絟緢繥绨罫翮聱胴腷臺艽茀莃萆蒉蔌薏蘒蚕蜘螛蠞袡褤覧訪読謰讳谶貹贼趿蹂軅轈迋過郑酔釗鉚鋝鍠鏣鑦铩镬闯陲雵靸韻顾餁馄騇骊鬍鮐鰓鲖鴙鶜鸟麢鼥龨ꀫꂮꄱꆴꈷꊺꌽꏀꑃ꓆ꕉꗌꙏꛒꝕꟘꡛ꣞ꥡꧤꩧꫪ꭭꯰걳곶굹근깿꼂꾅뀈낋넎놑눔늗댚뎝될뒣딦떩똬뚯뜲략렸뢻뤾링멄뫇뭊믍뱐볓뵖뷙빜뻟뽢뿥쁨샫셮쇱쉴싷썺쏽쒀씃얆옉욌윏잒정좘줛즞쨡쪤쬧쮪찭첰촳춶츹캼켿쿂큅탈텋퇎퉑틔퍗폚푝퓠핣헦황훬흯ퟲ\ud875\ud8f8\ud97b\ud9fe\uda81\udb04󱰊\udc8d\udd10\udd93\ude16\ude99\udf1c\udf9f蘆隸層諭סּ﯄ﱇﳊ﵍﷐﹓ﻖｙ",
+   "244a956d5ebb1a02",
+   "244a956d5ebb1a02"
+  ]
+ ],
+ "frames": [
+  [
+   [
+    ".",
+    1,
+    "2b0c98f1d5111c6c"
+   ]
+  ],
+  [
+   [
+    ".",
+    6,
+    "e166ee79504eeaea"
+   ]
+  ],
+  [
+   [
+    ".",
+    16385,
+    "e5ed98f163844e1d"
+   ]
+  ],
+  [
+   [
+    "+",
+    16385,
+    "1f8c9daa85a3de1e"
+   ],
+   [
+    ".",
+    2,
+    "4dd41fab000dd942"
+   ]
+  ],
+  [
+   [
+    "+",
+    16384,
+    "b99c9d9693cb0200"
+   ],
+   [
+    "+",
+    8192,
+    "3ee86ea2cb061098"
+   ],
+   [
+    "+",
+    8193,
+    "bedd9daa8b14b2a3"
+   ],
+   [
+    "+",
+    8193,
+    "4f6c3f9700b9baf0"
+   ],
+   [
+    ".",
+    1811,
+    "2bd4220c6dc38f2e"
+   ]
+  ],
+  [
+   [
+    "+",
+    8193,
+    "975addaaf24cb3f8"
+   ],
+   [
+    ".",
+    3,
+    "49dd45acd4e41aea"
+   ]
+  ]
+ ],
+ "codes": {
+  "DS1 reads DS1": {
+   "ip": "192.168.1.20",
+   "port": 47680,
+   "ufrag": "pcufrag1",
+   "pass": "pcpassword0123456789abcd",
+   "fingerprint": "abababababababababababababababababababababababababababababababab",
+   "secret": "SecretSecret12345678",
+   "pcId": "00000000000000aa"
+  },
+  "DS1 reads CG1": null,
+  "DS1 reads CO1": null,
+  "DS1 reads CL1": null,
+  "CG1 reads DS1": null,
+  "CG1 reads CG1": {
+   "ip": "192.168.1.20",
+   "port": 47680,
+   "ufrag": "pcufrag1",
+   "pass": "pcpassword0123456789abcd",
+   "fingerprint": "abababababababababababababababababababababababababababababababab",
+   "secret": "SecretSecret12345678",
+   "pcId": "00000000000000aa"
+  },
+  "CG1 reads CO1": null,
+  "CG1 reads CL1": null,
+  "CO1 reads DS1": null,
+  "CO1 reads CG1": null,
+  "CO1 reads CO1": {
+   "ip": "192.168.1.20",
+   "port": 47680,
+   "ufrag": "pcufrag1",
+   "pass": "pcpassword0123456789abcd",
+   "fingerprint": "abababababababababababababababababababababababababababababababab",
+   "secret": "SecretSecret12345678",
+   "pcId": "00000000000000aa"
+  },
+  "CO1 reads CL1": null,
+  "CL1 reads DS1": null,
+  "CL1 reads CG1": null,
+  "CL1 reads CO1": null,
+  "CL1 reads CL1": {
+   "ip": "192.168.1.20",
+   "port": 47680,
+   "ufrag": "pcufrag1",
+   "pass": "pcpassword0123456789abcd",
+   "fingerprint": "abababababababababababababababababababababababababababababababab",
+   "secret": "SecretSecret12345678",
+   "pcId": "00000000000000aa"
+  }
+ },
+ "answers": [
+  [
+   "v=0\r\na=mid:0\r\n",
+   "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=ice-lite\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=mid:0\r\na=ice-ufrag:pcufrag1\r\na=ice-pwd:pcpassword0123456789abcd\r\na=fingerprint:sha-256 0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A\r\na=setup:passive\r\na=sctp-port:5000\r\na=max-message-size:262144\r\na=candidate:1 1 udp 2130706431 192.168.1.20 47680 typ host\r\na=end-of-candidates\r\n"
+  ],
+  [
+   "v=0\r\na=mid:data\r\n",
+   "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=ice-lite\r\na=group:BUNDLE data\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=mid:data\r\na=ice-ufrag:pcufrag1\r\na=ice-pwd:pcpassword0123456789abcd\r\na=fingerprint:sha-256 0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A\r\na=setup:passive\r\na=sctp-port:5000\r\na=max-message-size:262144\r\na=candidate:1 1 udp 2130706431 192.168.1.20 47680 typ host\r\na=end-of-candidates\r\n"
+  ],
+  [
+   "v=0\r\n",
+   "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=ice-lite\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=mid:0\r\na=ice-ufrag:pcufrag1\r\na=ice-pwd:pcpassword0123456789abcd\r\na=fingerprint:sha-256 0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A\r\na=setup:passive\r\na=sctp-port:5000\r\na=max-message-size:262144\r\na=candidate:1 1 udp 2130706431 192.168.1.20 47680 typ host\r\na=end-of-candidates\r\n"
+  ],
+  [
+   "",
+   "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=ice-lite\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=mid:0\r\na=ice-ufrag:pcufrag1\r\na=ice-pwd:pcpassword0123456789abcd\r\na=fingerprint:sha-256 0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A\r\na=setup:passive\r\na=sctp-port:5000\r\na=max-message-size:262144\r\na=candidate:1 1 udp 2130706431 192.168.1.20 47680 typ host\r\na=end-of-candidates\r\n"
+  ]
+ ],
+ "transcripts": [
+  {
+   "app": "Discipline",
+   "version": 3,
+   "scenario": "first sync without a base combines both sides",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "p1",
+      "text": "on the PC"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "b",
+      "id": "f1",
+      "text": "on the phone"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"f1\\\",\\\"text\\\":\\\"on the phone\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"7bd54b749c0beccb\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"f1\\\",\\\"text\\\":\\\"on the phone\\\"},\\n\\t\\t{\\\"id\\\":\\\"p1\\\",\\\"text\\\":\\\"on the PC\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "close": 1
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": 3,\n\t\"items\": [\n\t\t{\"id\":\"f1\",\"text\":\"on the phone\"},\n\t\t{\"id\":\"p1\",\"text\":\"on the PC\"}\n\t]\n}\n",
+    "b": "{\n\t\"version\": 3,\n\t\"items\": [\n\t\t{\"id\":\"f1\",\"text\":\"on the phone\"},\n\t\t{\"id\":\"p1\",\"text\":\"on the PC\"}\n\t]\n}\n",
+    "baseA": [
+     "7bd54b749c0beccb",
+     null
+    ],
+    "baseB": [
+     "7bd54b749c0beccb",
+     null
+    ]
+   }
+  },
+  {
+   "app": "Discipline",
+   "version": 3,
+   "scenario": "deletions and edits both ways, a conflict, and a change on the merger",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "a",
+      "text": "a"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "b",
+      "text": "b"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "c",
+      "text": "c"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "d",
+      "text": "d"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"101534c768efb367\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"},\\n\\t\\t{\\\"id\\\":\\\"b\\\",\\\"text\\\":\\\"b\\\"},\\n\\t\\t{\\\"id\\\":\\\"c\\\",\\\"text\\\":\\\"c\\\"},\\n\\t\\t{\\\"id\\\":\\\"d\\\",\\\"text\\\":\\\"d\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 4,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "delete",
+      "on": "b",
+      "id": "a"
+     }
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"101534c768efb367\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"b\\\",\\\"text\\\":\\\"b\\\"},\\n\\t\\t{\\\"id\\\":\\\"c\\\",\\\"text\\\":\\\"c\\\"},\\n\\t\\t{\\\"id\\\":\\\"d\\\",\\\"text\\\":\\\"d\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "step": {
+      "do": "delete",
+      "on": "a",
+      "id": "b"
+     }
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"changed\"}"
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "c",
+      "text": "c changed on the PC"
+     }
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"changed\"}"
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "b",
+      "id": "d",
+      "text": "d changed on the phone"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "d",
+      "text": "d changed on the PC"
+     }
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"changed\"}"
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "b",
+      "id": "e",
+      "text": "e"
+     }
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"afad71339c0635b6\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"c\\\",\\\"text\\\":\\\"c changed on the PC\\\"},\\n\\t\\t{\\\"id\\\":\\\"d\\\",\\\"text\\\":\\\"d changed on the PC\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 1
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 0,
+      "changed": 1,
+      "deleted": 1
+     },
+     "conflicts": 1
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"afad71339c0635b6\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"c\\\",\\\"text\\\":\\\"c changed on the PC\\\"},\\n\\t\\t{\\\"id\\\":\\\"d\\\",\\\"text\\\":\\\"d changed on the phone\\\"},\\n\\t\\t{\\\"id\\\":\\\"e\\\",\\\"text\\\":\\\"e\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"16595a68d404fc36\",\"data\":null}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 1,
+      "changed": 1,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "f",
+      "text": "new on the PC"
+     }
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"changed\"}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"16595a68d404fc36\",\"data\":null}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"a6542c4f933164b8\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"c\\\",\\\"text\\\":\\\"c changed on the PC\\\"},\\n\\t\\t{\\\"id\\\":\\\"d\\\",\\\"text\\\":\\\"d changed on the phone\\\"},\\n\\t\\t{\\\"id\\\":\\\"e\\\",\\\"text\\\":\\\"e\\\"},\\n\\t\\t{\\\"id\\\":\\\"f\\\",\\\"text\\\":\\\"new on the PC\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "close": 1
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": 3,\n\t\"items\": [\n\t\t{\"id\":\"c\",\"text\":\"c changed on the PC\"},\n\t\t{\"id\":\"d\",\"text\":\"d changed on the phone\"},\n\t\t{\"id\":\"e\",\"text\":\"e\"},\n\t\t{\"id\":\"f\",\"text\":\"new on the PC\"}\n\t]\n}\n",
+    "b": "{\n\t\"version\": 3,\n\t\"items\": [\n\t\t{\"id\":\"c\",\"text\":\"c changed on the PC\"},\n\t\t{\"id\":\"d\",\"text\":\"d changed on the phone\"},\n\t\t{\"id\":\"e\",\"text\":\"e\"},\n\t\t{\"id\":\"f\",\"text\":\"new on the PC\"}\n\t]\n}\n",
+    "baseA": [
+     "a6542c4f933164b8",
+     "16595a68d404fc36"
+    ],
+    "baseB": [
+     "a6542c4f933164b8",
+     null
+    ]
+   }
+  },
+  {
+   "app": "Discipline",
+   "version": 3,
+   "scenario": "an edit while a round is under way is merged on top and synced in another round",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "first",
+      "text": "first"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"921896e98fe3a80a\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"first\\\",\\\"text\\\":\\\"first\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "b",
+      "id": "sent",
+      "text": "sent"
+     }
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"921896e98fe3a80a\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"first\\\",\\\"text\\\":\\\"first\\\"},\\n\\t\\t{\\\"id\\\":\\\"sent\\\",\\\"text\\\":\\\"sent\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "step": {
+      "do": "deliver",
+      "to": "a"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"3fbc6eb562a12ca7\",\"data\":null}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "b",
+      "id": "typed meanwhile",
+      "text": "typed meanwhile"
+     }
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"3fbc6eb562a12ca7\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"first\\\",\\\"text\\\":\\\"first\\\"},\\n\\t\\t{\\\"id\\\":\\\"sent\\\",\\\"text\\\":\\\"sent\\\"},\\n\\t\\t{\\\"id\\\":\\\"typed meanwhile\\\",\\\"text\\\":\\\"typed meanwhile\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"c514294fa55db4f9\",\"data\":null}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "close": 1
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": 3,\n\t\"items\": [\n\t\t{\"id\":\"first\",\"text\":\"first\"},\n\t\t{\"id\":\"sent\",\"text\":\"sent\"},\n\t\t{\"id\":\"typed meanwhile\",\"text\":\"typed meanwhile\"}\n\t]\n}\n",
+    "b": "{\n\t\"version\": 3,\n\t\"items\": [\n\t\t{\"id\":\"first\",\"text\":\"first\"},\n\t\t{\"id\":\"sent\",\"text\":\"sent\"},\n\t\t{\"id\":\"typed meanwhile\",\"text\":\"typed meanwhile\"}\n\t]\n}\n",
+    "baseA": [
+     "c514294fa55db4f9",
+     "3fbc6eb562a12ca7"
+    ],
+    "baseB": [
+     "c514294fa55db4f9",
+     null
+    ]
+   }
+  },
+  {
+   "app": "Discipline",
+   "version": 3,
+   "scenario": "a client that lost its base merges without deleting anything",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "a",
+      "text": "a"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "b",
+      "text": "b"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"c1bc0031dfdf8e43\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"},\\n\\t\\t{\\\"id\\\":\\\"b\\\",\\\"text\\\":\\\"b\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 2,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "close"
+     }
+    },
+    {
+     "close": 1
+    },
+    {
+     "step": {
+      "do": "delete",
+      "on": "a",
+      "id": "a"
+     }
+    },
+    {
+     "step": {
+      "do": "forgetBases",
+      "on": "b"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 2
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"},\\n\\t\\t{\\\"id\\\":\\\"b\\\",\\\"text\\\":\\\"b\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"c1bc0031dfdf8e43\",\"data\":null}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "close": 2
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": 3,\n\t\"items\": [\n\t\t{\"id\":\"a\",\"text\":\"a\"},\n\t\t{\"id\":\"b\",\"text\":\"b\"}\n\t]\n}\n",
+    "b": "{\n\t\"version\": 3,\n\t\"items\": [\n\t\t{\"id\":\"a\",\"text\":\"a\"},\n\t\t{\"id\":\"b\",\"text\":\"b\"}\n\t]\n}\n",
+    "baseA": [
+     "c1bc0031dfdf8e43",
+     null
+    ],
+    "baseB": [
+     "c1bc0031dfdf8e43",
+     null
+    ]
+   }
+  },
+  {
+   "app": "Discipline",
+   "version": 3,
+   "scenario": "a client cleared while a round is under way drops the result",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "a",
+      "text": "a"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "b",
+      "text": "b"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "c",
+      "text": "c"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"228367f170de4c6f\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"},\\n\\t\\t{\\\"id\\\":\\\"b\\\",\\\"text\\\":\\\"b\\\"},\\n\\t\\t{\\\"id\\\":\\\"c\\\",\\\"text\\\":\\\"c\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 3,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "close"
+     }
+    },
+    {
+     "close": 1
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "b",
+      "id": "new",
+      "text": "new"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 2
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "runUntil",
+      "type": "result"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"228367f170de4c6f\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"},\\n\\t\\t{\\\"id\\\":\\\"b\\\",\\\"text\\\":\\\"b\\\"},\\n\\t\\t{\\\"id\\\":\\\"c\\\",\\\"text\\\":\\\"c\\\"},\\n\\t\\t{\\\"id\\\":\\\"new\\\",\\\"text\\\":\\\"new\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"12982947bb7b06c6\",\"data\":null}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "clear",
+      "on": "b"
+     }
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"12982947bb7b06c6\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"},\\n\\t\\t{\\\"id\\\":\\\"b\\\",\\\"text\\\":\\\"b\\\"},\\n\\t\\t{\\\"id\\\":\\\"c\\\",\\\"text\\\":\\\"c\\\"},\\n\\t\\t{\\\"id\\\":\\\"new\\\",\\\"text\\\":\\\"new\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 4,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "close": 2
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": 3,\n\t\"items\": [\n\t\t{\"id\":\"a\",\"text\":\"a\"},\n\t\t{\"id\":\"b\",\"text\":\"b\"},\n\t\t{\"id\":\"c\",\"text\":\"c\"},\n\t\t{\"id\":\"new\",\"text\":\"new\"}\n\t]\n}\n",
+    "b": "{\n\t\"version\": 3,\n\t\"items\": [\n\t\t{\"id\":\"a\",\"text\":\"a\"},\n\t\t{\"id\":\"b\",\"text\":\"b\"},\n\t\t{\"id\":\"c\",\"text\":\"c\"},\n\t\t{\"id\":\"new\",\"text\":\"new\"}\n\t]\n}\n",
+    "baseA": [
+     "12982947bb7b06c6",
+     null
+    ],
+    "baseB": [
+     "12982947bb7b06c6",
+     null
+    ]
+   }
+  },
+  {
+   "app": "Discipline",
+   "version": 3,
+   "scenario": "a result lost on the way: the next round still knows what the merger deleted",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "keep",
+      "text": "keep"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "gone",
+      "text": "gone"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"12bf8983d0383b80\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"gone\\\",\\\"text\\\":\\\"gone\\\"},\\n\\t\\t{\\\"id\\\":\\\"keep\\\",\\\"text\\\":\\\"keep\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 2,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "close"
+     }
+    },
+    {
+     "close": 1
+    },
+    {
+     "step": {
+      "do": "delete",
+      "on": "a",
+      "id": "gone"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "b",
+      "id": "new",
+      "text": "new"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 2
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "runUntil",
+      "type": "result"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"12bf8983d0383b80\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"gone\\\",\\\"text\\\":\\\"gone\\\"},\\n\\t\\t{\\\"id\\\":\\\"keep\\\",\\\"text\\\":\\\"keep\\\"},\\n\\t\\t{\\\"id\\\":\\\"new\\\",\\\"text\\\":\\\"new\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"4784881938bb0b36\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"keep\\\",\\\"text\\\":\\\"keep\\\"},\\n\\t\\t{\\\"id\\\":\\\"new\\\",\\\"text\\\":\\\"new\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "close"
+     }
+    },
+    {
+     "close": 2
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 3
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"12bf8983d0383b80\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"gone\\\",\\\"text\\\":\\\"gone\\\"},\\n\\t\\t{\\\"id\\\":\\\"keep\\\",\\\"text\\\":\\\"keep\\\"},\\n\\t\\t{\\\"id\\\":\\\"new\\\",\\\"text\\\":\\\"new\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"4784881938bb0b36\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"keep\\\",\\\"text\\\":\\\"keep\\\"},\\n\\t\\t{\\\"id\\\":\\\"new\\\",\\\"text\\\":\\\"new\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 1
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "later",
+      "text": "later"
+     }
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"changed\"}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"4784881938bb0b36\",\"data\":null}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"3ba95d1b27bf0168\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"keep\\\",\\\"text\\\":\\\"keep\\\"},\\n\\t\\t{\\\"id\\\":\\\"later\\\",\\\"text\\\":\\\"later\\\"},\\n\\t\\t{\\\"id\\\":\\\"new\\\",\\\"text\\\":\\\"new\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "close": 3
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": 3,\n\t\"items\": [\n\t\t{\"id\":\"keep\",\"text\":\"keep\"},\n\t\t{\"id\":\"later\",\"text\":\"later\"},\n\t\t{\"id\":\"new\",\"text\":\"new\"}\n\t]\n}\n",
+    "b": "{\n\t\"version\": 3,\n\t\"items\": [\n\t\t{\"id\":\"keep\",\"text\":\"keep\"},\n\t\t{\"id\":\"later\",\"text\":\"later\"},\n\t\t{\"id\":\"new\",\"text\":\"new\"}\n\t]\n}\n",
+    "baseA": [
+     "3ba95d1b27bf0168",
+     "4784881938bb0b36"
+    ],
+    "baseB": [
+     "3ba95d1b27bf0168",
+     null
+    ]
+   }
+  },
+  {
+   "app": "Discipline",
+   "version": 3,
+   "scenario": "a client whose save of the result failed",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "keep",
+      "text": "keep"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "gone",
+      "text": "gone"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"12bf8983d0383b80\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"gone\\\",\\\"text\\\":\\\"gone\\\"},\\n\\t\\t{\\\"id\\\":\\\"keep\\\",\\\"text\\\":\\\"keep\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 2,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "close"
+     }
+    },
+    {
+     "close": 1
+    },
+    {
+     "step": {
+      "do": "delete",
+      "on": "a",
+      "id": "gone"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 2
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "deliver",
+      "to": "b"
+     }
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"12bf8983d0383b80\",\"data\":null}"
+    },
+    {
+     "step": {
+      "do": "deliver",
+      "to": "a"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "step": {
+      "do": "deliver",
+      "to": "a"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"393b27a7df479935\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"keep\\\",\\\"text\\\":\\\"keep\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "failNext",
+      "on": "b"
+     }
+    },
+    {
+     "step": {
+      "do": "deliver",
+      "to": "b"
+     }
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"error\",\"message\":\"storage failed\"}"
+    },
+    {
+     "failed": "b",
+     "message": "storage failed"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "failed": "a",
+     "message": "The other device stopped syncing: storage failed"
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "close": 2
+    },
+    {
+     "connect": 3
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"12bf8983d0383b80\",\"data\":null}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"393b27a7df479935\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"keep\\\",\\\"text\\\":\\\"keep\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 1
+     },
+     "conflicts": 0
+    },
+    {
+     "close": 3
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": 3,\n\t\"items\": [\n\t\t{\"id\":\"keep\",\"text\":\"keep\"}\n\t]\n}\n",
+    "b": "{\n\t\"version\": 3,\n\t\"items\": [\n\t\t{\"id\":\"keep\",\"text\":\"keep\"}\n\t]\n}\n",
+    "baseA": [
+     "393b27a7df479935",
+     "12bf8983d0383b80"
+    ],
+    "baseB": [
+     "393b27a7df479935",
+     null
+    ]
+   }
+  },
+  {
+   "app": "Discipline",
+   "version": 3,
+   "scenario": "a merger that lost its base asks for the data (resend)",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "a",
+      "text": "a"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"2aec86bb6223124b\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "close"
+     }
+    },
+    {
+     "close": 1
+    },
+    {
+     "step": {
+      "do": "forgetBases",
+      "on": "a"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "b",
+      "text": "b"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 2
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"2aec86bb6223124b\",\"data\":null}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"resend\"}"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"2aec86bb6223124b\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"c1bc0031dfdf8e43\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"},\\n\\t\\t{\\\"id\\\":\\\"b\\\",\\\"text\\\":\\\"b\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "close": 2
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": 3,\n\t\"items\": [\n\t\t{\"id\":\"a\",\"text\":\"a\"},\n\t\t{\"id\":\"b\",\"text\":\"b\"}\n\t]\n}\n",
+    "b": "{\n\t\"version\": 3,\n\t\"items\": [\n\t\t{\"id\":\"a\",\"text\":\"a\"},\n\t\t{\"id\":\"b\",\"text\":\"b\"}\n\t]\n}\n",
+    "baseA": [
+     "c1bc0031dfdf8e43",
+     null
+    ],
+    "baseB": [
+     "c1bc0031dfdf8e43",
+     null
+    ]
+   }
+  },
+  {
+   "app": "Discipline",
+   "version": 3,
+   "scenario": "nothing to do: no data either way",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "a",
+      "text": "a"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"2aec86bb6223124b\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "close"
+     }
+    },
+    {
+     "close": 1
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 2
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"2aec86bb6223124b\",\"data\":null}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"2aec86bb6223124b\",\"data\":null}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "close": 2
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": 3,\n\t\"items\": [\n\t\t{\"id\":\"a\",\"text\":\"a\"}\n\t]\n}\n",
+    "b": "{\n\t\"version\": 3,\n\t\"items\": [\n\t\t{\"id\":\"a\",\"text\":\"a\"}\n\t]\n}\n",
+    "baseA": [
+     "2aec86bb6223124b",
+     null
+    ],
+    "baseB": [
+     "2aec86bb6223124b",
+     null
+    ]
+   }
+  },
+  {
+   "app": "Discipline",
+   "version": 3,
+   "scenario": "a storage failure stops the session",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "b",
+      "id": "a",
+      "text": "a"
+     }
+    },
+    {
+     "step": {
+      "do": "failNext",
+      "on": "a"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"error\",\"message\":\"storage failed\"}"
+    },
+    {
+     "failed": "a",
+     "message": "storage failed"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "failed": "b",
+     "message": "The other device stopped syncing: storage failed"
+    },
+    {
+     "close": 1
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": 3,\n\t\"items\": []\n}\n",
+    "b": "{\n\t\"version\": 3,\n\t\"items\": [\n\t\t{\"id\":\"a\",\"text\":\"a\"}\n\t]\n}\n",
+    "baseA": null,
+    "baseB": null
+   }
+  },
+  {
+   "app": "Discipline",
+   "version": 3,
+   "scenario": "a damaged result is refused",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "a",
+      "text": "a"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "deliver",
+      "to": "a"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "step": {
+      "do": "deliver",
+      "to": "b"
+     }
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "step": {
+      "do": "deliver",
+      "to": "a"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"2aec86bb6223124b\",\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "replace",
+      "to": "b",
+      "text": "{\"type\":\"result\",\"hash\":\"0000000000000000\",\"data\":null}"
+     }
+    },
+    {
+     "replace": "b",
+     "text": "{\"type\":\"result\",\"hash\":\"0000000000000000\",\"data\":null}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"error\",\"message\":\"The other device's result didn't arrive intact.\"}"
+    },
+    {
+     "failed": "b",
+     "message": "The other device's result didn't arrive intact."
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "failed": "a",
+     "message": "The other device stopped syncing: The other device's result didn't arrive intact."
+    },
+    {
+     "close": 1
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": 3,\n\t\"items\": [\n\t\t{\"id\":\"a\",\"text\":\"a\"}\n\t]\n}\n",
+    "b": "{\n\t\"version\": 3,\n\t\"items\": []\n}\n",
+    "baseA": [
+     "2aec86bb6223124b",
+     null
+    ],
+    "baseB": null
+   }
+  },
+  {
+   "app": "Discipline",
+   "version": 3,
+   "scenario": "invalid data is refused",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "a",
+      "text": "a"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "deliver",
+      "to": "a"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "step": {
+      "do": "deliver",
+      "to": "b"
+     }
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "step": {
+      "do": "replace",
+      "to": "a",
+      "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\\"version\\\": 0}\"}"
+     }
+    },
+    {
+     "replace": "a",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\\"version\\\": 0}\"}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"error\",\"message\":\"The other device sent invalid data (version: Unknown version).\"}"
+    },
+    {
+     "failed": "a",
+     "message": "The other device sent invalid data (version: Unknown version)."
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "failed": "b",
+     "message": "The other device stopped syncing: The other device sent invalid data (version: Unknown version)."
+    },
+    {
+     "close": 1
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": 3,\n\t\"items\": [\n\t\t{\"id\":\"a\",\"text\":\"a\"}\n\t]\n}\n",
+    "b": "{\n\t\"version\": 3,\n\t\"items\": []\n}\n",
+    "baseA": null,
+    "baseB": null
+   }
+  },
+  {
+   "app": "Discipline",
+   "version": 3,
+   "scenario": "another data format: both stop",
+   "log": [
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "replace",
+      "to": "a",
+      "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":99,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+     }
+    },
+    {
+     "replace": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":99,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"error\",\"message\":\"My iPhone uses another data format (99). Update both.\"}"
+    },
+    {
+     "failed": "a",
+     "message": "My iPhone uses another data format (99). Update both."
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "failed": "b",
+     "message": "The other device stopped syncing: My iPhone uses another data format (99). Update both."
+    },
+    {
+     "close": 1
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": 3,\n\t\"items\": []\n}\n",
+    "b": "{\n\t\"version\": 3,\n\t\"items\": []\n}\n",
+    "baseA": null,
+    "baseB": null
+   }
+  },
+  {
+   "app": "Discipline",
+   "version": 3,
+   "scenario": "another protocol: both stop",
+   "log": [
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "replace",
+      "to": "b",
+      "text": "{\"type\":\"hello\",\"protocol\":2,\"format\":0,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+     }
+    },
+    {
+     "replace": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":2,\"format\":0,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"error\",\"message\":\"Desk runs another version of Discipline. Update both.\"}"
+    },
+    {
+     "failed": "b",
+     "message": "Desk runs another version of Discipline. Update both."
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "failed": "a",
+     "message": "The other device stopped syncing: Desk runs another version of Discipline. Update both."
+    },
+    {
+     "close": 1
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": 3,\n\t\"items\": []\n}\n",
+    "b": "{\n\t\"version\": 3,\n\t\"items\": []\n}\n",
+    "baseA": null,
+    "baseB": null
+   }
+  },
+  {
+   "app": "Discipline",
+   "version": 3,
+   "scenario": "another identity than its key",
+   "log": [
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "replace",
+      "to": "a",
+      "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":0,\"device\":{\"id\":\"1111111111111111\",\"name\":\"Impostor\",\"kind\":\"phone\"}}"
+     }
+    },
+    {
+     "replace": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":0,\"device\":{\"id\":\"1111111111111111\",\"name\":\"Impostor\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"error\",\"message\":\"The other device's identity doesn't match its key.\"}"
+    },
+    {
+     "failed": "a",
+     "message": "The other device's identity doesn't match its key."
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": 3,\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "failed": "b",
+     "message": "The other device stopped syncing: The other device's identity doesn't match its key."
+    },
+    {
+     "close": 1
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": 3,\n\t\"items\": []\n}\n",
+    "b": "{\n\t\"version\": 3,\n\t\"items\": []\n}\n",
+    "baseA": null,
+    "baseB": null
+   }
+  },
+  {
+   "app": "Discipline",
+   "version": 3,
+   "scenario": "messages out of order",
+   "log": [
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":3,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "replace",
+      "to": "b",
+      "text": "{\"type\":\"result\",\"hash\":\"x\",\"data\":null}"
+     }
+    },
+    {
+     "replace": "b",
+     "text": "{\"type\":\"result\",\"hash\":\"x\",\"data\":null}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"error\",\"message\":\"The other device did not introduce itself.\"}"
+    },
+    {
+     "failed": "b",
+     "message": "The other device did not introduce itself."
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "failed": "a",
+     "message": "The other device stopped syncing: The other device did not introduce itself."
+    },
+    {
+     "close": 1
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": 3,\n\t\"items\": []\n}\n",
+    "b": "{\n\t\"version\": 3,\n\t\"items\": []\n}\n",
+    "baseA": null,
+    "baseB": null
+   }
+  },
+  {
+   "app": "CashGuard",
+   "version": "cgt_0.6.0",
+   "scenario": "first sync without a base combines both sides",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "p1",
+      "text": "on the PC"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "b",
+      "id": "f1",
+      "text": "on the phone"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"f1\\\",\\\"text\\\":\\\"on the phone\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"8febbfc8f2ff6352\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"f1\\\",\\\"text\\\":\\\"on the phone\\\"},\\n\\t\\t{\\\"id\\\":\\\"p1\\\",\\\"text\\\":\\\"on the PC\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "close": 1
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": [\n\t\t{\"id\":\"f1\",\"text\":\"on the phone\"},\n\t\t{\"id\":\"p1\",\"text\":\"on the PC\"}\n\t]\n}\n",
+    "b": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": [\n\t\t{\"id\":\"f1\",\"text\":\"on the phone\"},\n\t\t{\"id\":\"p1\",\"text\":\"on the PC\"}\n\t]\n}\n",
+    "baseA": [
+     "8febbfc8f2ff6352",
+     null
+    ],
+    "baseB": [
+     "8febbfc8f2ff6352",
+     null
+    ]
+   }
+  },
+  {
+   "app": "CashGuard",
+   "version": "cgt_0.6.0",
+   "scenario": "deletions and edits both ways, a conflict, and a change on the merger",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "a",
+      "text": "a"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "b",
+      "text": "b"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "c",
+      "text": "c"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "d",
+      "text": "d"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"279c14a39d9a3b65\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"},\\n\\t\\t{\\\"id\\\":\\\"b\\\",\\\"text\\\":\\\"b\\\"},\\n\\t\\t{\\\"id\\\":\\\"c\\\",\\\"text\\\":\\\"c\\\"},\\n\\t\\t{\\\"id\\\":\\\"d\\\",\\\"text\\\":\\\"d\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 4,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "delete",
+      "on": "b",
+      "id": "a"
+     }
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"279c14a39d9a3b65\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"b\\\",\\\"text\\\":\\\"b\\\"},\\n\\t\\t{\\\"id\\\":\\\"c\\\",\\\"text\\\":\\\"c\\\"},\\n\\t\\t{\\\"id\\\":\\\"d\\\",\\\"text\\\":\\\"d\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "step": {
+      "do": "delete",
+      "on": "a",
+      "id": "b"
+     }
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"changed\"}"
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "c",
+      "text": "c changed on the PC"
+     }
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"changed\"}"
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "b",
+      "id": "d",
+      "text": "d changed on the phone"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "d",
+      "text": "d changed on the PC"
+     }
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"changed\"}"
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "b",
+      "id": "e",
+      "text": "e"
+     }
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"d65b8aaf6bd94de6\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"c\\\",\\\"text\\\":\\\"c changed on the PC\\\"},\\n\\t\\t{\\\"id\\\":\\\"d\\\",\\\"text\\\":\\\"d changed on the PC\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 1
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 0,
+      "changed": 1,
+      "deleted": 1
+     },
+     "conflicts": 1
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"d65b8aaf6bd94de6\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"c\\\",\\\"text\\\":\\\"c changed on the PC\\\"},\\n\\t\\t{\\\"id\\\":\\\"d\\\",\\\"text\\\":\\\"d changed on the phone\\\"},\\n\\t\\t{\\\"id\\\":\\\"e\\\",\\\"text\\\":\\\"e\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"d2a725d4910713b3\",\"data\":null}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 1,
+      "changed": 1,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "f",
+      "text": "new on the PC"
+     }
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"changed\"}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"d2a725d4910713b3\",\"data\":null}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"0d53688b865d6bb0\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"c\\\",\\\"text\\\":\\\"c changed on the PC\\\"},\\n\\t\\t{\\\"id\\\":\\\"d\\\",\\\"text\\\":\\\"d changed on the phone\\\"},\\n\\t\\t{\\\"id\\\":\\\"e\\\",\\\"text\\\":\\\"e\\\"},\\n\\t\\t{\\\"id\\\":\\\"f\\\",\\\"text\\\":\\\"new on the PC\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "close": 1
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": [\n\t\t{\"id\":\"c\",\"text\":\"c changed on the PC\"},\n\t\t{\"id\":\"d\",\"text\":\"d changed on the phone\"},\n\t\t{\"id\":\"e\",\"text\":\"e\"},\n\t\t{\"id\":\"f\",\"text\":\"new on the PC\"}\n\t]\n}\n",
+    "b": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": [\n\t\t{\"id\":\"c\",\"text\":\"c changed on the PC\"},\n\t\t{\"id\":\"d\",\"text\":\"d changed on the phone\"},\n\t\t{\"id\":\"e\",\"text\":\"e\"},\n\t\t{\"id\":\"f\",\"text\":\"new on the PC\"}\n\t]\n}\n",
+    "baseA": [
+     "0d53688b865d6bb0",
+     "d2a725d4910713b3"
+    ],
+    "baseB": [
+     "0d53688b865d6bb0",
+     null
+    ]
+   }
+  },
+  {
+   "app": "CashGuard",
+   "version": "cgt_0.6.0",
+   "scenario": "an edit while a round is under way is merged on top and synced in another round",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "first",
+      "text": "first"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"a4f9ee4509daaef6\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"first\\\",\\\"text\\\":\\\"first\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "b",
+      "id": "sent",
+      "text": "sent"
+     }
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"a4f9ee4509daaef6\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"first\\\",\\\"text\\\":\\\"first\\\"},\\n\\t\\t{\\\"id\\\":\\\"sent\\\",\\\"text\\\":\\\"sent\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "step": {
+      "do": "deliver",
+      "to": "a"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"c6f0681124b491e1\",\"data\":null}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "b",
+      "id": "typed meanwhile",
+      "text": "typed meanwhile"
+     }
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"c6f0681124b491e1\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"first\\\",\\\"text\\\":\\\"first\\\"},\\n\\t\\t{\\\"id\\\":\\\"sent\\\",\\\"text\\\":\\\"sent\\\"},\\n\\t\\t{\\\"id\\\":\\\"typed meanwhile\\\",\\\"text\\\":\\\"typed meanwhile\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"e1f7b99b9e4e0d68\",\"data\":null}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "close": 1
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": [\n\t\t{\"id\":\"first\",\"text\":\"first\"},\n\t\t{\"id\":\"sent\",\"text\":\"sent\"},\n\t\t{\"id\":\"typed meanwhile\",\"text\":\"typed meanwhile\"}\n\t]\n}\n",
+    "b": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": [\n\t\t{\"id\":\"first\",\"text\":\"first\"},\n\t\t{\"id\":\"sent\",\"text\":\"sent\"},\n\t\t{\"id\":\"typed meanwhile\",\"text\":\"typed meanwhile\"}\n\t]\n}\n",
+    "baseA": [
+     "e1f7b99b9e4e0d68",
+     "c6f0681124b491e1"
+    ],
+    "baseB": [
+     "e1f7b99b9e4e0d68",
+     null
+    ]
+   }
+  },
+  {
+   "app": "CashGuard",
+   "version": "cgt_0.6.0",
+   "scenario": "a client that lost its base merges without deleting anything",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "a",
+      "text": "a"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "b",
+      "text": "b"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"b3b803cd8011f8bb\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"},\\n\\t\\t{\\\"id\\\":\\\"b\\\",\\\"text\\\":\\\"b\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 2,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "close"
+     }
+    },
+    {
+     "close": 1
+    },
+    {
+     "step": {
+      "do": "delete",
+      "on": "a",
+      "id": "a"
+     }
+    },
+    {
+     "step": {
+      "do": "forgetBases",
+      "on": "b"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 2
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"},\\n\\t\\t{\\\"id\\\":\\\"b\\\",\\\"text\\\":\\\"b\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"b3b803cd8011f8bb\",\"data\":null}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "close": 2
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": [\n\t\t{\"id\":\"a\",\"text\":\"a\"},\n\t\t{\"id\":\"b\",\"text\":\"b\"}\n\t]\n}\n",
+    "b": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": [\n\t\t{\"id\":\"a\",\"text\":\"a\"},\n\t\t{\"id\":\"b\",\"text\":\"b\"}\n\t]\n}\n",
+    "baseA": [
+     "b3b803cd8011f8bb",
+     null
+    ],
+    "baseB": [
+     "b3b803cd8011f8bb",
+     null
+    ]
+   }
+  },
+  {
+   "app": "CashGuard",
+   "version": "cgt_0.6.0",
+   "scenario": "a client cleared while a round is under way drops the result",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "a",
+      "text": "a"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "b",
+      "text": "b"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "c",
+      "text": "c"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"0246095d4e65016d\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"},\\n\\t\\t{\\\"id\\\":\\\"b\\\",\\\"text\\\":\\\"b\\\"},\\n\\t\\t{\\\"id\\\":\\\"c\\\",\\\"text\\\":\\\"c\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 3,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "close"
+     }
+    },
+    {
+     "close": 1
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "b",
+      "id": "new",
+      "text": "new"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 2
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "runUntil",
+      "type": "result"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"0246095d4e65016d\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"},\\n\\t\\t{\\\"id\\\":\\\"b\\\",\\\"text\\\":\\\"b\\\"},\\n\\t\\t{\\\"id\\\":\\\"c\\\",\\\"text\\\":\\\"c\\\"},\\n\\t\\t{\\\"id\\\":\\\"new\\\",\\\"text\\\":\\\"new\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"0ff9f913bb4ef90f\",\"data\":null}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "clear",
+      "on": "b"
+     }
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"0ff9f913bb4ef90f\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"},\\n\\t\\t{\\\"id\\\":\\\"b\\\",\\\"text\\\":\\\"b\\\"},\\n\\t\\t{\\\"id\\\":\\\"c\\\",\\\"text\\\":\\\"c\\\"},\\n\\t\\t{\\\"id\\\":\\\"new\\\",\\\"text\\\":\\\"new\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 4,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "close": 2
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": [\n\t\t{\"id\":\"a\",\"text\":\"a\"},\n\t\t{\"id\":\"b\",\"text\":\"b\"},\n\t\t{\"id\":\"c\",\"text\":\"c\"},\n\t\t{\"id\":\"new\",\"text\":\"new\"}\n\t]\n}\n",
+    "b": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": [\n\t\t{\"id\":\"a\",\"text\":\"a\"},\n\t\t{\"id\":\"b\",\"text\":\"b\"},\n\t\t{\"id\":\"c\",\"text\":\"c\"},\n\t\t{\"id\":\"new\",\"text\":\"new\"}\n\t]\n}\n",
+    "baseA": [
+     "0ff9f913bb4ef90f",
+     null
+    ],
+    "baseB": [
+     "0ff9f913bb4ef90f",
+     null
+    ]
+   }
+  },
+  {
+   "app": "CashGuard",
+   "version": "cgt_0.6.0",
+   "scenario": "a result lost on the way: the next round still knows what the merger deleted",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "keep",
+      "text": "keep"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "gone",
+      "text": "gone"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"e9309c6fa4fdfacc\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"gone\\\",\\\"text\\\":\\\"gone\\\"},\\n\\t\\t{\\\"id\\\":\\\"keep\\\",\\\"text\\\":\\\"keep\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 2,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "close"
+     }
+    },
+    {
+     "close": 1
+    },
+    {
+     "step": {
+      "do": "delete",
+      "on": "a",
+      "id": "gone"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "b",
+      "id": "new",
+      "text": "new"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 2
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "runUntil",
+      "type": "result"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"e9309c6fa4fdfacc\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"gone\\\",\\\"text\\\":\\\"gone\\\"},\\n\\t\\t{\\\"id\\\":\\\"keep\\\",\\\"text\\\":\\\"keep\\\"},\\n\\t\\t{\\\"id\\\":\\\"new\\\",\\\"text\\\":\\\"new\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"b1fc1f95479f1650\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"keep\\\",\\\"text\\\":\\\"keep\\\"},\\n\\t\\t{\\\"id\\\":\\\"new\\\",\\\"text\\\":\\\"new\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "close"
+     }
+    },
+    {
+     "close": 2
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 3
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"e9309c6fa4fdfacc\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"gone\\\",\\\"text\\\":\\\"gone\\\"},\\n\\t\\t{\\\"id\\\":\\\"keep\\\",\\\"text\\\":\\\"keep\\\"},\\n\\t\\t{\\\"id\\\":\\\"new\\\",\\\"text\\\":\\\"new\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"b1fc1f95479f1650\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"keep\\\",\\\"text\\\":\\\"keep\\\"},\\n\\t\\t{\\\"id\\\":\\\"new\\\",\\\"text\\\":\\\"new\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 1
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "later",
+      "text": "later"
+     }
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"changed\"}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"b1fc1f95479f1650\",\"data\":null}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"3c97893760f9dad7\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"keep\\\",\\\"text\\\":\\\"keep\\\"},\\n\\t\\t{\\\"id\\\":\\\"later\\\",\\\"text\\\":\\\"later\\\"},\\n\\t\\t{\\\"id\\\":\\\"new\\\",\\\"text\\\":\\\"new\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "close": 3
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": [\n\t\t{\"id\":\"keep\",\"text\":\"keep\"},\n\t\t{\"id\":\"later\",\"text\":\"later\"},\n\t\t{\"id\":\"new\",\"text\":\"new\"}\n\t]\n}\n",
+    "b": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": [\n\t\t{\"id\":\"keep\",\"text\":\"keep\"},\n\t\t{\"id\":\"later\",\"text\":\"later\"},\n\t\t{\"id\":\"new\",\"text\":\"new\"}\n\t]\n}\n",
+    "baseA": [
+     "3c97893760f9dad7",
+     "b1fc1f95479f1650"
+    ],
+    "baseB": [
+     "3c97893760f9dad7",
+     null
+    ]
+   }
+  },
+  {
+   "app": "CashGuard",
+   "version": "cgt_0.6.0",
+   "scenario": "a client whose save of the result failed",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "keep",
+      "text": "keep"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "gone",
+      "text": "gone"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"e9309c6fa4fdfacc\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"gone\\\",\\\"text\\\":\\\"gone\\\"},\\n\\t\\t{\\\"id\\\":\\\"keep\\\",\\\"text\\\":\\\"keep\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 2,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "close"
+     }
+    },
+    {
+     "close": 1
+    },
+    {
+     "step": {
+      "do": "delete",
+      "on": "a",
+      "id": "gone"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 2
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "deliver",
+      "to": "b"
+     }
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"e9309c6fa4fdfacc\",\"data\":null}"
+    },
+    {
+     "step": {
+      "do": "deliver",
+      "to": "a"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "step": {
+      "do": "deliver",
+      "to": "a"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"683183739b0fa90d\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"keep\\\",\\\"text\\\":\\\"keep\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "failNext",
+      "on": "b"
+     }
+    },
+    {
+     "step": {
+      "do": "deliver",
+      "to": "b"
+     }
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"error\",\"message\":\"storage failed\"}"
+    },
+    {
+     "failed": "b",
+     "message": "storage failed"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "failed": "a",
+     "message": "The other device stopped syncing: storage failed"
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "close": 2
+    },
+    {
+     "connect": 3
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"e9309c6fa4fdfacc\",\"data\":null}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"683183739b0fa90d\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"keep\\\",\\\"text\\\":\\\"keep\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 1
+     },
+     "conflicts": 0
+    },
+    {
+     "close": 3
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": [\n\t\t{\"id\":\"keep\",\"text\":\"keep\"}\n\t]\n}\n",
+    "b": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": [\n\t\t{\"id\":\"keep\",\"text\":\"keep\"}\n\t]\n}\n",
+    "baseA": [
+     "683183739b0fa90d",
+     "e9309c6fa4fdfacc"
+    ],
+    "baseB": [
+     "683183739b0fa90d",
+     null
+    ]
+   }
+  },
+  {
+   "app": "CashGuard",
+   "version": "cgt_0.6.0",
+   "scenario": "a merger that lost its base asks for the data (resend)",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "a",
+      "text": "a"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"6c88db37238ff676\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "close"
+     }
+    },
+    {
+     "close": 1
+    },
+    {
+     "step": {
+      "do": "forgetBases",
+      "on": "a"
+     }
+    },
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "b",
+      "text": "b"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 2
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"6c88db37238ff676\",\"data\":null}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"resend\"}"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"6c88db37238ff676\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"b3b803cd8011f8bb\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"},\\n\\t\\t{\\\"id\\\":\\\"b\\\",\\\"text\\\":\\\"b\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "close": 2
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": [\n\t\t{\"id\":\"a\",\"text\":\"a\"},\n\t\t{\"id\":\"b\",\"text\":\"b\"}\n\t]\n}\n",
+    "b": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": [\n\t\t{\"id\":\"a\",\"text\":\"a\"},\n\t\t{\"id\":\"b\",\"text\":\"b\"}\n\t]\n}\n",
+    "baseA": [
+     "b3b803cd8011f8bb",
+     null
+    ],
+    "baseB": [
+     "b3b803cd8011f8bb",
+     null
+    ]
+   }
+  },
+  {
+   "app": "CashGuard",
+   "version": "cgt_0.6.0",
+   "scenario": "nothing to do: no data either way",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "a",
+      "text": "a"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"6c88db37238ff676\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 1,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "close"
+     }
+    },
+    {
+     "close": 1
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 2
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":\"6c88db37238ff676\",\"data\":null}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"6c88db37238ff676\",\"data\":null}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "synced": "b",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "close": 2
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": [\n\t\t{\"id\":\"a\",\"text\":\"a\"}\n\t]\n}\n",
+    "b": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": [\n\t\t{\"id\":\"a\",\"text\":\"a\"}\n\t]\n}\n",
+    "baseA": [
+     "6c88db37238ff676",
+     null
+    ],
+    "baseB": [
+     "6c88db37238ff676",
+     null
+    ]
+   }
+  },
+  {
+   "app": "CashGuard",
+   "version": "cgt_0.6.0",
+   "scenario": "a storage failure stops the session",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "b",
+      "id": "a",
+      "text": "a"
+     }
+    },
+    {
+     "step": {
+      "do": "failNext",
+      "on": "a"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"error\",\"message\":\"storage failed\"}"
+    },
+    {
+     "failed": "a",
+     "message": "storage failed"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "failed": "b",
+     "message": "The other device stopped syncing: storage failed"
+    },
+    {
+     "close": 1
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": []\n}\n",
+    "b": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": [\n\t\t{\"id\":\"a\",\"text\":\"a\"}\n\t]\n}\n",
+    "baseA": null,
+    "baseB": null
+   }
+  },
+  {
+   "app": "CashGuard",
+   "version": "cgt_0.6.0",
+   "scenario": "a damaged result is refused",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "a",
+      "text": "a"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "deliver",
+      "to": "a"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "step": {
+      "do": "deliver",
+      "to": "b"
+     }
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "step": {
+      "do": "deliver",
+      "to": "a"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"result\",\"hash\":\"6c88db37238ff676\",\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": [\\n\\t\\t{\\\"id\\\":\\\"a\\\",\\\"text\\\":\\\"a\\\"}\\n\\t]\\n}\\n\"}"
+    },
+    {
+     "synced": "a",
+     "changes": {
+      "added": 0,
+      "changed": 0,
+      "deleted": 0
+     },
+     "conflicts": 0
+    },
+    {
+     "step": {
+      "do": "replace",
+      "to": "b",
+      "text": "{\"type\":\"result\",\"hash\":\"0000000000000000\",\"data\":null}"
+     }
+    },
+    {
+     "replace": "b",
+     "text": "{\"type\":\"result\",\"hash\":\"0000000000000000\",\"data\":null}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"error\",\"message\":\"The other device's result didn't arrive intact.\"}"
+    },
+    {
+     "failed": "b",
+     "message": "The other device's result didn't arrive intact."
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "failed": "a",
+     "message": "The other device stopped syncing: The other device's result didn't arrive intact."
+    },
+    {
+     "close": 1
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": [\n\t\t{\"id\":\"a\",\"text\":\"a\"}\n\t]\n}\n",
+    "b": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": []\n}\n",
+    "baseA": [
+     "6c88db37238ff676",
+     null
+    ],
+    "baseB": null
+   }
+  },
+  {
+   "app": "CashGuard",
+   "version": "cgt_0.6.0",
+   "scenario": "invalid data is refused",
+   "log": [
+    {
+     "step": {
+      "do": "add",
+      "on": "a",
+      "id": "a",
+      "text": "a"
+     }
+    },
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "deliver",
+      "to": "a"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "step": {
+      "do": "deliver",
+      "to": "b"
+     }
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "step": {
+      "do": "replace",
+      "to": "a",
+      "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\\"version\\\": 0}\"}"
+     }
+    },
+    {
+     "replace": "a",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\\"version\\\": 0}\"}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"error\",\"message\":\"The other device sent invalid data (version: Unknown version).\"}"
+    },
+    {
+     "failed": "a",
+     "message": "The other device sent invalid data (version: Unknown version)."
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "failed": "b",
+     "message": "The other device stopped syncing: The other device sent invalid data (version: Unknown version)."
+    },
+    {
+     "close": 1
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": [\n\t\t{\"id\":\"a\",\"text\":\"a\"}\n\t]\n}\n",
+    "b": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": []\n}\n",
+    "baseA": null,
+    "baseB": null
+   }
+  },
+  {
+   "app": "CashGuard",
+   "version": "cgt_0.6.0",
+   "scenario": "another data format: both stop",
+   "log": [
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "replace",
+      "to": "a",
+      "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":99,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+     }
+    },
+    {
+     "replace": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":99,\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"error\",\"message\":\"My iPhone uses another data format (99). Update both.\"}"
+    },
+    {
+     "failed": "a",
+     "message": "My iPhone uses another data format (99). Update both."
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "failed": "b",
+     "message": "The other device stopped syncing: My iPhone uses another data format (99). Update both."
+    },
+    {
+     "close": 1
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": []\n}\n",
+    "b": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": []\n}\n",
+    "baseA": null,
+    "baseB": null
+   }
+  },
+  {
+   "app": "CashGuard",
+   "version": "cgt_0.6.0",
+   "scenario": "another protocol: both stop",
+   "log": [
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "replace",
+      "to": "b",
+      "text": "{\"type\":\"hello\",\"protocol\":2,\"format\":0,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+     }
+    },
+    {
+     "replace": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":2,\"format\":0,\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"error\",\"message\":\"Desk runs another version of CashGuard. Update both.\"}"
+    },
+    {
+     "failed": "b",
+     "message": "Desk runs another version of CashGuard. Update both."
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "failed": "a",
+     "message": "The other device stopped syncing: Desk runs another version of CashGuard. Update both."
+    },
+    {
+     "close": 1
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": []\n}\n",
+    "b": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": []\n}\n",
+    "baseA": null,
+    "baseB": null
+   }
+  },
+  {
+   "app": "CashGuard",
+   "version": "cgt_0.6.0",
+   "scenario": "another identity than its key",
+   "log": [
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "replace",
+      "to": "a",
+      "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":0,\"device\":{\"id\":\"1111111111111111\",\"name\":\"Impostor\",\"kind\":\"phone\"}}"
+     }
+    },
+    {
+     "replace": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":0,\"device\":{\"id\":\"1111111111111111\",\"name\":\"Impostor\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"error\",\"message\":\"The other device's identity doesn't match its key.\"}"
+    },
+    {
+     "failed": "a",
+     "message": "The other device's identity doesn't match its key."
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"state\",\"base\":null,\"data\":\"{\\n\\t\\\"version\\\": \\\"cgt_0.6.0\\\",\\n\\t\\\"items\\\": []\\n}\\n\"}"
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "failed": "b",
+     "message": "The other device stopped syncing: The other device's identity doesn't match its key."
+    },
+    {
+     "close": 1
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": []\n}\n",
+    "b": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": []\n}\n",
+    "baseA": null,
+    "baseB": null
+   }
+  },
+  {
+   "app": "CashGuard",
+   "version": "cgt_0.6.0",
+   "scenario": "messages out of order",
+   "log": [
+    {
+     "step": {
+      "do": "connect"
+     }
+    },
+    {
+     "connect": 1
+    },
+    {
+     "from": "a",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"00000000000000aa\",\"name\":\"Desk\",\"kind\":\"pc\"}}"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"hello\",\"protocol\":1,\"format\":\"cgt_0.6.0\",\"device\":{\"id\":\"0123456789abcdef\",\"name\":\"My iPhone\",\"kind\":\"phone\"}}"
+    },
+    {
+     "step": {
+      "do": "replace",
+      "to": "b",
+      "text": "{\"type\":\"result\",\"hash\":\"x\",\"data\":null}"
+     }
+    },
+    {
+     "replace": "b",
+     "text": "{\"type\":\"result\",\"hash\":\"x\",\"data\":null}"
+    },
+    {
+     "step": {
+      "do": "run"
+     }
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "deliver": "b"
+    },
+    {
+     "from": "b",
+     "text": "{\"type\":\"error\",\"message\":\"The other device did not introduce itself.\"}"
+    },
+    {
+     "failed": "b",
+     "message": "The other device did not introduce itself."
+    },
+    {
+     "deliver": "a"
+    },
+    {
+     "failed": "a",
+     "message": "The other device stopped syncing: The other device did not introduce itself."
+    },
+    {
+     "close": 1
+    }
+   ],
+   "final": {
+    "a": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": []\n}\n",
+    "b": "{\n\t\"version\": \"cgt_0.6.0\",\n\t\"items\": []\n}\n",
+    "baseA": null,
+    "baseB": null
+   }
+  }
+ ]
+}

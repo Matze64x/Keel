@@ -25,7 +25,8 @@ export function appVersionString(envPrefix) {
  * Defines `__APP_VERSION__` (read by `keel/updates` as `APP_VERSION`), and writes `version.json`
  * into the build, which the installed app fetches to see whether a newer version is out. Also
  * keeps Keel out of the dev server's dependency pre-bundling: that hands `.svelte.ts` files to the
- * Svelte compiler as JavaScript, which fails on their TypeScript.
+ * Svelte compiler as JavaScript, which fails on their TypeScript. Keel's own dependencies are
+ * pre-bundled up front instead (else found late, reloading the page in the middle of a test).
  * @param {string} envPrefix  e.g. "DISCIPLINE": see `appVersionString`
  * @returns {import('vite').Plugin}
  */
@@ -33,7 +34,7 @@ export function appVersion(envPrefix) {
 	const version = appVersionString(envPrefix);
 	return {
 		name: 'keel-app-version',
-		config: () => ({ define: { __APP_VERSION__: JSON.stringify(version) }, optimizeDeps: { exclude: ['keel'] } }),
+		config: () => ({ define: { __APP_VERSION__: JSON.stringify(version) }, optimizeDeps: { exclude: ['keel'], include: ['keel > jsqr', 'keel > idb-keyval'] } }),
 		generateBundle() {
 			this.emitFile({ type: 'asset', fileName: 'version.json', source: `${JSON.stringify({ version })}\n` });
 		},

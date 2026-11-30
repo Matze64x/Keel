@@ -17,5 +17,7 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["vite.config.ts", "demo/vite.config.ts", "playwright.config.ts", "src/updates/vite.js", "src/updates/update-server.mjs", "src/test/playwright.js", "tests/e2e/**/*.ts"]
+  "include": ["vite.config.ts", "demo/vite.config.ts", "playwright.config.ts", "src/updates/vite.js", "src/updates/update-server.mjs", "src/test/playwright.js", "tests/e2e/**/*.ts"],
+  // (the sync tests run keel/sync's TypeScript in Node: checked with the page side, tsconfig.json)
+  "exclude": ["tests/e2e/sync-desktop.spec.ts", "tests/e2e/sync-phone.spec.ts"]
 }

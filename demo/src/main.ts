@@ -8,7 +8,10 @@ import WorkspaceDemo from './WorkspaceDemo.svelte';
 
 preventPinchZoom();
 // `?workspace=single` or `?workspace=records`: the workspace demo (keel/workspace, keel/desktop)
-const layout = new URLSearchParams(location.search).get('workspace');
+const params = new URLSearchParams(location.search);
+const layout = params.get('workspace');
 const target = document.getElementById('app')!;
 if (layout === 'single' || layout === 'records') mount(WorkspaceDemo, { target, props: { layout } });
+// `?sync`: the sync demo (keel/sync); loaded only then (it starts its workspace and sync)
+else if (params.has('sync')) void import('./SyncDemo.svelte').then(({ default: SyncDemo }) => mount(SyncDemo, { target }));
 else mount(App, { target });
