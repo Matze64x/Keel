@@ -43,8 +43,10 @@ export function e2eConfig({ name, envPrefix, port, viteConfig, root = '.' }) {
 	/** @param {string} outDir  @param {string} [suffix] */
 	const build = (outDir, suffix) => `${suffix ? `${envPrefix}_VERSION_SUFFIX=${suffix} ` : ''}${vite(`build --outDir ${outDir} --emptyOutDir`)}`;
 	const updateDir = root === '.' ? 'dist-update' : `${root}/dist-update`;
-	// (E2E_WORKERS as given: Playwright parses "4" and "50%" itself, and rejects bad values loudly)
-	const workers = process.env['E2E_WORKERS'] || (process.env['CI'] ? undefined : LOCAL_WORKERS);
+	// E2E_WORKERS: a number ("10"), or a percentage ("50%") as Playwright takes it; anything else is
+	// passed on as it is, and Playwright rejects it loudly
+	const fromEnv = process.env['E2E_WORKERS'];
+	const workers = fromEnv ? (/^\d+$/.test(fromEnv) ? Number(fromEnv) : fromEnv) : process.env['CI'] ? undefined : LOCAL_WORKERS;
 	return {
 		testDir: 'tests/e2e',
 		outputDir: 'tests/e2e-results',
