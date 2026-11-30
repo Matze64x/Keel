@@ -1,0 +1,215 @@
+# For the apps (reusable): a desktop release. Builds the desktop packages (as app-desktop-builds.yml),
+# signs those the installed app updates itself from with Tauri's updater key, and publishes them as a
+# GitHub Release of the app's repository with a latest.json (Tauri's updater's static format), which
+# the installed app reads from
+#   https://github.com/<owner>/<repo>/releases/latest/download/latest.json
+# (keel::updater, Keel's README "Desktop updates"). The app's own workflow calls it, by hand or for
+# a tag v<x.y.z>; pushes to master keep publishing only the web app.
+#
+# The version: a tag's (v<year>.<month><day>.<n>), else <year>.<month><day>.<run number>, e.g.
+# 2026.1130.7 (keel-release version), set in tauri.conf.json for the build only; it must be higher
+# than the latest release's (else the installed apps would ignore it). The private key is only in
+# the signing steps' environment, never in a build's (build scripts, proc macros, npm packages).
+# Release v<version>, at the commit it ran for, marked as the latest:
+#   Windows: <App>_<version>_x64-setup.exe (installer for the current user; signed: the installed
+#            app updates itself from it), the portable .zip
+#   Linux:   <App>_<version>_amd64-install.sh (installer for the current user; signed: the installed
+#            app updates itself from it), .deb, the portable .tar.gz
+#   latest.json
+# Needs, in the app: what app-desktop-builds.yml needs (scripts/desktop.sh packages,
+# scripts/portable-readme.txt), plugins.updater in tauri.conf.json (the public key), and the secrets
+# TAURI_SIGNING_PRIVATE_KEY (and TAURI_SIGNING_PRIVATE_KEY_PASSWORD if the key has one), passed on by
+# the app's workflow. The app's workflow gives it `contents: write` (to publish the release).
+name: Release (app)
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: The app's name, as in its window and files (e.g. Discipline)
+        required: true
+        type: string
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: true
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - id: version
+        run: |
+          set -eu
+          VERSION=$(npx keel-release version)
+          # higher than the latest release's (none yet: the first release)
+          if previous=$(gh release view --json tagName --jq .tagName 2>gh-error.txt); then :
+          elif grep -q "release not found" gh-error.txt; then previous=""
+          else cat gh-error.txt >&2; exit 1; fi
+          npx keel-release newer "$VERSION" "$previous"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+
+  linux:
+    name: Linux packages
+    needs: version
+    # the oldest supported Ubuntu: the program then also runs on older distributions (glibc)
+    runs-on: ubuntu-22.04
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      # from https://v2.tauri.app/start/prerequisites/ (Debian/Ubuntu)
+      - name: Install Tauri's system libraries
+        run: >-
+          sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file
+          libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - run: rustup update stable && rustup default stable
+      - run: npm ci
+      - run: npx keel-release prepare "$VERSION"
+      - run: sh scripts/desktop.sh packages
+      # the installed app downloads it and verifies this signature before running it (keel::updater);
+      # the version in the signature: a manifest can't pass off an older script as this version
+      - name: Sign the installer
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -eu
+          for installer in src-tauri/target/release/bundle/installer/*-install.sh; do
+            npx tauri signer sign --app-version "$VERSION" "$installer"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: |
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/portable/*.tar.gz
+            src-tauri/target/release/bundle/installer/*-install.sh
+            src-tauri/target/release/bundle/installer/*-install.sh.sig
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    name: Windows packages
+    needs: version
+    runs-on: windows-2025
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: rustup update stable && rustup default stable
+      - run: npm ci
+      - run: npx keel-release prepare "$env:VERSION"
+      - run: npm run tauri build -- --bundles nsis
+      # the installed app downloads it and verifies this signature before running it (Tauri's
+      # updater); the version in the signature, as for Linux
+      - name: Sign the installer
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -eu
+          for setup in src-tauri/target/release/bundle/nsis/*-setup.exe; do
+            npx tauri signer sign --app-version "$VERSION" "$setup"
+          done
+      # the program alone runs too (Tauri links everything in); the folder next to it makes it portable
+      - name: Pack the portable version
+        shell: pwsh
+        env:
+          APP_NAME: ${{ inputs.name }}
+        run: |
+          $name = $env:APP_NAME
+          $dir = "src-tauri/target/release/bundle/portable/${name}_$($env:VERSION)_x64-portable"
+          New-Item -ItemType Directory -Force "$dir/$name-data" | Out-Null
+          Copy-Item "src-tauri/target/release/$($name.ToLower()).exe" "$dir/$name.exe"
+          Copy-Item scripts/portable-readme.txt "$dir/$name-data/README.txt"
+          Compress-Archive -Path $dir -DestinationPath "$dir.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: |
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/nsis/*-setup.exe.sig
+            src-tauri/target/release/bundle/portable/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish the release
+    needs: [version, linux, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      APP_NAME: ${{ inputs.name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v8
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          # (again: another release may have been published meanwhile)
+          # higher than the latest release's (none yet: the first release)
+          if previous=$(gh release view --json tagName --jq .tagName 2>gh-error.txt); then :
+          elif grep -q "release not found" gh-error.txt; then previous=""
+          else cat gh-error.txt >&2; exit 1; fi
+          npx keel-release newer "$VERSION" "$previous"
+          mkdir release
+          find packages -type f -exec mv {} release/ \;
+          installer=$(ls release/*-install.sh)
+          setup=$(ls release/*-setup.exe)
+          npx keel-release manifest "$VERSION" "$GITHUB_REPOSITORY" "$installer" "$setup" > release/latest.json
+          # (the signatures are in latest.json)
+          rm release/*.sig
+          cat > notes.md <<EOF
+          $APP_NAME for the desktop, built from ${GITHUB_SHA::7}.
+
+          - Windows: \`-setup.exe\` installs it for the current user; the installed app then updates itself. Portable: the \`.zip\` (keeps its data in the folder next to the program; never updates itself).
+          - Linux: \`-install.sh\` (\`sh <file>\`) installs it for the current user (program, menu entry, icons under ~/.local); the installed app then updates itself. Also a \`.deb\`, and the portable \`.tar.gz\`.
+          EOF
+          gh release create "v$VERSION" release/* --target "$GITHUB_SHA" --title "$APP_NAME $VERSION" --notes-file notes.md --latest

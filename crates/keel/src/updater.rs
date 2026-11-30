@@ -1,0 +1,670 @@
+//! The desktop app updates itself from the app's GitHub releases (feature `updater`), with Tauri's
+//! updater plugin: it reads the release's `latest.json`, downloads the package for this platform and
+//! verifies its signature with the public key in the app's `tauri.conf.json` (`plugins.updater`).
+//!
+//! How a copy gets new versions depends on how it was made and installed ([`Mode`]):
+//! - A release build (a release-shaped version such as `2026.1130.7`, set by Keel's release
+//!   workflow) installed by the app's installer updates itself:
+//!   - Windows (NSIS, per user): Tauri's updater runs the new installer (with its small progress
+//!     window), which restarts the app when asked to;
+//!   - Linux (the `-install.sh`, program `~/.local/bin/<binary>`): the new script is downloaded and
+//!     verified by the plugin (entry `linux-x86_64-installer` in `latest.json`; Tauri's own Linux
+//!     install step only replaces AppImages), then run here, quietly; the app restarts.
+//! - Portable copies, a `.deb`, a program copied elsewhere, a locally built copy (another version,
+//!   e.g. tauri.conf.json's 0.1.0): never updated here; a check on request tells the new version and
+//!   opens its release page.
+//! - Debug builds, other systems and architectures (the releases have x86_64 only): nothing.
+//!
+//! When to install is the web side's decision (keel/updates, the app's update setting): right away
+//! after "Update" ([`updater_install`], then a restart), or when the app exits
+//! ([`updater_install_on_exit`]), never while it's being used.
+//!
+//! Known limit (Windows): an exit because the user logs off or shuts down can't be told apart from
+//! closing the app (Tauri reports neither), so the installer may start then; Windows then ends it
+//! with the session, and the next start finds the update again.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use serde_json::Value;
+use tauri::plugin::TauriPlugin;
+use tauri::{AppHandle, Manager, RunEvent, Runtime};
+use tauri_plugin_updater::{Update, UpdaterExt};
+
+use crate::desktop::DataDir;
+
+/// How long the Linux installer may run (it copies the program, the icons, the menu entry)
+const INSTALLER_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How this copy of the app gets new versions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// A release build installed by the app's installer: it updates itself.
+    Installed,
+    /// The portable version (its data folder next to it): a check on request only.
+    Portable,
+    /// Installed some other way (a `.deb`, a program copied elsewhere), or built locally: a check
+    /// on request only.
+    Other,
+    /// A debug build: no updates.
+    Development,
+    /// A system or architecture the releases don't have (e.g. macOS, Linux on ARM): no updates.
+    Unsupported,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Os {
+    Linux,
+    Windows,
+    Other,
+}
+
+impl Os {
+    pub const CURRENT: Os = if cfg!(target_os = "linux") {
+        Os::Linux
+    } else if cfg!(target_os = "windows") {
+        Os::Windows
+    } else {
+        Os::Other
+    };
+}
+
+/// What decides a copy's [`Mode`]: where and how it runs.
+#[derive(Clone, Copy, Debug)]
+pub struct Installation<'a> {
+    pub os: Os,
+    /// `std::env::consts::ARCH`
+    pub arch: &'a str,
+    /// The program's path
+    pub exe: Option<&'a Path>,
+    /// The program's file name as the build makes it (the app's crate name), e.g. `discipline`
+    pub binary: &'a str,
+    /// The app's version (tauri.conf.json's)
+    pub version: &'a str,
+    /// It runs in portable mode (keel::desktop's data folder next to it)
+    pub portable: bool,
+    /// The user's home folder
+    pub home: Option<&'a Path>,
+    /// A debug build
+    pub debug: bool,
+}
+
+/// Whether `version` is one Keel's release workflow gives: `<year>.<month><day>.<run>`, e.g.
+/// `2026.1130.7` or `2027.105.12` (keel-release's `releaseVersion`). A copy with another version
+/// was built elsewhere (e.g. tauri.conf.json's `0.1.0`) and never updates itself.
+pub fn is_release_version(version: &str) -> bool {
+    let parts: Vec<&str> = version.split('.').collect();
+    let number = |part: &str| (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()) && !(part.len() > 1 && part.starts_with('0'))).then(|| part.parse::<u64>().ok()).flatten();
+    let [Some(year), Some(day), Some(_run)] = [0, 1, 2].map(|i| parts.get(i).copied().and_then(number)) else { return false };
+    parts.len() == 3 && (2000..=9999).contains(&year) && (1..=12).contains(&(day / 100)) && (1..=31).contains(&(day % 100))
+}
+
+/// How the copy gets new versions. Linux: installed if the program is `~/.local/bin/<binary>`
+/// (where the installer puts it); Windows: if the installer's `uninstall.exe` is next to it. Both
+/// only for a release build.
+pub fn mode_of(copy: Installation<'_>) -> Mode {
+    if copy.debug {
+        return Mode::Development;
+    }
+    if target(copy.os, copy.arch).is_none() {
+        return Mode::Unsupported;
+    }
+    if copy.portable {
+        return Mode::Portable;
+    }
+    if !is_release_version(copy.version) {
+        return Mode::Other;
+    }
+    let Some(exe) = copy.exe else { return Mode::Other };
+    let Some(dir) = exe.parent() else { return Mode::Other };
+    let installed = match copy.os {
+        Os::Linux => {
+            exe.file_name().is_some_and(|name| name == copy.binary)
+                && copy.home.is_some_and(|home| {
+                    let bin = home.join(".local").join("bin");
+                    // (the program's path is the canonical one: ~/.local/bin may be a link)
+                    dir == bin || bin.canonicalize().is_ok_and(|bin| dir == bin)
+                })
+        }
+        Os::Windows => dir.join("uninstall.exe").is_file(),
+        Os::Other => false,
+    };
+    if installed { Mode::Installed } else { Mode::Other }
+}
+
+/// The entry of `latest.json` this platform's copies update from: `linux-x86_64-installer` (the
+/// `-install.sh`, Keel's own name: not one Tauri's updater knows), `windows-x86_64-nsis`. None for
+/// what the releases don't have.
+pub fn target(os: Os, arch: &str) -> Option<String> {
+    match (os, arch) {
+        (Os::Linux, "x86_64") => Some("linux-x86_64-installer".into()),
+        (Os::Windows, "x86_64") => Some("windows-x86_64-nsis".into()),
+        _ => None,
+    }
+}
+
+/// This copy's mode.
+pub fn mode<R: Runtime>(app: &AppHandle<R>) -> Mode {
+    let exe = tauri::utils::platform::current_exe().ok();
+    let home = app.path().home_dir().ok();
+    let version = app.package_info().version.to_string();
+    let copy = Installation {
+        os: Os::CURRENT,
+        arch: std::env::consts::ARCH,
+        exe: exe.as_deref(),
+        binary: app.package_info().crate_name,
+        version: &version,
+        portable: app.try_state::<DataDir>().is_some_and(|dir| dir.portable),
+        home: home.as_deref(),
+        debug: cfg!(debug_assertions),
+    };
+    // (an AppImage would be replaced by Tauri's own step; none is built, so it's not installed here)
+    match mode_of(copy) {
+        Mode::Installed if app.env().appimage.is_some() => Mode::Other,
+        mode => mode,
+    }
+}
+
+/// What's wrong with tauri.conf.json's `plugins.updater` (None: fine). Required: the public key, the
+/// endpoints over https, `requireSignedVersion: true` (the signature names the version: a manifest
+/// can't pass off an older package as a newer version), and in a release build no `dangerous…`
+/// option.
+pub fn config_problem(config: Option<&Value>, release: bool) -> Option<String> {
+    let problem = |what: &str| Some(format!("Updates are switched off: tauri.conf.json’s plugins.updater {what}."));
+    let Some(config) = config.and_then(Value::as_object) else { return problem("is missing") };
+    if !config.get("pubkey").and_then(Value::as_str).is_some_and(|key| !key.trim().is_empty()) {
+        return problem("has no pubkey");
+    }
+    if config.get("requireSignedVersion").and_then(Value::as_bool) != Some(true) {
+        return problem("needs \"requireSignedVersion\": true");
+    }
+    let endpoints = config.get("endpoints").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    if endpoints.is_empty() {
+        return problem("has no endpoints");
+    }
+    if release {
+        if endpoints.iter().any(|endpoint| !endpoint.as_str().is_some_and(|url| url.starts_with("https://"))) {
+            return problem("has an endpoint that isn’t https");
+        }
+        let dangerous = |(key, value): (&String, &Value)| key.starts_with("dangerous") && value != &Value::Bool(false);
+        if let Some((key, _)) = config.iter().find(|entry| dangerous(*entry)) {
+            return problem(&format!("has {key}"));
+        }
+    }
+    None
+}
+
+/// `https://github.com/<owner>/<repo>/releases/` of the (first) endpoint that is a GitHub release's
+/// address (`…/releases/latest/download/latest.json`)
+fn releases_prefix(config: Option<&Value>) -> Option<String> {
+    config?.get("endpoints")?.as_array()?.iter().filter_map(Value::as_str).find_map(github_releases)
+}
+
+fn github_releases(endpoint: &str) -> Option<String> {
+    let rest = endpoint.strip_prefix("https://github.com/")?;
+    let mut parts = rest.splitn(4, '/');
+    let (owner, repo, releases) = (parts.next()?, parts.next()?, parts.next()?);
+    let name = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) && part != "." && part != "..";
+    (name(owner) && name(repo) && releases == "releases").then(|| format!("https://github.com/{owner}/{repo}/releases/"))
+}
+
+/// Whether `page` may be opened: a page of the app's own releases (the repository of the endpoint),
+/// plain URL characters only.
+pub fn is_release_page(page: &str, config: Option<&Value>) -> bool {
+    let Some(prefix) = releases_prefix(config) else { return false };
+    page.starts_with(&prefix) && !page.contains("..") && page.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~/%".contains(&b) || b == b':')
+}
+
+/// The update found by the last check, its package once downloaded (verified), and whether to
+/// install it when the app exits; and why updates are off, if they are.
+#[derive(Default)]
+pub struct UpdaterState {
+    pending: Mutex<Pending>,
+    problem: OnceLock<String>,
+}
+
+#[derive(Default)]
+struct Pending {
+    update: Option<Update>,
+    package: Option<Vec<u8>>,
+    on_exit: bool,
+}
+
+impl UpdaterState {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Pending> {
+        self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// Sets the updater up (keel::desktop::setup does): Tauri's updater plugin if tauri.conf.json's
+/// `plugins.updater` is fine (else updates are off, and [`Status::problem`] says why: the app still
+/// starts), then Keel's, which installs an update when the app exits (registered here, after the
+/// app's own plugins: Windows' installer ends the process, later Exit handlers wouldn't run).
+pub fn setup<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    if app.try_state::<UpdaterState>().is_none() {
+        app.manage(UpdaterState::default());
+    }
+    let state = app.state::<UpdaterState>();
+    match config_problem(app.config().plugins.0.get("updater"), !cfg!(debug_assertions)) {
+        Some(problem) => {
+            log::warn!("{problem}");
+            let _ = state.problem.set(problem);
+        }
+        None => app.plugin(tauri_plugin_updater::Builder::new().build())?,
+    }
+    app.plugin(plugin())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Status {
+    pub mode: Mode,
+    /// The installed version (tauri.conf.json's, set by the release workflow)
+    pub version: String,
+    /// Why updates are off (tauri.conf.json's plugins.updater), if they are
+    pub problem: Option<String>,
+}
+
+/// A newer version, as `latest.json` announces it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Found {
+    pub version: String,
+    pub notes: Option<String>,
+    /// When it was published (RFC 3339, as in `latest.json`)
+    pub date: Option<String>,
+    /// The release's page (`latest.json`'s `page`), where it can be downloaded by hand
+    pub page: Option<String>,
+}
+
+fn state<R: Runtime>(app: &AppHandle<R>) -> Result<tauri::State<'_, UpdaterState>, String> {
+    let state = app.try_state::<UpdaterState>().ok_or("The updater isn’t set up (keel::desktop::setup).")?;
+    match state.problem.get() {
+        Some(problem) => Err(problem.clone()),
+        None => Ok(state),
+    }
+}
+
+fn page_of<R: Runtime>(app: &AppHandle<R>, update: &Update) -> Option<String> {
+    let page = update.raw_json.get("page")?.as_str()?;
+    is_release_page(page, app.config().plugins.0.get("updater")).then(|| page.to_string())
+}
+
+pub fn status<R: Runtime>(app: &AppHandle<R>) -> Status {
+    let problem = app.try_state::<UpdaterState>().and_then(|state| state.problem.get().cloned());
+    Status { mode: mode(app), version: app.package_info().version.to_string(), problem }
+}
+
+/// Asks the release's `latest.json` whether a newer version is out.
+pub async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<Option<Found>, String> {
+    // (only on the systems the releases have: see `mode`)
+    let os_target = target(Os::CURRENT, std::env::consts::ARCH).ok_or("Updates aren’t available on this system.")?;
+    state(app)?;
+    let updater = app.updater_builder().target(os_target).build().map_err(|e| format!("Can’t check for updates: {e}"))?;
+    let update = updater.check().await.map_err(|e| format!("Can’t check for updates: {e}"))?;
+    let state = state(app)?;
+    let mut pending = state.lock();
+    let Some(update) = update else {
+        *pending = Pending::default();
+        return Ok(None);
+    };
+    let found = Found {
+        version: update.version.clone(),
+        notes: update.body.clone(),
+        date: update.raw_json.get("pub_date").and_then(|date| date.as_str()).map(str::to_string),
+        page: page_of(app, &update),
+    };
+    if pending.update.as_ref().is_none_or(|known| known.version != update.version || known.download_url != update.download_url) {
+        pending.package = None;
+    }
+    pending.update = Some(update);
+    Ok(Some(found))
+}
+
+/// Downloads the package of the update the last check found and verifies its signature (Tauri's
+/// updater). Only for a copy that updates itself.
+pub async fn download<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    let update = {
+        let state = state(app)?;
+        let pending = state.lock();
+        if pending.package.is_some() {
+            return Ok(());
+        }
+        pending.update.clone().ok_or("No update to download: check first.")?
+    };
+    let package = update.download(|_, _| {}, || {}).await.map_err(|e| format!("Can’t download the update: {e}"))?;
+    let state = state(app)?;
+    let mut pending = state.lock();
+    // (still the update the last check found)
+    if pending.update.as_ref().is_some_and(|known| known.version == update.version && known.download_url == update.download_url) {
+        pending.package = Some(package);
+    }
+    Ok(())
+}
+
+/// The update the last check found and its verified package, taken out (it's installed once).
+pub fn take_downloaded<R: Runtime>(app: &AppHandle<R>) -> Option<(Update, Vec<u8>)> {
+    let state = app.try_state::<UpdaterState>()?;
+    let mut pending = state.lock();
+    let package = pending.package.take()?;
+    pending.on_exit = false;
+    Some((pending.update.clone()?, package))
+}
+
+/// Where the Linux installer is written before it runs (the user's own cache folder, not /tmp).
+fn installer_dir<R: Runtime>(app: &AppHandle<R>) -> PathBuf {
+    app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir())
+}
+
+/// Runs the app's Linux installer (`-install.sh`, already verified) quietly: written to `dir`, run
+/// with `sh` (its output into a file next to it, kept only for the error), stopped after `timeout`
+/// (e.g. a hanging `update-desktop-database` must not keep the app from exiting), removed again.
+pub fn run_linux_installer(script: &[u8], dir: &Path, timeout: Duration) -> Result<(), String> {
+    use std::io::Write;
+    let fail = |e: std::io::Error| format!("Can’t run the installer: {e}");
+    std::fs::create_dir_all(dir).map_err(fail)?;
+    let path = dir.join(format!("update-{}-install.sh", std::process::id()));
+    let log = dir.join(format!("update-{}-install.log", std::process::id()));
+    let new_file = |path: &Path, mode: u32| {
+        let _ = std::fs::remove_file(path);
+        let mut options = std::fs::OpenOptions::new();
+        // (a new file: never one someone else put there)
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, mode);
+        #[cfg(not(unix))]
+        let _ = mode;
+        options.open(path)
+    };
+    let result = (|| {
+        let mut file = new_file(&path, 0o700).map_err(fail)?;
+        file.write_all(script).and_then(|()| file.sync_all()).map_err(fail)?;
+        drop(file);
+        let output = new_file(&log, 0o600).map_err(fail)?;
+        let mut child = std::process::Command::new("sh")
+            .arg(&path)
+            .stdin(std::process::Stdio::null())
+            .stdout(output.try_clone().map_err(fail)?)
+            .stderr(output)
+            .spawn()
+            .map_err(fail)?;
+        let deadline = Instant::now() + timeout;
+        let status = loop {
+            if let Some(status) = child.try_wait().map_err(fail)? {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("The installer didn’t finish within {timeout:?}."));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        if status.success() {
+            return Ok(());
+        }
+        let said = std::fs::read_to_string(&log).unwrap_or_default();
+        let said = said.trim().lines().last().unwrap_or_default().to_string();
+        Err(format!("The installer failed ({status}){}", if said.is_empty() { String::new() } else { format!(": {said}") }))
+    })();
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&log);
+    result
+}
+
+/// Installs the downloaded update. `restart`: the app restarts into the new version (Windows: the
+/// installer starts it; Linux: here). Without it (the app is exiting), the next start is the new
+/// version. On Windows this ends the process.
+pub fn install_package<R: Runtime>(app: &AppHandle<R>, update: Update, package: &[u8], restart: bool) -> Result<(), String> {
+    match Os::CURRENT {
+        Os::Windows => update.restart_after_install(restart).install(package).map_err(|e| format!("Can’t install the update: {e}")),
+        Os::Linux => {
+            // (verified when downloaded; again here, as Tauri's install would)
+            update.verify(package).map_err(|e| format!("Can’t install the update: {e}"))?;
+            run_linux_installer(package, &installer_dir(app), INSTALLER_TIMEOUT)?;
+            if restart {
+                app.restart();
+            }
+            Ok(())
+        }
+        Os::Other => Err("Updates aren’t available on this system.".into()),
+    }
+}
+
+fn require_installed<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    match mode(app) {
+        Mode::Installed => Ok(()),
+        _ => Err("This copy of the app doesn’t update itself: download the new version from its page.".into()),
+    }
+}
+
+// Commands keel/updates invokes (async: they never block the window).
+
+/// How this copy gets new versions, its version, and why updates are off (if they are).
+#[tauri::command]
+pub fn updater_status(app: AppHandle) -> Status {
+    status(&app)
+}
+
+/// Asks for a newer version: null if there is none.
+#[tauri::command(async)]
+pub async fn updater_check(app: AppHandle) -> Result<Option<Found>, String> {
+    if matches!(mode(&app), Mode::Development | Mode::Unsupported) {
+        return Ok(None);
+    }
+    check(&app).await
+}
+
+/// Downloads (and verifies) the update the last check found, without installing it.
+#[tauri::command(async)]
+pub async fn updater_download(app: AppHandle) -> Result<(), String> {
+    require_installed(&app)?;
+    download(&app).await
+}
+
+/// Installs the update the last check found and restarts the app into it.
+#[tauri::command(async)]
+pub async fn updater_install(app: AppHandle) -> Result<(), String> {
+    require_installed(&app)?;
+    download(&app).await?;
+    let (update, package) = take_downloaded(&app).ok_or("No update to install: check first.")?;
+    install_package(&app, update, &package, true)
+}
+
+/// Whether the downloaded update installs when the app exits (automatic updates).
+#[tauri::command]
+pub fn updater_install_on_exit(app: AppHandle, enabled: bool) -> Result<(), String> {
+    require_installed(&app)?;
+    state(&app)?.lock().on_exit = enabled;
+    Ok(())
+}
+
+/// Opens the release page of the update the last check found in the browser (a copy that doesn't
+/// update itself is downloaded there). Only a page of the app's own releases.
+#[tauri::command]
+pub fn updater_open_page(app: AppHandle) -> Result<(), String> {
+    let page = state(&app)?.lock().update.as_ref().and_then(|update| page_of(&app, update)).ok_or("No release page: check first.")?;
+    open::that_detached(&page).map_err(|e| format!("Can’t open {page}: {e}"))
+}
+
+/// Installs a downloaded update when the app exits, if keel/updates asked for it (automatic updates).
+pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
+    tauri::plugin::Builder::new("keel-updater")
+        .on_event(|app, event| {
+            if let RunEvent::Exit = event {
+                let wanted = app.try_state::<UpdaterState>().is_some_and(|state| state.lock().on_exit);
+                if wanted
+                    && let Some((update, package)) = take_downloaded(app)
+                    && let Err(e) = install_package(app, update, &package, false)
+                {
+                    log::error!("{e}");
+                }
+            }
+        })
+        .build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const RELEASE: &str = "2026.1130.7";
+
+    fn linux<'a>(exe: &'a Path, home: Option<&'a Path>) -> Installation<'a> {
+        Installation { os: Os::Linux, arch: "x86_64", exe: Some(exe), binary: "discipline", version: RELEASE, portable: false, home, debug: false }
+    }
+
+    #[test]
+    fn release_versions() {
+        for version in ["2026.1130.7", "2027.105.12", "2026.1201.0", "2030.1231.123456"] {
+            assert!(is_release_version(version), "{version}");
+        }
+        for version in ["0.1.0", "1.2.3", "2026.1130", "2026.1130.7.1", "2026.1300.1", "2026.1132.1", "2026.100.1", "2026.01130.7", "2026.1130.07", "2026.1130.x", "1999.1130.1", "", "2026.1130.7-beta"] {
+            assert!(!is_release_version(version), "{version}");
+        }
+    }
+
+    #[test]
+    fn modes() {
+        let home = tempfile::tempdir().unwrap();
+        let bin = home.path().join(".local/bin");
+        let installed = bin.join("discipline");
+        let h = Some(home.path());
+        assert_eq!(mode_of(linux(&installed, h)), Mode::Installed);
+        assert_eq!(mode_of(linux(&home.path().join("Downloads/discipline"), h)), Mode::Other);
+        assert_eq!(mode_of(linux(Path::new("/usr/bin/discipline"), h)), Mode::Other);
+        assert_eq!(mode_of(linux(&installed, None)), Mode::Other);
+        // another program's name in ~/.local/bin (a copy the installer didn't put there)
+        assert_eq!(mode_of(linux(&bin.join("discipline-test"), h)), Mode::Other);
+        // built locally (scripts/desktop.sh install: tauri.conf.json's version): never updates itself
+        assert_eq!(mode_of(Installation { version: "0.1.0", ..linux(&installed, h) }), Mode::Other);
+        // the portable folder wins (a portable copy put into ~/.local/bin stays portable)
+        assert_eq!(mode_of(Installation { portable: true, ..linux(&installed, h) }), Mode::Portable);
+        assert_eq!(mode_of(Installation { portable: true, version: "0.1.0", ..linux(&installed, h) }), Mode::Portable);
+        assert_eq!(mode_of(Installation { debug: true, ..linux(&installed, h) }), Mode::Development);
+        assert_eq!(mode_of(Installation { exe: None, ..linux(&installed, h) }), Mode::Other);
+        assert_eq!(mode_of(Installation { os: Os::Other, ..linux(&installed, h) }), Mode::Unsupported);
+        // (the releases have x86_64 only)
+        assert_eq!(mode_of(Installation { arch: "aarch64", ..linux(&installed, h) }), Mode::Unsupported);
+
+        // ~/.local/bin as a link (the program's path is the canonical one)
+        #[cfg(unix)]
+        {
+            let real = home.path().join("real-bin");
+            std::fs::create_dir_all(&real).unwrap();
+            std::fs::create_dir_all(home.path().join(".local")).unwrap();
+            std::os::unix::fs::symlink(&real, &bin).unwrap();
+            assert_eq!(mode_of(linux(&real.join("discipline"), h)), Mode::Installed);
+        }
+
+        // Windows: the installer's folder has its uninstaller
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("Discipline.exe");
+        let windows = Installation { os: Os::Windows, ..linux(&exe, h) };
+        assert_eq!(mode_of(windows), Mode::Other);
+        std::fs::write(dir.path().join("uninstall.exe"), "").unwrap();
+        assert_eq!(mode_of(windows), Mode::Installed);
+        assert_eq!(mode_of(Installation { version: "0.1.0", ..windows }), Mode::Other);
+        assert_eq!(mode_of(Installation { portable: true, ..windows }), Mode::Portable);
+    }
+
+    #[test]
+    fn targets() {
+        assert_eq!(target(Os::Linux, "x86_64").as_deref(), Some("linux-x86_64-installer"));
+        assert_eq!(target(Os::Windows, "x86_64").as_deref(), Some("windows-x86_64-nsis"));
+        assert_eq!(target(Os::Linux, "aarch64"), None);
+        assert_eq!(target(Os::Windows, "x86"), None);
+        assert_eq!(target(Os::Other, "x86_64"), None);
+    }
+
+    fn good() -> Value {
+        json!({
+            "pubkey": "dW50cnVzdGVk",
+            "endpoints": ["https://github.com/Matze64x/Discipline/releases/latest/download/latest.json"],
+            "requireSignedVersion": true,
+        })
+    }
+
+    fn with(change: Value) -> Value {
+        let mut config = good();
+        for (key, value) in change.as_object().unwrap() {
+            if value.is_null() {
+                config.as_object_mut().unwrap().remove(key);
+            } else {
+                config[key] = value.clone();
+            }
+        }
+        config
+    }
+
+    #[test]
+    fn the_configuration_is_checked() {
+        assert_eq!(config_problem(Some(&good()), true), None);
+        assert_eq!(config_problem(Some(&with(json!({"dangerousInsecureTransportProtocol": false}))), true), None);
+        let off = |config: Value, release: bool| config_problem(Some(&config), release).unwrap_or_default();
+        assert_eq!(config_problem(None, true).as_deref(), Some("Updates are switched off: tauri.conf.json’s plugins.updater is missing."));
+        assert!(off(with(json!({"pubkey": null})), true).contains("has no pubkey"));
+        assert!(off(with(json!({"pubkey": " "})), true).contains("has no pubkey"));
+        assert!(off(with(json!({"requireSignedVersion": null})), true).contains("requireSignedVersion"));
+        assert!(off(with(json!({"requireSignedVersion": false})), true).contains("requireSignedVersion"));
+        assert!(off(with(json!({"endpoints": []})), true).contains("has no endpoints"));
+        let http = with(json!({"endpoints": ["http://127.0.0.1:5459/latest.json"], "dangerousInsecureTransportProtocol": true}));
+        assert!(off(http.clone(), true).contains("isn’t https"));
+        assert!(off(with(json!({"dangerousAcceptInvalidCerts": true})), true).contains("has dangerousAcceptInvalidCerts"));
+        // a debug build (the tests' local server)
+        assert_eq!(config_problem(Some(&http), false), None);
+        assert!(off(with(json!({"requireSignedVersion": false})), false).contains("requireSignedVersion"));
+    }
+
+    #[test]
+    fn only_the_apps_own_release_pages_open() {
+        let config = good();
+        let c = Some(&config);
+        assert!(is_release_page("https://github.com/Matze64x/Discipline/releases/tag/v2026.1130.7", c));
+        assert!(!is_release_page("https://github.com/Matze64x/Cogito/releases/tag/v2026.1130.7", c));
+        assert!(!is_release_page("https://github.com/Matze64x/Discipline/issues", c));
+        assert!(!is_release_page("https://example.com/Matze64x/Discipline/releases/", c));
+        assert!(!is_release_page("https://github.com/Matze64x/Discipline/releases/../../evil", c));
+        assert!(!is_release_page("https://github.com/Matze64x/Discipline/releases/tag/v1 --flag", c));
+        assert!(!is_release_page("https://github.com/Matze64x/Discipline/releases/tag/v1?x=\"", c));
+        // an endpoint that isn't a GitHub release: nothing opens
+        let other = with(json!({"endpoints": ["https://example.com/latest.json"]}));
+        assert!(!is_release_page("https://github.com/Matze64x/Discipline/releases/tag/v1", Some(&other)));
+        assert!(!is_release_page("https://github.com/Matze64x/Discipline/releases/tag/v1", None));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runs_the_installer_quietly_and_removes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        // (as the apps' installer: finds itself by $0)
+        let script = b"#!/bin/sh\necho installing\ncp \"$0\" \"$(dirname \"$0\")/ran.sh\"\n";
+        run_linux_installer(script, dir.path(), INSTALLER_TIMEOUT).unwrap();
+        assert_eq!(std::fs::read(dir.path().join("ran.sh")).unwrap(), script);
+        let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, vec![std::ffi::OsString::from("ran.sh")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failing_installer_reports_its_last_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = run_linux_installer(b"echo one >&2\necho 'no space left' >&2\nexit 3\n", dir.path(), INSTALLER_TIMEOUT).unwrap_err();
+        assert!(error.starts_with("The installer failed ("), "{error}");
+        assert!(error.ends_with(": no space left"), "{error}");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hanging_installer_is_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let started = Instant::now();
+        let error = run_linux_installer(b"sleep 30\n", dir.path(), Duration::from_millis(300)).unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(error, "The installer didn’t finish within 300ms.");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+}

@@ -27,7 +27,8 @@
   },
   "bin": {
     "keel-update-server": "src/updates/update-server.mjs",
-    "keel-test-e2e": "src/test/test-e2e.sh"
+    "keel-test-e2e": "src/test/test-e2e.sh",
+    "keel-release": "src/release/release.mjs"
   },
   "files": [
     "src"

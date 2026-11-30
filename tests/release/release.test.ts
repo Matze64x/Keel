@@ -1,0 +1,127 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { describe, expect, test } from 'vitest';
+import { isHigher, isReleaseVersion, manifest, prepareConfig, releaseVersion } from '../../src/release/release.mjs';
+
+const SCRIPT = resolve('src/release/release.mjs');
+
+/** Compares as Tauri's updater does (semver; no pre-release parts here) */
+const newer = (a: string, b: string) => {
+	const [x, y] = [a, b].map((v) => v.split('.').map(Number)) as [number[], number[]];
+	for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return (x[i] ?? 0) > (y[i] ?? 0);
+	return false;
+};
+
+describe('releaseVersion', () => {
+	test('the day (UTC) and the run number', () => {
+		expect(releaseVersion({ date: new Date('2026-11-30T23:30:00Z'), run: '7' })).toBe('2026.1130.7');
+		// (no leading zero: semver forbids it)
+		expect(releaseVersion({ date: new Date('2027-01-05T08:00:00Z'), run: 12 })).toBe('2027.105.12');
+		expect(releaseVersion({ date: new Date('2026-12-01T00:00:00Z'), run: '8' })).toBe('2026.1201.8');
+	});
+
+	test('rises with every release: later days, and the run number on the same day', () => {
+		const days = ['2026-11-30', '2026-12-01', '2026-12-31', '2027-01-01', '2027-01-09', '2027-01-10', '2027-10-01'];
+		const versions = days.map((day, run) => releaseVersion({ date: new Date(`${day}T12:00:00Z`), run: run + 7 }));
+		for (let i = 1; i < versions.length; i++) expect(newer(versions[i]!, versions[i - 1]!), `${versions[i]} > ${versions[i - 1]}`).toBe(true);
+		const day = new Date('2026-11-30T12:00:00Z');
+		expect(newer(releaseVersion({ date: day, run: 10 }), releaseVersion({ date: day, run: 9 }))).toBe(true);
+		// above what the apps had before (tauri.conf.json's 0.1.0)
+		expect(newer(versions[0]!, '0.1.0')).toBe(true);
+	});
+
+	test('a tag v<year>.<month><day>.<n> gives it', () => {
+		expect(releaseVersion({ tag: 'v2026.1130.9', date: new Date(), run: 1 })).toBe('2026.1130.9');
+		expect(() => releaseVersion({ tag: 'v1.2', date: new Date(), run: 1 })).toThrow(/isn't v<year>/);
+		// (another shape: the installed apps would stop updating themselves)
+		expect(() => releaseVersion({ tag: 'v1.2.3', date: new Date(), run: 1 })).toThrow(/isn't v<year>/);
+		expect(() => releaseVersion({ tag: 'v1.02.3', date: new Date(), run: 1 })).toThrow();
+		expect(() => releaseVersion({ date: new Date(), run: '' })).toThrow(/no run number/);
+	});
+});
+
+test('release versions: the shape keel::updater accepts (the same cases as its is_release_version test)', () => {
+	for (const version of ['2026.1130.7', '2027.105.12', '2026.1201.0', '2030.1231.123456']) expect(isReleaseVersion(version), version).toBe(true);
+	for (const version of ['0.1.0', '1.2.3', '2026.1130', '2026.1130.7.1', '2026.1300.1', '2026.1132.1', '2026.100.1', '2026.01130.7', '2026.1130.07', '2026.1130.x', '1999.1130.1', '', '2026.1130.7-beta'])
+		expect(isReleaseVersion(version), version).toBe(false);
+	// every day of a year is one
+	for (let day = new Date('2026-01-01T12:00:00Z'); day.getUTCFullYear() === 2026; day = new Date(day.getTime() + 86_400_000))
+		expect(isReleaseVersion(releaseVersion({ date: day, run: 1 }))).toBe(true);
+});
+
+test('isHigher compares as semver', () => {
+	expect(isHigher('2026.1201.8', '2026.1130.7')).toBe(true);
+	expect(isHigher('2026.1130.8', '2026.1130.7')).toBe(true);
+	expect(isHigher('2027.105.1', '2026.1231.99')).toBe(true);
+	expect(isHigher('2026.1130.7', '2026.1130.7')).toBe(false);
+	expect(isHigher('2026.1130.10', '2026.1201.1')).toBe(false);
+	expect(() => isHigher('2026.1130', '2026.1130.7')).toThrow();
+});
+
+test('prepareConfig sets the version (nothing else)', () => {
+	const config = JSON.stringify({ productName: 'Demo', version: '0.1.0', bundle: { active: true, targets: ['deb'] } }, null, 2);
+	expect(JSON.parse(prepareConfig(config, '2026.1130.7'))).toEqual({ productName: 'Demo', version: '2026.1130.7', bundle: { active: true, targets: ['deb'] } });
+	expect(() => prepareConfig(config, '2026.01.7')).toThrow();
+	expect(() => prepareConfig(config, '1.2.3')).toThrow();
+});
+
+test('manifest: Tauri’s static format, with Keel’s Linux entry and the release page', () => {
+	const release = manifest({
+		version: '2026.1130.7',
+		repo: 'Matze64x/Demo',
+		notes: 'Desktop release 2026.1130.7, built from abc1234.',
+		date: new Date('2026-11-30T12:34:56.789Z'),
+		installer: { name: 'Demo_2026.1130.7_amd64-install.sh', signature: 'c2lnLWxpbnV4\n' },
+		setup: { name: 'Demo_2026.1130.7_x64-setup.exe', signature: 'c2lnLXdpbmRvd3M=' },
+	});
+	expect(release).toEqual({
+		version: '2026.1130.7',
+		notes: 'Desktop release 2026.1130.7, built from abc1234.',
+		pub_date: '2026-11-30T12:34:56Z',
+		page: 'https://github.com/Matze64x/Demo/releases/tag/v2026.1130.7',
+		platforms: {
+			'linux-x86_64-installer': { url: 'https://github.com/Matze64x/Demo/releases/download/v2026.1130.7/Demo_2026.1130.7_amd64-install.sh', signature: 'c2lnLWxpbnV4' },
+			'windows-x86_64-nsis': { url: 'https://github.com/Matze64x/Demo/releases/download/v2026.1130.7/Demo_2026.1130.7_x64-setup.exe', signature: 'c2lnLXdpbmRvd3M=' },
+		},
+	});
+	expect(() => manifest({ ...releaseArgs(), installer: { name: 'a.sh', signature: ' \n' } })).toThrow(/a.sh has no signature/);
+	expect(() => manifest({ ...releaseArgs(), repo: 'Demo' })).toThrow(/<owner>\/<repository>/);
+});
+
+const releaseArgs = () => ({
+	version: '1.0.0',
+	repo: 'o/r',
+	notes: '',
+	date: new Date(),
+	installer: { name: 'a.sh', signature: 'x' },
+	setup: { name: 'b.exe', signature: 'y' },
+});
+
+test('the program, as the workflow runs it', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'keel-release-'));
+	const run = (args: string[], env: Record<string, string> = {}) => execFileSync('node', [SCRIPT, ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, ...env } });
+
+	expect(run(['version'], { GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v2026.1130.9' }).trim()).toBe('2026.1130.9');
+	expect(run(['version'], { GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'master', GITHUB_RUN_NUMBER: '41' }).trim()).toMatch(/^20\d\d\.[1-9]\d{2,3}\.41$/);
+
+	mkdirSync(join(dir, 'src-tauri'));
+	writeFileSync(join(dir, 'src-tauri/tauri.conf.json'), '{ "version": "0.1.0", "bundle": { "active": true } }');
+	run(['prepare', '2026.1130.7']);
+	expect(JSON.parse(readFileSync(join(dir, 'src-tauri/tauri.conf.json'), 'utf8'))).toEqual({ version: '2026.1130.7', bundle: { active: true } });
+
+	run(['newer', '2026.1130.7', 'v2026.1129.6']);
+	// the first release (no latest one)
+	run(['newer', '2026.1130.7']);
+	expect(() => execFileSync('node', [SCRIPT, 'newer', '2026.1130.7', 'v2026.1130.7'], { stdio: 'pipe' })).toThrow(/isn't higher than the latest release 2026.1130.7/);
+
+	writeFileSync(join(dir, 'Demo-install.sh'), '');
+	writeFileSync(join(dir, 'Demo-install.sh.sig'), 'c2lnLWxpbnV4');
+	writeFileSync(join(dir, 'Demo-setup.exe.sig'), 'c2lnLXdpbmRvd3M=');
+	const latest = JSON.parse(run(['manifest', '2026.1130.7', 'Matze64x/Demo', join(dir, 'Demo-install.sh'), 'Demo-setup.exe'], { GITHUB_SHA: 'abc1234def' }));
+	expect(latest.notes).toBe('Desktop release 2026.1130.7, built from abc1234.');
+	expect(latest.platforms['linux-x86_64-installer']).toEqual({ url: 'https://github.com/Matze64x/Demo/releases/download/v2026.1130.7/Demo-install.sh', signature: 'c2lnLWxpbnV4' });
+
+	expect(() => execFileSync('node', [SCRIPT, 'nothing'], { stdio: 'pipe' })).toThrow();
+});

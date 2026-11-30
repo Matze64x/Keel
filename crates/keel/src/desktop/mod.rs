@@ -28,7 +28,7 @@ pub struct Config {
 
 /// A Tauri builder with Keel's parts: the single-instance plugin (registered first, as it must
 /// be), the dialog plugin, sync's state (feature `sync`), Keel's commands, and the setup (the data
-/// folder and the main window). The app adds its own plugins and state, and runs it with its
+/// folder, the main window, and with feature `updater` the updater). The app adds its own plugins and state, and runs it with its
 /// `tauri::generate_context!()`.
 ///
 /// Its own commands: `.invoke_handler(keel::generate_handler![my_command])` (which keeps Keel's).
@@ -54,7 +54,8 @@ fn main_label<M: Manager<Wry>>(app: &M) -> Option<String> {
     app.config().app.windows.first().map(|w| w.label.clone())
 }
 
-/// What `builder` does at setup: for an app that has a setup of its own, called first in it.
+/// What `builder` does at setup (the data folder, the main window, and with feature `updater` the
+/// updater): for an app that has a setup of its own, called first in it.
 pub fn setup(app: &mut App<Wry>, config: &crate::Config) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "sync")]
     str0m::crypto::from_feature_flags().install_process_default();
@@ -75,5 +76,9 @@ pub fn setup(app: &mut App<Wry>, config: &crate::Config) -> Result<(), Box<dyn s
         window = window.data_directory(dir);
     }
     window.build()?;
+    // Tauri's updater (configured by tauri.conf.json's plugins.updater: without a sound one, updates
+    // are off and the app starts anyway) and Keel's, which installs an update when the app exits
+    #[cfg(feature = "updater")]
+    crate::updater::setup(app.handle())?;
     Ok(())
 }

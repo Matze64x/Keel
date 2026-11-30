@@ -24,6 +24,8 @@ sync = [
   "dep:tokio",
   "dep:mdns-sd",
 ]
+# the desktop app updates itself from the app's GitHub releases (Tauri's updater: signed packages)
+updater = ["desktop", "dep:tauri-plugin-updater", "dep:serde", "dep:serde_json", "dep:open"]
 
 [dependencies]
 log = { version = "0.4", optional = true }
@@ -42,11 +44,21 @@ rustls = { version = "0.23.46", default-features = false, features = ["std", "aw
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"], optional = true }
 tokio = { version = "1.54.1", features = ["net", "io-util", "time", "macros", "rt", "sync"], optional = true }
 mdns-sd = { version = "0.22.0", features = ["async"], optional = true }
+# (no zip: the releases have the Windows installer itself, and Linux installs with Keel's own step)
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls"], optional = true }
+# (the release page in the browser: ShellExecute on Windows, xdg-open and the like on Linux)
+open = { version = "5", optional = true }
 
 [dev-dependencies]
 tempfile = "3"
 # (the PC tests run a multi-threaded runtime of their own)
 tokio = { version = "1.54.1", features = ["rt-multi-thread"] }
+# (the updater's tests run a mock app)
+tauri = { version = "2.12.7", features = ["test"] }
+
+[[test]]
+name = "updater"
+required-features = ["updater"]
 
 [[example]]
 name = "sync_endpoint"

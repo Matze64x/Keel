@@ -25,7 +25,8 @@
 	let updateDismissed = $state(false);
 
 	onMount(() => {
-		const stop = updates.start(async () => {});
+		// (the app's `settled`, e.g. its workspace's settled() and flushBackup(); here it only tells the tests)
+		const stop = updates.start(async () => void window.dispatchEvent(new Event('keel-demo-settled')));
 		return () => void stop.then((f) => f());
 	});
 </script>
@@ -37,9 +38,14 @@
 
 <main>
 	<p>Version {APP_VERSION}</p>
+	{#if updates.release}<p>Desktop release {updates.release}</p>{/if}
 	{#if updates.supported}
 		<p>
-			{#if updates.available}
+			{#if updates.available && updates.manual}
+				<!-- (a portable copy: the new version is downloaded by hand) -->
+				<button onclick={() => void updates.apply()}>Download</button>
+				<span>Version {updates.newVersion} available.</span>
+			{:else if updates.available}
 				<button disabled={updates.busy} onclick={() => void updates.apply()}>{updates.updating ? 'Updating…' : 'Update'}</button>
 				<span>New version available.</span>
 			{:else}
@@ -48,7 +54,8 @@
 			{/if}
 		</p>
 		{#if updates.failure}<p role="alert">{updates.failure}</p>{/if}
-		<fieldset>
+		<!-- (a portable copy never updates itself: no setting) -->
+		<fieldset hidden={updates.manual}>
 			<legend>Updates</legend>
 			<label><input type="radio" name="updates" checked={automatic} onchange={() => void updates.setAutomatic(true)} /> Automatic</label>
 			<label><input type="radio" name="updates" checked={!automatic} onchange={() => void updates.setAutomatic(false)} /> Manual</label>
@@ -61,7 +68,7 @@
 
 <!-- as in the apps: the app's own messages (a new version, …) first, then `notices` -->
 <Notices position={demo.onTop ? 'top' : 'bottom'} undo={{ available: demo.undoAvailable, run: () => demo.undone++, keys: 'Mod+z' }}>
-	{#if updates.available && !automatic && !updateDismissed}
+	{#if updates.available && !automatic && !updates.manual && !updateDismissed}
 		<NoticeMessage ondismiss={() => (updateDismissed = true)}>
 			New version available.
 			{#snippet actions()}<button class="link" onclick={() => void updates.apply()}>Update</button>{/snippet}

@@ -34,7 +34,9 @@ The app runs from the copy its service worker keeps on the device and asks the s
 `version.json` to see whether a newer version is out. With automatic updates the new version
 installs in the background and takes over when the app goes to the background (never while a
 dialog is open); otherwise the service worker refuses to install it until the user taps "Update".
-The desktop app (Tauri) and the dev server do nothing.
+The dev server does nothing. The desktop app (Tauri) updates from the app's GitHub releases instead,
+through the same `Updates` (see "Desktop updates" below); without the Rust crate's `updater` it
+does nothing.
 
 The app needs `vite-plugin-pwa`, `svelte` and `vite`. In `vite.config.ts`:
 
@@ -72,8 +74,9 @@ export const updates = new Updates({
   isAutomatic: () => settings.updates === 'auto',
   setAutomatic: (auto) => (settings.updates = auto ? 'auto' : 'ask'),
 });
-// when the app starts; `settled` waits until all changes are saved (the update reloads the page)
-const stop = await updates.start(() => workspace.settled());
+// when the app starts; `settled` waits until all changes are saved (the update reloads the page;
+// the desktop app restarts: there it also writes the backup file, see "Desktop updates")
+const stop = await updates.start(() => workspace.settled().then(() => workspace.flushBackup()));
 ```
 
 Type checking: the page's tsconfig needs the types `vite/client` and `vite-plugin-pwa/client`; the
@@ -84,8 +87,10 @@ with Keel.
 The app is expected to use native `<dialog>` elements for anything being edited: an automatic
 update never switches while one is open. Messages (`failure`) are in English.
 
-`updates` has `supported`, `available`, `busy`, `updating`, `checked` and `failure` (reactive), and
-`check()`, `apply()` and `setAutomatic(auto)`.
+`updates` has `supported`, `available`, `busy`, `updating`, `checked`, `failure` and `newVersion`
+(the version found), and for the desktop app `release` (its installed version) and `manual` (a copy
+that doesn't update itself: "Download" instead of "Update"), all reactive; and `check()`, `apply()`
+and `setAutomatic(auto)`.
 
 For e2e tests, `keel-update-server <port> <base> <dir>` serves two published builds
 (`<dir>/first`, `<dir>/next`) and switches between them on request; `keel/test/playwright` starts
@@ -415,9 +420,10 @@ Rust side against keel/sync.
 ### Rust crate `keel`: the desktop shell and sync's Rust side
 
 `crates/keel`: the Tauri desktop app's shell (feature `desktop`: one instance at a time, the file
-commands, the portable folder, the main window) and the Rust side of keel/sync (feature `sync`, which
+commands, the portable folder, the main window), the Rust side of keel/sync (feature `sync`, which
 includes `desktop`: phones over WebRTC with str0m as an ICE-lite endpoint, other PCs over TLS 1.3 with
-pinned certificates and mDNS, pairing both, `sync.json`). The commands are plain app commands with
+pinned certificates and mDNS, pairing both, `sync.json`), and the desktop app's updates (feature
+`updater`, which includes `desktop`; see "Desktop updates"). The commands are plain app commands with
 the names keel/desktop and keel/sync invoke (no plugin: no `plugin:…` names, no capability entries).
 
 ```toml
@@ -461,7 +467,8 @@ in the portable folder's `webview` if there is one) and `capabilities/`.
 
 `keel::desktop::builder(&KEEL)` registers, in this order, the single-instance plugin (it must be
 first; a second start focuses the running window), the dialog plugin, sync's state, Keel's commands,
-and the setup (the log plugin in debug builds, the data folder, the window). The app adds its own
+and the setup (the log plugin in debug builds, the data folder, the window, and with feature
+`updater` Tauri's updater plugin and Keel's, which installs an update when the app exits). The app adds its own
 plugins or state to it. Its own commands: `.invoke_handler(keel::generate_handler![my_command])`
 (Keel's and the app's; `tauri::generate_handler!` alone would drop Keel's). Its own setup:
 `.setup(|app| { keel::desktop::setup(app, &KEEL)?; …; Ok(()) })` (a second `.setup` replaces Keel's).
@@ -591,8 +598,130 @@ jobs:
 ```
 
 Linux (installer script, .deb, portable .tar.gz) and Windows (installer, portable .zip) packages as
-artifacts; see the workflow's header. Needs the app's `scripts/desktop.sh packages` and
+artifacts; see the workflow's header. Desktop releases (signed, published, the installed apps update from
+them): `app-release.yml`, see "Desktop updates". Needs the app's `scripts/desktop.sh packages` and
 `scripts/portable-readme.txt`; the Windows program is `src-tauri/target/release/<name in lower case>.exe`.
+
+## Desktop updates
+
+The desktop app updates itself from the app's GitHub releases, with the same setting as the web
+app (automatic, or after "Update"), and never while it's being used:
+
+- A release (`app-release.yml`, started by hand or by a tag `v<year>.<month><day>.<n>`, e.g.
+  `v2026.1201.1`; pushes to master still publish only the web app) builds the packages, signs those
+  the app updates from with Tauri's updater key (`tauri signer sign`, in steps of their own: the
+  key is never in a build's environment), and publishes them as the latest GitHub Release with a
+  `latest.json`. The installed app reads
+  `https://github.com/<owner>/<repo>/releases/latest/download/latest.json` (the latest release that
+  isn't a draft or pre-release).
+- Version: `<year>.<month><day>.<run>` of the release day and the workflow's run number, e.g.
+  `2026.1130.7` (`2027.105.12` on January 5th; semver), or the tag's. The release fails unless it's
+  higher than the latest release's (the apps would ignore it). The web app's `APP_VERSION` stays
+  the commit's day and hash (`2026-11-30 abc1234`); the desktop app shows both (`release` is the
+  desktop version).
+- Only release builds update themselves: a copy whose version doesn't have that shape (e.g. one
+  built locally with `scripts/desktop.sh install`: tauri.conf.json's `0.1.0`) is checked on request
+  only, like a portable one.
+- Windows, installed by `-setup.exe` (for the current user; the first time by hand from the
+  release page): Tauri's updater runs the new installer (with its small progress window).
+- Linux, installed by `-install.sh` (`sh <file>`: program, menu entry and icons under `~/.local`;
+  the first time by hand): the app downloads the new script (latest.json's `linux-x86_64-installer`,
+  Keel's own entry), Tauri's updater verifies its signature, and Keel runs it quietly, for at most
+  a minute (it's the same script, run again, that updates by hand). Tauri's own Linux step only
+  replaces AppImages.
+- Automatic: a new version found (at the start, then every hour) is downloaded in the background
+  and installed when the app closes; the next start is the new version. After "Update" (`apply()`):
+  installed at once, and the app restarts into it, as on the phone (`settled` is awaited first).
+- The portable versions (the `.zip`, the `.tar.gz`), a `.deb`, a program copied elsewhere, a local
+  build: never updated and never checked unasked. "Check for updates" tells the new version
+  (`newVersion`, `manual` is true), `apply()` opens its release page in the browser (only a page
+  of the app's own releases, from the endpoint's repository).
+- A debug build (`tauri dev`), and systems the releases don't have (macOS, ARM), do nothing.
+- tauri.conf.json's `plugins.updater` is checked when the app starts: without it, without
+  `"requireSignedVersion": true`, with an endpoint that isn't https or a `dangerous…` option (in a
+  release build), updates are off and `failure` says why; the app starts anyway.
+
+The copy's kind (`keel::updater::mode`): the portable folder next to the program (keel::desktop's
+portable mode) makes it portable; otherwise, for a release build, Linux: installed if the program
+is `~/.local/bin/<binary>` (the app's crate name, e.g. `discipline`); Windows: if the installer's
+`uninstall.exe` is next to it.
+
+Known limits: on Windows, an exit because the user logs off or shuts down can't be told apart from
+closing the app (Tauri reports neither), so an automatic update may start its installer then;
+Windows ends it with the session and the next start finds the update again. Installing at exit
+ends the process on Windows (Tauri's updater exits for the installer): Keel's handler runs after
+the plugins the app registers on the builder, but an app's own `RunEvent::Exit` handler (in
+`App::run`) doesn't run then.
+
+### One-time setup (per app)
+
+1. A key pair (keep the private key and its password safe: a lost key means the installed apps
+   can't update any more, only a new manual install helps):
+   `npx tauri signer generate -w ~/.tauri/<name>.key` (asks for a password). It prints the public
+   key, also in `~/.tauri/<name>.key.pub`. One key can serve all apps; then an installer of one
+   app, signed for a version, is also a validly signed package for another app at that same
+   version (each app only ever reads its own repository's releases, so that takes a manipulated
+   `latest.json`, which HTTPS to GitHub rules out); one key per app avoids even that.
+2. In the app's GitHub repository, Settings -> Secrets and variables -> Actions:
+   `TAURI_SIGNING_PRIVATE_KEY` (the content of the `.key` file) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+3. `src-tauri/tauri.conf.json`:
+
+   ```jsonc
+   "plugins": {
+     "updater": {
+       "pubkey": "<the content of the .key.pub file>",
+       "endpoints": ["https://github.com/<owner>/<repo>/releases/latest/download/latest.json"],
+       // required: the signature names the version, a manifest can't pass off an older package as a newer one
+       "requireSignedVersion": true
+     }
+   }
+   ```
+
+   The version stays as it is in git (the release sets its own). Not `bundle.createUpdaterArtifacts`:
+   the release signs the packages itself.
+4. `src-tauri/Cargo.toml`: Keel's features `["sync", "updater"]` (or `["updater"]`), and
+   `serde_json = "1"` (with `plugins` in tauri.conf.json, `generate_context!` needs it directly).
+   Without step 3 the app still starts, with updates off (`failure` says why). No capabilities:
+   Keel's commands are the app's own, and Keel doesn't use the plugin's. An app with a setup of its
+   own calls `keel::desktop::setup` in it (as before): that sets the updater up.
+5. The app's `.github/workflows/release.yml`:
+
+   ```yaml
+   name: Release
+   on:
+     workflow_dispatch:
+     push:
+       tags: ['v*']
+   concurrency:
+     group: ${{ github.workflow }}
+     cancel-in-progress: false
+   jobs:
+     app:
+       uses: Matze64x/Keel/.github/workflows/app-release.yml@<commit>
+       with:
+         name: App
+       secrets:
+         TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+         TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+       permissions:
+         contents: write
+   ```
+
+   Needs what `app-desktop-builds.yml` needs (`scripts/desktop.sh packages`,
+   `scripts/portable-readme.txt`). `keel-release` (from the app's node_modules) computes the version,
+   checks it against the latest release, sets it in tauri.conf.json for the build, and writes latest.json.
+6. `updates.start`'s `settled` also writes the backup file: "Update" restarts the app without
+   closing the window, so the workspace's close handler (which writes it) doesn't run:
+
+   ```ts
+   const stop = await updates.start(() => workspace.settled().then(() => workspace.flushBackup()));
+   ```
+7. The Settings dialog and the notice, as for the web app (`updates.supported`, `available`, …),
+   plus: `{#if updates.release}Desktop version {updates.release}{/if}`; for `updates.manual`,
+   "Version {updates.newVersion} available." with a "Download" button (`apply()`), no setting (it
+   never updates itself) and no notice (`!updates.manual` in its condition; it never checks unasked).
+8. The first release: Actions -> Release -> Run workflow. Install it by hand once on each PC (from
+   the release page); from then on it updates itself.
 
 ## Developing
 

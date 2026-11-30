@@ -1,5 +1,6 @@
 # Keel's own tests, on every push: type checks, unit tests, and the end-to-end tests against the
-# demo app (in Playwright's Docker image, as the apps run theirs); the Rust crate's tests and clippy.
+# demo app (in Playwright's Docker image, as the apps run theirs); the Rust crate's tests and clippy
+# (on Linux, and on Windows).
 # Can also be started by hand.
 name: Test
 
@@ -46,5 +47,19 @@ jobs:
           libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
       - run: cargo test --all-features --locked
       - run: cargo clippy --all-features --all-targets --locked -- -D warnings
-      # (an app may take only the desktop shell)
+      # (an app may take only the desktop shell, or it and the updater)
       - run: cargo clippy --features desktop --all-targets --locked -- -D warnings
+      - run: cargo clippy --features updater --all-targets --locked -- -D warnings
+
+  rust-windows:
+    # (the updater's Windows path: the apps' releases build there)
+    name: Rust crate on Windows (tests, clippy)
+    runs-on: windows-2025
+    defaults:
+      run:
+        working-directory: crates/keel
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable && rustup default stable
+      - run: cargo test --features updater --locked
+      - run: cargo clippy --all-features --all-targets --locked -- -D warnings
