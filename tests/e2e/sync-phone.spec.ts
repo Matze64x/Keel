@@ -263,6 +263,31 @@ test('a code of another app, or a PC that refuses: the reason shows', async ({ p
 	await expect(dialog).toContainText('No PCs paired.');
 });
 
+test('a PC that doesn’t answer yet is tried again soon: the pauses grow to 10 s at most', async ({ page }) => {
+	const pc = new Pc(page);
+	await pc.install();
+	await page.clock.install();
+	await open(page);
+	await page.getByRole('switch', { name: 'Sync' }).check();
+	const dialog = await typeCode(page, CODE);
+	await expect(dialog.getByRole('status')).toHaveText('Paired with Desk.');
+	await dialog.getByRole('button', { name: 'Done' }).click();
+
+	// restarted while the PC isn't ready: it refuses the first four tries
+	let refused = 0;
+	pc.reply = (first) => (first.t === 'auth' && refused++ < 4 ? { t: 'denied', reason: 'Not ready.' } : { t: 'ok', id: PC_ID, name: 'Desk' });
+	await page.reload();
+	await page.getByRole('switch', { name: 'Sync' }).check();
+	await expect.poll(() => refused).toBe(1);
+	// 40 s later it's connected (with pauses of 5, 10, 20 and 30 s it wouldn't be: the fifth try came after 65 s)
+	for (let s = 0; s < 40 && refused <= 4; s++) {
+		await page.clock.fastForward(1_000);
+		await page.waitForTimeout(30);
+	}
+	await expect(syncState(page)).toHaveText('1 connected');
+	expect(refused).toBe(5);
+});
+
 test('the stored pairings (as the apps store them) are listed; renaming and removing write them back', async ({ page }) => {
 	await page.goto('/?sync');
 	await expect(page.getByRole('switch', { name: 'Sync' })).toBeEnabled();

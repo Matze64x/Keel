@@ -28,8 +28,10 @@ export interface StoredSync {
 	readonly pairings: readonly Pairing[];
 }
 
-/** Pauses between connection attempts while no PC answers or syncing fails (the last one repeats) */
-const RETRY_MS = [5_000, 10_000, 20_000, 30_000];
+/** Pauses between connection attempts while no PC answers or syncing fails (the last one repeats).
+ * Short: a try on the local network costs next to nothing, and the PC (or the phone's Wi-Fi after
+ * waking up) is often ready a moment later; longer pauses kept the phone waiting up to 30 s. */
+const RETRY_MS = [2_000, 5_000, 10_000];
 /** The pause before reconnecting after a connection that worked ended */
 const RECONNECT_MS = 1_000;
 /** After the app was in the background this long, its connection may be dead: reconnect */
