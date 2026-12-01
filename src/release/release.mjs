@@ -7,12 +7,15 @@
 //   keel-release newer <version> [<previous>]
 //                                            fails unless <version> is higher than <previous> (the
 //                                            latest release's tag, v…; none: the first release)
-//   keel-release manifest <version> <repo> <installer.sh> <setup.exe>
+//   keel-release name                        prints the release's name: the commit's day and hash, as
+//                                            the web app's APP_VERSION (e.g. "2026-12-01 9cbcd68")
+//   keel-release manifest <version> <name> <repo> <installer.sh> <setup.exe>
 //                                            prints latest.json for the release (Tauri's updater's
 //                                            static format; reads each file's .sig next to it)
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { appVersionString } from '../updates/vite.js';
 
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
@@ -65,6 +68,15 @@ export function releaseVersion({ tag, date, run }) {
 }
 
 /**
+ * Whether `name` is a release's name as the web app's version has it: the commit's day and short
+ * hash, e.g. "2026-12-01 9cbcd68" (keel::updater's `is_release_name`)
+ * @param {string} name
+ */
+export function isReleaseName(name) {
+	return /^\d{4}-\d{2}-\d{2} [0-9a-f]{7,40}$/.test(name);
+}
+
+/**
  * Sets the version in tauri.conf.json (the app's own stays e.g. 0.1.0 in git). The packages are
  * signed afterward by `tauri signer sign`, never by `tauri build` (the key stays out of the build).
  * @param {string} config  tauri.conf.json's text
@@ -80,13 +92,17 @@ export function prepareConfig(config, version) {
 
 /**
  * The release's latest.json: Tauri's updater reads `version`, `notes`, `pub_date` and, for this
- * copy's entry in `platforms`, `url` and `signature`; keel::updater also `page` (the release's
- * page, for copies that are downloaded by hand). Entries: `linux-x86_64-installer` (Keel's own: the
- * -install.sh), `windows-x86_64-nsis` (the -setup.exe).
- * @param {{ version: string, repo: string, notes: string, date: Date, installer: { name: string, signature: string }, setup: { name: string, signature: string } }} release
+ * copy's entry in `platforms`, `url` and `signature`; keel::updater also `display_version` (what the
+ * app shows: the commit's day and hash, as the web app's version; not `name`, which Tauri's updater
+ * reads as `version`) and `page` (the release's page, for copies
+ * that are downloaded by hand). Entries: `linux-x86_64-installer` (Keel's own: the -install.sh),
+ * `windows-x86_64-nsis` (the -setup.exe).
+ * @param {{ version: string, name: string, repo: string, notes: string, date: Date, installer: { name: string, signature: string }, setup: { name: string, signature: string } }} release
  */
-export function manifest({ version, repo, notes, date, installer, setup }) {
+export function manifest({ version, name, repo, notes, date, installer, setup }) {
 	if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error(`keel-release: ${repo} isn't <owner>/<repository>`);
+	// (keel::updater takes it only in this shape)
+	if (!isReleaseName(name)) throw new Error(`keel-release: the name "${name}" isn't <year>-<month>-<day> <commit>`);
 	/** @param {string} name */
 	const download = (name) => `https://github.com/${repo}/releases/download/v${version}/${encodeURIComponent(name)}`;
 	/** @param {string} text @param {string} name */
@@ -97,6 +113,7 @@ export function manifest({ version, repo, notes, date, installer, setup }) {
 	};
 	return {
 		version,
+		display_version: name,
 		notes,
 		pub_date: date.toISOString().replace(/\.\d{3}Z$/, 'Z'),
 		page: `https://github.com/${repo}/releases/tag/v${version}`,
@@ -119,14 +136,21 @@ function main([command, ...args]) {
 	} else if (command === 'newer' && args[0]) {
 		const previous = args[1]?.replace(/^v/, '');
 		if (previous && !isHigher(args[0], previous)) throw new Error(`keel-release: ${args[0]} isn't higher than the latest release ${previous}: the installed apps would ignore it`);
-	} else if (command === 'manifest' && args.length === 4) {
-		const [version, repo, installer, setup] = /** @type {[string, string, string, string]} */ (args);
+	} else if (command === 'name') {
+		// (as the app's own build gets it: `appVersion` in keel/updates/vite; KEEL_RELEASE_VERSION
+		// replaces it, for the tests)
+		const name = appVersionString('KEEL_RELEASE');
+		// (fails at once, not after the builds: e.g. no git)
+		if (!isReleaseName(name)) throw new Error(`keel-release: the commit's name "${name}" isn't <year>-<month>-<day> <commit>`);
+		console.log(name);
+	} else if (command === 'manifest' && args.length === 5) {
+		const [version, name, repo, installer, setup] = /** @type {[string, string, string, string, string]} */ (args);
 		/** @param {string} path */
 		const file = (path) => ({ name: basename(path), signature: readFileSync(`${path}.sig`, 'utf8') });
 		const notes = `Desktop release ${version}, built from ${env['GITHUB_SHA']?.slice(0, 7) ?? 'unknown'}.`;
-		console.log(JSON.stringify(manifest({ version, repo, notes, date: new Date(), installer: file(installer), setup: file(setup) }), null, 2));
+		console.log(JSON.stringify(manifest({ version, name, repo, notes, date: new Date(), installer: file(installer), setup: file(setup) }), null, 2));
 	} else {
-		console.error('usage: keel-release version | prepare <version> | newer <version> [<previous>] | manifest <version> <owner/repo> <installer.sh> <setup.exe>');
+		console.error('usage: keel-release version | prepare <version> | newer <version> [<previous>] | name | manifest <version> <name> <owner/repo> <installer.sh> <setup.exe>');
 		process.exit(2);
 	}
 }

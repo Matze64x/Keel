@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { isHigher, isReleaseVersion, manifest, prepareConfig, releaseVersion } from '../../src/release/release.mjs';
+import { isHigher, isReleaseName, isReleaseVersion, manifest, prepareConfig, releaseVersion } from '../../src/release/release.mjs';
 
 const SCRIPT = resolve('src/release/release.mjs');
 
@@ -70,6 +70,7 @@ test('prepareConfig sets the version (nothing else)', () => {
 test('manifest: Tauri’s static format, with Keel’s Linux entry and the release page', () => {
 	const release = manifest({
 		version: '2026.1130.7',
+		name: '2026-11-30 abc1234',
 		repo: 'Matze64x/Demo',
 		notes: 'Desktop release 2026.1130.7, built from abc1234.',
 		date: new Date('2026-11-30T12:34:56.789Z'),
@@ -78,6 +79,7 @@ test('manifest: Tauri’s static format, with Keel’s Linux entry and the relea
 	});
 	expect(release).toEqual({
 		version: '2026.1130.7',
+		display_version: '2026-11-30 abc1234',
 		notes: 'Desktop release 2026.1130.7, built from abc1234.',
 		pub_date: '2026-11-30T12:34:56Z',
 		page: 'https://github.com/Matze64x/Demo/releases/tag/v2026.1130.7',
@@ -88,10 +90,18 @@ test('manifest: Tauri’s static format, with Keel’s Linux entry and the relea
 	});
 	expect(() => manifest({ ...releaseArgs(), installer: { name: 'a.sh', signature: ' \n' } })).toThrow(/a.sh has no signature/);
 	expect(() => manifest({ ...releaseArgs(), repo: 'Demo' })).toThrow(/<owner>\/<repository>/);
+	expect(() => manifest({ ...releaseArgs(), name: '2026.1130.7' })).toThrow(/isn't <year>-<month>-<day> <commit>/);
+});
+
+test('isReleaseName: the web app’s version shape', () => {
+	for (const name of ['2026-11-30 abc1234', '2027-01-05 0123456789abcdef0123456789abcdef01234567']) expect(isReleaseName(name), name).toBe(true);
+	for (const name of ['', '2026.1130.7', '2026-11-30', '2026-11-30 abc', '2026-11-30 ABC1234', '2026-11-30  abc1234', '2026-11-30 abc1234 next', 'unknown', '2026-11-30 abc1234\n'])
+		expect(isReleaseName(name), name).toBe(false);
 });
 
 const releaseArgs = () => ({
 	version: '1.0.0',
+	name: '2026-11-30 abc1234',
 	repo: 'o/r',
 	notes: '',
 	date: new Date(),
@@ -119,7 +129,12 @@ test('the program, as the workflow runs it', () => {
 	writeFileSync(join(dir, 'Demo-install.sh'), '');
 	writeFileSync(join(dir, 'Demo-install.sh.sig'), 'c2lnLWxpbnV4');
 	writeFileSync(join(dir, 'Demo-setup.exe.sig'), 'c2lnLXdpbmRvd3M=');
-	const latest = JSON.parse(run(['manifest', '2026.1130.7', 'Matze64x/Demo', join(dir, 'Demo-install.sh'), 'Demo-setup.exe'], { GITHUB_SHA: 'abc1234def' }));
+	expect(run(['name'], { KEEL_RELEASE_VERSION: '2026-11-30 abc1234' }).trim()).toBe('2026-11-30 abc1234');
+	expect(() => execFileSync('node', [SCRIPT, 'name'], { cwd: dir, stdio: 'pipe', env: { ...process.env, KEEL_RELEASE_VERSION: 'unknown' } })).toThrow(/isn't <year>-<month>-<day> <commit>/);
+	// (from git, in Keel's own checkout: as the web app's version)
+	expect(execFileSync('node', [SCRIPT, 'name'], { encoding: 'utf8' }).trim()).toMatch(/^\d{4}-\d{2}-\d{2} [0-9a-f]{7,}$/);
+	const latest = JSON.parse(run(['manifest', '2026.1130.7', '2026-11-30 abc1234', 'Matze64x/Demo', join(dir, 'Demo-install.sh'), 'Demo-setup.exe'], { GITHUB_SHA: 'abc1234def' }));
+	expect(latest.display_version).toBe('2026-11-30 abc1234');
 	expect(latest.notes).toBe('Desktop release 2026.1130.7, built from abc1234.');
 	expect(latest.platforms['linux-x86_64-installer']).toEqual({ url: 'https://github.com/Matze64x/Demo/releases/download/v2026.1130.7/Demo-install.sh', signature: 'c2lnLWxpbnV4' });
 

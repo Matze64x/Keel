@@ -111,9 +111,11 @@ export class Updates {
 	/** When the last successful check finished (ms), or null */
 	checked = $state<number | null>(null);
 	failure = $state<string | null>(null);
-	/** The new version's name, once a check found one (web: its day and commit; desktop: its release) */
+	/** The new version's name, once a check found one: its day and commit (desktop: a release without
+	 * them, its number) */
 	newVersion = $state<string | null>(null);
-	/** Desktop: the installed release, e.g. "2026.1130.7" (null in the web app) */
+	/** Desktop: the installed release's number, e.g. "2026.1130.7" (null in the web app). Not for
+	 * showing: APP_VERSION is its day and commit, as in the web app */
 	release = $state<string | null>(null);
 	/**
 	 * Desktop: this copy doesn't update itself (the portable version, or installed another way):
@@ -233,7 +235,8 @@ export class Updates {
 		try {
 			const found = await desktop.check();
 			this.available = found !== null;
-			this.newVersion = found?.version ?? null;
+			// (as the web app names its versions; the release's number for a release without it)
+			this.newVersion = found ? (found.display ?? found.version) : null;
 			this.checked = Date.now();
 			if (found && !this.manual && this.#options.isAutomatic()) void this.#prepare(desktop);
 		} catch (e) {

@@ -62,6 +62,7 @@ fn serve(files: impl FnOnce(&str) -> Files) -> String {
 fn manifest(address: &str, version: &str, script: &str) -> Vec<u8> {
     serde_json::to_vec(&json!({
         "version": version,
+        "display_version": "2026-11-30 abc1234",
         "notes": "Built from abc1234 (web app 2026-11-30 abc1234)",
         "pub_date": "2026-11-30T12:00:00Z",
         "page": PAGE,
@@ -107,6 +108,7 @@ fn checks_downloads_verifies_and_runs_the_linux_installer() {
         found,
         Some(Found {
             version: SIGNED_VERSION.into(),
+            display: Some("2026-11-30 abc1234".into()),
             notes: Some("Built from abc1234 (web app 2026-11-30 abc1234)".into()),
             date: Some("2026-11-30T12:00:00Z".into()),
             page: Some(PAGE.into()),

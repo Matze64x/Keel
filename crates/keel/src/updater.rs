@@ -92,6 +92,20 @@ pub struct Installation<'a> {
     pub debug: bool,
 }
 
+/// Whether `name` is a release's name as keel-release gives it (`isReleaseName`): the commit's day
+/// and short hash, e.g. `2026-12-01 9cbcd68`
+pub fn is_release_name(name: &str) -> bool {
+    let Some((day, hash)) = name.split_once(' ') else { return false };
+    let day: Vec<&str> = day.split('-').collect();
+    let digits = |part: &str, len: usize| part.len() == len && part.bytes().all(|b| b.is_ascii_digit());
+    day.len() == 3
+        && digits(day[0], 4)
+        && digits(day[1], 2)
+        && digits(day[2], 2)
+        && (7..=40).contains(&hash.len())
+        && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// Whether `version` is one Keel's release workflow gives: `<year>.<month><day>.<run>`, e.g.
 /// `2026.1130.7` or `2027.105.12` (keel-release's `releaseVersion`). A copy with another version
 /// was built elsewhere (e.g. tauri.conf.json's `0.1.0`) and never updates itself.
@@ -276,6 +290,10 @@ pub struct Status {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Found {
     pub version: String,
+    /// What the app shows (`latest.json`'s `display_version`; not `name`, which Tauri's updater
+    /// reads as `version`): the commit's day and hash, as the web app's version, e.g.
+    /// `2026-12-01 9cbcd68`; None for a release without one (or another shape)
+    pub display: Option<String>,
     pub notes: Option<String>,
     /// When it was published (RFC 3339, as in `latest.json`)
     pub date: Option<String>,
@@ -316,6 +334,7 @@ pub async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<Option<Found>, Stri
     };
     let found = Found {
         version: update.version.clone(),
+        display: update.raw_json.get("display_version").and_then(|name| name.as_str()).filter(|name| is_release_name(name)).map(str::to_string),
         notes: update.body.clone(),
         date: update.raw_json.get("pub_date").and_then(|date| date.as_str()).map(str::to_string),
         page: page_of(app, &update),
@@ -519,6 +538,16 @@ mod tests {
 
     fn linux<'a>(exe: &'a Path, home: Option<&'a Path>) -> Installation<'a> {
         Installation { os: Os::Linux, arch: "x86_64", exe: Some(exe), binary: "discipline", version: RELEASE, portable: false, home, debug: false }
+    }
+
+    #[test]
+    fn release_names() {
+        for name in ["2026-11-30 abc1234", "2027-01-05 0123456789abcdef0123456789abcdef01234567"] {
+            assert!(is_release_name(name), "{name}");
+        }
+        for name in ["", "2026.1130.7", "2026-11-30", "2026-11-30 abc", "2026-11-30 ABC1234", "2026-11-30  abc1234", "2026-11-30 abc1234 next", "unknown", "2026-11-30 abc1234\n", "2026-1-30 abc1234"] {
+            assert!(!is_release_name(name), "{name}");
+        }
     }
 
     #[test]

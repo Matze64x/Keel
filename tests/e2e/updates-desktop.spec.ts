@@ -11,14 +11,14 @@ interface Fake {
 	/** Why updates are off (status) */
 	problem?: string | null;
 	/** What `updater_check` finds (null: up to date) */
-	found: { version: string; notes: string | null; date: string | null; page: string | null } | null;
+	found: { version: string; display: string | null; notes: string | null; date: string | null; page: string | null } | null;
 	/** What fails, by command name, with the Rust side's message */
 	failures: Record<string, string>;
 	/** The commands called, in order (with `updater_install_on_exit`'s argument), and the app's `settled` */
 	calls: string[];
 }
 
-const NEW = { version: '2026.1201.8', notes: 'Built from abc1234', date: '2026-12-01T10:00:00Z', page: 'https://github.com/Matze64x/Demo/releases/tag/v2026.1201.8' };
+const NEW = { version: '2026.1201.8', display: '2026-12-01 abc1234', notes: 'Built from abc1234', date: '2026-12-01T10:00:00Z', page: 'https://github.com/Matze64x/Demo/releases/tag/v2026.1201.8' };
 
 async function installFakeTauri(page: Page, fake: Omit<Fake, 'calls' | 'failures'> & { failures?: Record<string, string> }) {
 	await page.addInitScript((initial) => {
@@ -134,12 +134,20 @@ for (const mode of ['portable', 'other'] as const) {
 		await expect(page.getByLabel('Automatic')).toBeHidden();
 
 		await page.getByRole('button', { name: 'Check for updates' }).click();
-		await expect(page.getByText('Version 2026.1201.8 available.')).toBeVisible();
+		// (named as the web app names its versions)
+		await expect(page.getByText('Version 2026-12-01 abc1234 available.')).toBeVisible();
 		await expect(updateNotice(page)).toHaveCount(0);
 		await page.getByRole('button', { name: 'Download' }).click();
 		await expect.poll(() => calls(page)).toEqual(['updater_status', 'updater_check', 'updater_open_page']);
 	});
 }
+
+test('a release without a display name (before Keel had it) is named by its number', async ({ page }) => {
+	await installFakeTauri(page, { mode: 'portable', found: { ...NEW, display: null } });
+	await open(page, true);
+	await page.getByRole('button', { name: 'Check for updates' }).click();
+	await expect(page.getByText('Version 2026.1201.8 available.')).toBeVisible();
+});
 
 for (const mode of ['development', 'unsupported'] as const) {
 	test(`${mode}: no updates`, async ({ page }) => {

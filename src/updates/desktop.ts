@@ -23,7 +23,11 @@ export interface DesktopStatus {
 
 /** A newer version, as the release's latest.json announces it */
 export interface DesktopUpdate {
+	/** The release's version, e.g. "2026.1201.8" (what the updater compares) */
 	readonly version: string;
+	/** What the app shows: the commit's day and hash, as the web app's version (e.g.
+	 * "2026-12-01 9cbcd68"); null for a release without one */
+	readonly display: string | null;
 	readonly notes: string | null;
 	/** When it was published (RFC 3339) */
 	readonly date: string | null;

@@ -3,14 +3,19 @@
 # GitHub Release of the app's repository with a latest.json (Tauri's updater's static format), which
 # the installed app reads from
 #   https://github.com/<owner>/<repo>/releases/latest/download/latest.json
-# (keel::updater, Keel's README "Desktop updates"). The app's own workflow calls it, by hand or for
-# a tag v<x.y.z>; pushes to master keep publishing only the web app.
+# (keel::updater, Keel's README "Desktop updates"). The app's "Test and publish" workflow calls it
+# after its tests passed, for every push to master (as the web app is published), so the desktop app
+# gets each change too: it carries its own copy of the web app's files.
 #
-# The version: a tag's (v<year>.<month><day>.<n>), else <year>.<month><day>.<run number>, e.g.
-# 2026.1130.7 (keel-release version), set in tauri.conf.json for the build only; it must be higher
-# than the latest release's (else the installed apps would ignore it). The private key is only in
-# the signing steps' environment, never in a build's (build scripts, proc macros, npm packages).
-# Release v<version>, at the commit it ran for, marked as the latest:
+# The version: <year>.<month><day>.<run number> of the calling workflow, e.g. 2026.1130.7
+# (keel-release version; a tag's v<year>.<month><day>.<n> if it runs for one), set in tauri.conf.json
+# for the build only; it must be higher than the latest release's (else the installed apps would
+# ignore it). Only the updater uses it: the release's name, which the app shows, is the commit's day
+# and hash as the web app's version ("2026-12-01 9cbcd68", keel-release name; latest.json's
+# display_version). The private key is only in the signing steps' environment, never in a build's
+# (build scripts, proc macros, npm packages). The latest `keep` releases stay; older ones are deleted
+# with their tags.
+# Release v<version> "<App> <name>", at the commit it ran for, marked as the latest:
 #   Windows: <App>_<version>_x64-setup.exe (installer for the current user; signed: the installed
 #            app updates itself from it), the portable .zip
 #   Linux:   <App>_<version>_amd64-install.sh (installer for the current user; signed: the installed
@@ -29,6 +34,11 @@ on:
         description: The app's name, as in its window and files (e.g. Discipline)
         required: true
         type: string
+      keep:
+        description: How many releases to keep (the older ones are deleted, with their tags)
+        required: false
+        type: number
+        default: 10
     secrets:
       TAURI_SIGNING_PRIVATE_KEY:
         required: true
@@ -41,9 +51,14 @@ permissions:
 jobs:
   version:
     name: Version
+    # only the default branch's commits (a manual run of the calling workflow on another branch
+    # releases nothing)
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
+      name: ${{ steps.version.outputs.name }}
+      current: ${{ steps.version.outputs.current }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -56,6 +71,15 @@ jobs:
       - id: version
         run: |
           set -eu
+          # only the branch's newest commit: a re-run of an older run (on a later day: a higher
+          # version) would release old code as the latest; a newer push releases itself
+          head=$(gh api "repos/$GH_REPO/commits/$BRANCH" --jq .sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::notice::No release: $BRANCH is at ${head::7} now, this run is for ${GITHUB_SHA::7}"
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "current=true" >> "$GITHUB_OUTPUT"
           VERSION=$(npx keel-release version)
           # higher than the latest release's (none yet: the first release)
           if previous=$(gh release view --json tagName --jq .tagName 2>gh-error.txt); then :
@@ -63,13 +87,18 @@ jobs:
           else cat gh-error.txt >&2; exit 1; fi
           npx keel-release newer "$VERSION" "$previous"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          # (as the app's own build names this commit: its APP_VERSION)
+          NAME=$(npx keel-release name)
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.repository.default_branch }}
 
   linux:
     name: Linux packages
     needs: version
+    if: needs.version.outputs.current == 'true'
     # the oldest supported Ubuntu: the program then also runs on older distributions (glibc)
     runs-on: ubuntu-22.04
     env:
@@ -116,6 +145,7 @@ jobs:
   windows:
     name: Windows packages
     needs: version
+    if: needs.version.outputs.current == 'true'
     runs-on: windows-2025
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -168,12 +198,15 @@ jobs:
   publish:
     name: Publish the release
     needs: [version, linux, windows]
+    if: needs.version.outputs.current == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
+      NAME: ${{ needs.version.outputs.name }}
       APP_NAME: ${{ inputs.name }}
+      KEEP: ${{ inputs.keep }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -188,11 +221,19 @@ jobs:
           path: packages
           merge-multiple: true
       - name: Publish
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -eu
+          # (again: the branch may have moved on meanwhile; its newer run releases that)
+          head=$(gh api "repos/$GH_REPO/commits/$BRANCH" --jq .sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::notice::No release: $BRANCH is at ${head::7} now, this run is for ${GITHUB_SHA::7}"
+            exit 0
+          fi
           # (again: another release may have been published meanwhile)
           # higher than the latest release's (none yet: the first release)
           if previous=$(gh release view --json tagName --jq .tagName 2>gh-error.txt); then :
@@ -203,13 +244,33 @@ jobs:
           find packages -type f -exec mv {} release/ \;
           installer=$(ls release/*-install.sh)
           setup=$(ls release/*-setup.exe)
-          npx keel-release manifest "$VERSION" "$GITHUB_REPOSITORY" "$installer" "$setup" > release/latest.json
+          npx keel-release manifest "$VERSION" "$NAME" "$GITHUB_REPOSITORY" "$installer" "$setup" > release/latest.json
           # (the signatures are in latest.json)
           rm release/*.sig
           cat > notes.md <<EOF
-          $APP_NAME for the desktop, built from ${GITHUB_SHA::7}.
+          $APP_NAME for the desktop, $NAME (the web app's version of the same commit; release $VERSION).
 
           - Windows: \`-setup.exe\` installs it for the current user; the installed app then updates itself. Portable: the \`.zip\` (keeps its data in the folder next to the program; never updates itself).
           - Linux: \`-install.sh\` (\`sh <file>\`) installs it for the current user (program, menu entry, icons under ~/.local); the installed app then updates itself. Also a \`.deb\`, and the portable \`.tar.gz\`.
           EOF
-          gh release create "v$VERSION" release/* --target "$GITHUB_SHA" --title "$APP_NAME $VERSION" --notes-file notes.md --latest
+          gh release create "v$VERSION" release/* --target "$GITHUB_SHA" --title "$APP_NAME $NAME" --notes-file notes.md --latest
+          echo "published=true" >> "$GITHUB_OUTPUT"
+      - name: Delete older releases
+        if: steps.publish.outputs.published == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # (at least the one just published)
+          if [ "$KEEP" -lt 1 ]; then echo "keep must be at least 1 (is $KEEP)" >&2; exit 1; fi
+          # the newest $KEEP stay, by publishing time (createdAt is the commit's; an installed copy only
+          # ever needs the latest); only releases of this workflow's shape, with their tags
+          gh release list --limit 1000 --json tagName,publishedAt \
+            --jq "sort_by(.publishedAt) | reverse | .[$KEEP:][] | .tagName" |
+          while read -r tag; do
+            case "$tag" in
+              v20[0-9][0-9].[1-9]*.[0-9]*) gh release delete "$tag" --cleanup-tag --yes ;;
+            esac
+          done

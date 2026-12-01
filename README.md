@@ -88,7 +88,7 @@ The app is expected to use native `<dialog>` elements for anything being edited:
 update never switches while one is open. Messages (`failure`) are in English.
 
 `updates` has `supported`, `available`, `busy`, `updating`, `checked`, `failure` and `newVersion`
-(the version found), and for the desktop app `release` (its installed version) and `manual` (a copy
+(the version found: its day and commit), and for the desktop app `release` (the installed release's number, not for showing) and `manual` (a copy
 that doesn't update itself: "Download" instead of "Update"), all reactive; and `check()`, `apply()`
 and `setAutomatic(auto)`.
 
@@ -607,18 +607,22 @@ them): `app-release.yml`, see "Desktop updates". Needs the app's `scripts/deskto
 The desktop app updates itself from the app's GitHub releases, with the same setting as the web
 app (automatic, or after "Update"), and never while it's being used:
 
-- A release (`app-release.yml`, started by hand or by a tag `v<year>.<month><day>.<n>`, e.g.
-  `v2026.1201.1`; pushes to master still publish only the web app) builds the packages, signs those
+- A release (`app-release.yml`, called by the app's "Test and publish" after its tests passed, for
+  every push to master, as the web app is published: the desktop app carries its own copy of the
+  web app's files, so it gets a change only with a release) builds the packages, signs those
   the app updates from with Tauri's updater key (`tauri signer sign`, in steps of their own: the
   key is never in a build's environment), and publishes them as the latest GitHub Release with a
   `latest.json`. The installed app reads
   `https://github.com/<owner>/<repo>/releases/latest/download/latest.json` (the latest release that
   isn't a draft or pre-release).
 - Version: `<year>.<month><day>.<run>` of the release day and the workflow's run number, e.g.
-  `2026.1130.7` (`2027.105.12` on January 5th; semver), or the tag's. The release fails unless it's
-  higher than the latest release's (the apps would ignore it). The web app's `APP_VERSION` stays
-  the commit's day and hash (`2026-11-30 abc1234`); the desktop app shows both (`release` is the
-  desktop version).
+  `2026.1130.7` (`2027.105.12` on January 5th; semver, which the updater compares; Windows
+  installers need numbers). The release fails unless it's higher than the latest release's (the
+  apps would ignore it). Only the updater uses it: what people see is the commit's day and hash,
+  as in the web app (`2026-11-30 abc1234`): the app's `APP_VERSION`, the release's title,
+  `newVersion` (latest.json's `display_version`; not `name`, which Tauri's updater reads as the
+  version). `release` is the installed release's number, not for showing.
+- The latest 10 releases stay (`keep`), older ones are deleted with their tags.
 - Only release builds update themselves: a copy whose version doesn't have that shape (e.g. one
   built locally with `scripts/desktop.sh install`: tauri.conf.json's `0.1.0`) is checked on request
   only, like a portable one.
@@ -684,19 +688,12 @@ the plugins the app registers on the builder, but an app's own `RunEvent::Exit` 
    Without step 3 the app still starts, with updates off (`failure` says why). No capabilities:
    Keel's commands are the app's own, and Keel doesn't use the plugin's. An app with a setup of its
    own calls `keel::desktop::setup` in it (as before): that sets the updater up.
-5. The app's `.github/workflows/release.yml`:
+5. A job in the app's `.github/workflows/test-and-publish.yml`, after `app` (all its tests, the
+   Rust ones too, must pass; the web app is published regardless of the Rust tests):
 
    ```yaml
-   name: Release
-   on:
-     workflow_dispatch:
-     push:
-       tags: ['v*']
-   concurrency:
-     group: ${{ github.workflow }}
-     cancel-in-progress: false
-   jobs:
-     app:
+     release:
+       needs: app
        uses: Matze64x/Keel/.github/workflows/app-release.yml@<commit>
        with:
          name: App
@@ -706,6 +703,10 @@ the plugins the app registers on the builder, but an app's own `RunEvent::Exit` 
        permissions:
          contents: write
    ```
+
+   No release workflow of its own: its run numbers would be another count, lower than "Test and
+   publish"'s (its releases would fail the "higher" check). Running "Test and publish" by hand
+   releases again.
 
    Needs what `app-desktop-builds.yml` needs (`scripts/desktop.sh packages`,
    `scripts/portable-readme.txt`). `keel-release` (from the app's node_modules) computes the version,
@@ -717,10 +718,11 @@ the plugins the app registers on the builder, but an app's own `RunEvent::Exit` 
    const stop = await updates.start(() => workspace.settled().then(() => workspace.flushBackup()));
    ```
 7. The Settings dialog and the notice, as for the web app (`updates.supported`, `available`, …),
-   plus: `{#if updates.release}Desktop version {updates.release}{/if}`; for `updates.manual`,
+   showing `APP_VERSION` only (the desktop app's is its release's name); for `updates.manual`,
    "Version {updates.newVersion} available." with a "Download" button (`apply()`), no setting (it
    never updates itself) and no notice (`!updates.manual` in its condition; it never checks unasked).
-8. The first release: Actions -> Release -> Run workflow. Install it by hand once on each PC (from
+8. The first release: the next push (or Actions -> Test and publish -> Run workflow). Install it by
+   hand once on each PC (from
    the release page); from then on it updates itself.
 
 ## Developing
