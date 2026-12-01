@@ -133,7 +133,7 @@ jobs:
           done
       - uses: actions/upload-artifact@v7
         with:
-          name: linux
+          name: release-linux
           path: |
             src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/portable/*.tar.gz
@@ -187,7 +187,7 @@ jobs:
           Compress-Archive -Path $dir -DestinationPath "$dir.zip"
       - uses: actions/upload-artifact@v7
         with:
-          name: windows
+          name: release-windows
           path: |
             src-tauri/target/release/bundle/nsis/*-setup.exe
             src-tauri/target/release/bundle/nsis/*-setup.exe.sig
@@ -216,8 +216,11 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
+      # (only this workflow's: the calling workflow's own, e.g. the web app's github-pages
+      # artifact.tar, belong to the same run)
       - uses: actions/download-artifact@v8
         with:
+          pattern: release-*
           path: packages
           merge-multiple: true
       - name: Publish
@@ -242,6 +245,13 @@ jobs:
           npx keel-release newer "$VERSION" "$previous"
           mkdir release
           find packages -type f -exec mv {} release/ \;
+          # (only the packages: anything else would be published with them)
+          for file in release/*; do
+            case "$file" in
+              *-install.sh|*-install.sh.sig|*.deb|*-portable.tar.gz|*-setup.exe|*-setup.exe.sig|*-portable.zip) ;;
+              *) echo "Not a package: $file" >&2; exit 1 ;;
+            esac
+          done
           installer=$(ls release/*-install.sh)
           setup=$(ls release/*-setup.exe)
           npx keel-release manifest "$VERSION" "$NAME" "$GITHUB_REPOSITORY" "$installer" "$setup" > release/latest.json
