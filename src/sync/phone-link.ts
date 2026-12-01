@@ -41,6 +41,8 @@ export interface PcLink {
 	send(text: string): void;
 	close(): void;
 	readonly closed: boolean;
+	/** Why the connection ended (for the log), once it did */
+	readonly closeReason: string | null;
 	/** Messages received before this is set are kept until then */
 	onMessage: ((text: string) => void) | null;
 	/** Called once when the connection ends (right away if it already did) */
@@ -95,6 +97,7 @@ export async function connectToPc(pc: PcAddress, first: FirstMessage, names: Pic
 	const reassembler = new Reassembler(MESSAGE_LIMIT);
 	const outbox: string[] = [];
 	let closed = false;
+	let closeReason: string | null = null;
 	let replyResolve: ((reply: Reply) => void) | null = null;
 	let replyReject: ((error: Error) => void) | null = null;
 	let authenticated = false;
@@ -112,10 +115,13 @@ export async function connectToPc(pc: PcAddress, first: FirstMessage, names: Pic
 			pump();
 		},
 		close() {
-			shutdown();
+			shutdown('closed here');
 		},
 		get closed() {
 			return closed;
+		},
+		get closeReason() {
+			return closeReason;
 		},
 		get onMessage() {
 			return messageHandler;
@@ -137,9 +143,10 @@ export async function connectToPc(pc: PcAddress, first: FirstMessage, names: Pic
 		while (outbox.length > 0 && channel.readyState === 'open' && channel.bufferedAmount < HIGH_WATER) channel.send(outbox.shift()!);
 	}
 
-	function shutdown() {
+	function shutdown(reason: string) {
 		if (closed) return;
 		closed = true;
+		closeReason = reason;
 		clearTimeout(disconnectedTimer);
 		replyReject?.(new LinkError('The connection closed.'));
 		channel.close();
@@ -147,30 +154,30 @@ export async function connectToPc(pc: PcAddress, first: FirstMessage, names: Pic
 		if (authenticated) closeHandler?.();
 	}
 
-	abort?.addEventListener('abort', shutdown, { once: true });
+	abort?.addEventListener('abort', () => shutdown('stopped'), { once: true });
 	channel.onbufferedamountlow = pump;
-	channel.onclose = shutdown;
+	channel.onclose = () => shutdown('the data channel closed');
 	peer.onconnectionstatechange = () => {
 		const state = peer.connectionState;
-		if (state === 'failed' || state === 'closed') return shutdown();
+		if (state === 'failed' || state === 'closed') return shutdown(`the connection ${state === 'failed' ? 'failed' : 'closed'}`);
 		clearTimeout(disconnectedTimer);
 		// (it may recover by itself; if not, it's gone: reconnecting is quicker than waiting)
-		if (state === 'disconnected') disconnectedTimer = setTimeout(shutdown, DISCONNECTED_MS);
+		if (state === 'disconnected') disconnectedTimer = setTimeout(() => shutdown(`disconnected for ${DISCONNECTED_MS / 1000} s`), DISCONNECTED_MS);
 	};
 	channel.onmessage = (event) => {
-		if (typeof event.data !== 'string') return shutdown();
+		if (typeof event.data !== 'string') return shutdown('a binary message arrived');
 		let message: string | null;
 		try {
 			message = reassembler.push(event.data);
-		} catch {
-			return shutdown();
+		} catch (e) {
+			return shutdown(`an unreadable frame arrived (${e instanceof Error ? e.message : String(e)})`);
 		}
 		if (message === null) return;
 		if (!authenticated) {
 			try {
 				replyResolve?.(JSON.parse(message) as Reply);
 			} catch {
-				shutdown();
+				shutdown('the PC’s answer was unreadable');
 			}
 			return;
 		}
@@ -205,7 +212,7 @@ export async function connectToPc(pc: PcAddress, first: FirstMessage, names: Pic
 		Object.assign(link, { reply });
 		return link;
 	} catch (e) {
-		shutdown();
+		shutdown('connecting failed');
 		throw e instanceof LinkError ? e : new LinkError(`The connection failed: ${e instanceof Error ? e.message : String(e)}`);
 	}
 }

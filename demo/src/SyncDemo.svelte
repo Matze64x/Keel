@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
 	import { errorMessage, Modal, Notices, notices } from 'keel/ui';
+	import { log } from 'keel/log';
 	import { Devices, SyncManager, SyncSwitch } from 'keel/sync';
 	import { onMount } from 'svelte';
 	import { addNote, deleteNote } from './notes';
@@ -40,6 +41,12 @@
 		};
 	});
 
+	// as the apps' Settings do: copy() right in the click (Safari allows the clipboard only then), then a notice
+	async function copyLog() {
+		if (await log.copy()) notices.info('Log copied. Paste it into a message.');
+		else notices.error('Can’t copy the log here.');
+	}
+
 	function add(event: SubmitEvent) {
 		event.preventDefault();
 		const text = newNote.trim();
@@ -75,6 +82,7 @@
 {#if settingsOpen}
 	<Modal title="Settings" onclose={() => (settingsOpen = false)}>
 		<Devices {sync} formatDate={(ms) => new Date(ms).toISOString().slice(0, 10)} />
+		<p><button type="button" onclick={() => void copyLog()}>Copy log</button></p>
 		<div class="buttons"><button type="button" class="primary" onclick={() => (settingsOpen = false)}>Done</button></div>
 	</Modal>
 {/if}

@@ -5,6 +5,7 @@
  * returns, or after a growing pause. Only one tab of the app syncs at a time (Web Locks).
  */
 import { get, set, update } from 'idb-keyval';
+import { log } from '../log';
 import { errorMessage } from '../ui/errors';
 import { SyncManager } from './manager.svelte';
 import { checkNames, type SyncNames, type SyncOptions } from './options';
@@ -47,6 +48,11 @@ function defaultName(): string {
 	return 'Browser';
 }
 
+const seconds = (ms: number) => `${Math.round(ms / 100) / 10} s`;
+
+/** "Desk (192.168.1.20:47680)" */
+const describePc = (pc: { name?: string; ip: string; port: number }) => `${pc.name ? `${pc.name} ` : ''}(${pc.ip}:${pc.port})`;
+
 function randomId(): string {
 	const bytes = crypto.getRandomValues(new Uint8Array(8));
 	return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -77,6 +83,10 @@ export class PhoneSync<D extends object, S> {
 	#busy = false;
 	/** Ends connection attempts under way when networking is turned off */
 	#attempts = new AbortController();
+	/** How connecting to each PC failed last (logged once: see `#logFailure`), by its id; cleared when a round with it synced */
+	#failures = new Map<string, string>();
+	/** The last connection attempt logged something (then the pause after it is logged too) */
+	#attemptLogged = false;
 
 	constructor(options: SyncOptions<D, S>) {
 		this.names = checkNames(options.names);
@@ -105,6 +115,24 @@ export class PhoneSync<D extends object, S> {
 		return RETRY_MS[Math.min(this.#retry++, RETRY_MS.length - 1)]!;
 	}
 
+	/** Logs the pause before the next connection attempt, and why */
+	#logPause(ms: number, why: string): void {
+		log.info('sync', `${why}: next try in ${seconds(ms)}`);
+	}
+
+	/**
+	 * Logs how connecting to a PC failed, unless it failed the same way (`key`) last time: an
+	 * unreachable PC is tried every few seconds, and the same lines again and again would push the
+	 * rest out of the log. Logged again once it connected and synced, or when the failure changes.
+	 */
+	#logFailure(pcId: string, key: string, message: string): void {
+		if (this.#failures.get(pcId) === key) return;
+		const first = !this.#failures.has(pcId);
+		this.#failures.set(pcId, key);
+		this.#attemptLogged = true;
+		log.warn('sync', `${message}${first ? ' (the same failure isn’t logged again until it syncs)' : ''}`);
+	}
+
 	/** Loads the pairings and keeps connecting while the app runs. Returns the function that stops it. */
 	async start(): Promise<() => void> {
 		await this.#load();
@@ -113,17 +141,27 @@ export class PhoneSync<D extends object, S> {
 		const onVisible = () => {
 			if (document.visibilityState !== 'visible') {
 				hiddenSince = Date.now();
+				if (this.enabled) log.info('sync', 'App in the background');
 				return;
 			}
+			const hiddenFor = hiddenSince === null ? null : Date.now() - hiddenSince;
+			if (this.enabled) log.info('sync', `App in the foreground${hiddenFor === null ? '' : ` after ${seconds(hiddenFor)}`}`);
 			// (a phone suspends a page in the background: its connection may be dead without saying so)
-			if (hiddenSince !== null && Date.now() - hiddenSince > STALE_AFTER_HIDDEN_MS) this.#link?.close();
+			if (hiddenFor !== null && hiddenFor > STALE_AFTER_HIDDEN_MS && this.#link) {
+				log.info('sync', 'Closing the connection: it may have died in the background');
+				this.#link.close();
+			}
 			hiddenSince = null;
 			this.#retry = 0;
 			this.#pause = 0;
 			wake();
 		};
+		const onOnline = () => {
+			if (this.enabled) log.info('sync', 'The network is back (online)');
+			wake();
+		};
 		document.addEventListener('visibilitychange', onVisible);
-		addEventListener('online', wake);
+		addEventListener('online', onOnline);
 		this.#running = true;
 		let releaseLock = () => {};
 		// one tab syncs and changes the pairings: the others wait for the lock (and take over when that tab closes)
@@ -131,6 +169,7 @@ export class PhoneSync<D extends object, S> {
 			this.status = 'other-tab';
 			void navigator.locks.request(this.names.lockName, async () => {
 				if (!this.#running) return;
+				log.info('sync', 'This tab syncs');
 				// (the tab that had the lock may have changed them)
 				await this.#load();
 				this.canChange = true;
@@ -145,7 +184,7 @@ export class PhoneSync<D extends object, S> {
 			this.#running = false;
 			this.canChange = false;
 			document.removeEventListener('visibilitychange', onVisible);
-			removeEventListener('online', wake);
+			removeEventListener('online', onOnline);
 			this.#link?.close();
 			wake();
 			releaseLock();
@@ -166,6 +205,8 @@ export class PhoneSync<D extends object, S> {
 	/** Turns connecting to PCs on or off (in the tab that syncs). */
 	setEnabled(enabled: boolean): void {
 		this.#mayChange();
+		if (enabled !== this.enabled) log.info('sync', `Sync turned ${enabled ? `on (${this.pairings.length} PC${this.pairings.length === 1 ? '' : 's'} paired)` : 'off'}`);
+		if (enabled) this.#failures.clear();
 		this.enabled = enabled;
 		this.#retry = 0;
 		this.#pause = 0;
@@ -204,8 +245,13 @@ export class PhoneSync<D extends object, S> {
 				await this.#sleep(pause);
 				continue;
 			}
+			this.#attemptLogged = false;
 			await this.#connectAny();
-			if (!this.#link && this.#running && this.enabled) await this.#sleep(this.#backoff());
+			if (!this.#link && this.#running && this.enabled) {
+				const pause = this.#backoff();
+				if (this.#attemptLogged) this.#logPause(pause, 'No PC reached');
+				await this.#sleep(pause);
+			}
 		}
 	}
 
@@ -214,9 +260,18 @@ export class PhoneSync<D extends object, S> {
 		for (const pairing of this.pairings) {
 			if (!this.#running || !this.enabled || this.#link) return;
 			let link: PcLink | null = null;
+			const started = Date.now();
+			const failed = this.#failures.get(pairing.pcId);
+			// (quiet while it fails as before)
+			if (failed === undefined) {
+				log.info('sync', `Connecting to ${describePc(pairing)}`);
+				this.#attemptLogged = true;
+			}
 			try {
 				link = await connectToPc(pairing, authMessage(this.device!.id, pairing.token, this.device!.name), this.names, this.#attempts.signal);
 				if (link.reply.id !== pairing.pcId) throw new LinkError('A different PC answered.');
+				// (not again while each connection ends before it synced, as the last one did)
+				if (!failed?.startsWith('unsynced:')) log.info('sync', `Connected to ${describePc(pairing)} in ${Date.now() - started} ms`);
 				// (stopped, or paired meanwhile)
 				if (!this.#running || this.#link) return link.close();
 				if (link.reply.name !== pairing.name) await this.#update(pairing.pcId, { name: link.reply.name });
@@ -224,8 +279,12 @@ export class PhoneSync<D extends object, S> {
 				return;
 			} catch (e) {
 				link?.close();
-				if (!this.enabled) return;
+				if (!this.enabled) {
+					log.info('sync', `Stopped connecting to ${describePc(pairing)} (sync turned off)`);
+					return;
+				}
 				this.problem = errorMessage(e);
+				this.#logFailure(pairing.pcId, `connect:${this.problem}`, `Can’t connect to ${describePc(pairing)} after ${Date.now() - started} ms: ${this.problem}`);
 			}
 		}
 		if (this.enabled) this.status = 'unreachable';
@@ -242,13 +301,16 @@ export class PhoneSync<D extends object, S> {
 		const handlers = this.manager.attach({ peerId: pcId, send: (text) => link.send(text), close: () => link.close() }, false, {
 			synced: () => {
 				synced = true;
+				this.#failures.delete(pcId);
 				this.#retry = 0;
 				this.problem = null;
 			},
 		});
 		link.onMessage = handlers.receive;
+		const name = this.pairings.find((p) => p.pcId === pcId)?.name ?? pcId;
 		link.onClose = () => {
 			handlers.closed();
+			const why = `Connection to ${name} closed (${link.closeReason ?? 'unknown reason'}; ${synced ? 'had synced' : 'never synced'})`;
 			if (this.#link === link) {
 				this.#link = null;
 				this.connectedTo = null;
@@ -257,7 +319,12 @@ export class PhoneSync<D extends object, S> {
 				if (failure) this.problem = failure;
 				// a connection that never synced (e.g. the versions differ) is retried with growing pauses, not right away
 				this.#pause = synced && !failure ? RECONNECT_MS : this.#backoff();
+				if (!this.enabled) log.info('sync', why);
+				else if (synced && !failure) this.#logPause(this.#pause, why);
+				else this.#logFailure(pcId, `unsynced:${failure ?? link.closeReason}`, `${why}${failure ? `: ${failure}` : ''}: next try in ${seconds(this.#pause)}`);
 				this.#wake?.();
+			} else {
+				log.info('sync', why);
 			}
 		};
 	}
@@ -277,6 +344,8 @@ export class PhoneSync<D extends object, S> {
 		if (!this.enabled) throw new Error('Turn on syncing first.');
 		if (this.#busy) throw new LinkError('Already pairing.');
 		this.#busy = true;
+		const started = Date.now();
+		log.info('sync', `Pairing with the PC at ${describePc(code)}`);
 		try {
 			const link = await connectToPc(code, pairMessage(code.secret, this.device!.id, this.device!.name), this.names);
 			const { id, name, token } = link.reply;
@@ -295,8 +364,12 @@ export class PhoneSync<D extends object, S> {
 			}
 			this.#retry = 0;
 			this.manager.forgetProblem(id);
+			log.info('sync', `Paired with ${describePc({ name, ip: code.ip, port: code.port })} in ${Date.now() - started} ms`);
 			this.#attach(link, id);
 			return name;
+		} catch (e) {
+			log.warn('sync', `Pairing with ${describePc(code)} failed after ${Date.now() - started} ms: ${errorMessage(e)}`);
+			throw e;
 		} finally {
 			this.#busy = false;
 			this.#wake?.();
@@ -306,6 +379,7 @@ export class PhoneSync<D extends object, S> {
 	/** Unpairs a PC here (the PC keeps knowing this device until it's removed there too). */
 	async forget(pcId: string): Promise<void> {
 		this.#mayChange();
+		log.info('sync', `Removed the pairing with ${this.pairings.find((p) => p.pcId === pcId)?.name ?? pcId}`);
 		this.pairings = this.pairings.filter((p) => p.pcId !== pcId);
 		await this.#save();
 		if (this.connectedTo === pcId) this.#link?.close();

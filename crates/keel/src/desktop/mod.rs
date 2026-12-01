@@ -1,6 +1,7 @@
 //! The desktop app's shell: one instance at a time, the file commands keel/desktop invokes
 //! (`read_file`, `write_file`, `file_exists`, `data_location`), Tauri's dialog plugin, the data
-//! folder (portable mode), and the main window.
+//! folder (portable mode), the main window, and the log (tauri-plugin-log: the newest records in
+//! memory for keel/log, command `keel_log`; debug builds also print them).
 //!
 //! ```text
 //! pub const KEEL: keel::Config = keel::Config { desktop: keel::desktop::Config { … }, sync: keel::sync::Config { … } };
@@ -12,6 +13,7 @@
 
 pub mod data_dir;
 pub mod files;
+pub mod log_buffer;
 
 pub use data_dir::DataDir;
 pub use files::{write_atomic, write_private};
@@ -49,6 +51,27 @@ pub fn builder(config: &'static crate::Config) -> Builder<Wry> {
     builder.invoke_handler(crate::generate_handler![]).setup(move |app| setup(app, config))
 }
 
+/// The log: the newest records in memory for keel/log (`log_buffer`, command `keel_log`), and in a
+/// debug build stdout. An app that set a logger of its own keeps it (Keel's buffer stays empty then).
+fn setup_log(app: &mut App<Wry>) -> Result<(), Box<dyn std::error::Error>> {
+    use tauri_plugin_log::{Target, TargetKind};
+    let mut builder = tauri_plugin_log::Builder::new()
+        .clear_targets()
+        .level(log::LevelFilter::Info)
+        // (the message as it is: each target formats it itself)
+        .format(|out, message, _| out.finish(format_args!("{message}")))
+        .target(Target::new(TargetKind::Dispatch(log_buffer::dispatch())));
+    if cfg!(debug_assertions) {
+        builder = builder.target(Target::new(TargetKind::Stdout).format(|out, message, record| out.finish(format_args!("[{}][{}] {message}", record.target(), record.level()))));
+    }
+    let (plugin, level, logger) = builder.split(app.handle())?;
+    app.handle().plugin(plugin)?;
+    if tauri_plugin_log::attach_logger(level, logger).is_err() {
+        eprintln!("keel: a logger is set already; keel/log won't have the desktop app's lines");
+    }
+    Ok(())
+}
+
 /// The main window: the first in tauri.conf.json (`"create": false`: it's created here).
 fn main_label<M: Manager<Wry>>(app: &M) -> Option<String> {
     app.config().app.windows.first().map(|w| w.label.clone())
@@ -59,9 +82,8 @@ fn main_label<M: Manager<Wry>>(app: &M) -> Option<String> {
 pub fn setup(app: &mut App<Wry>, config: &crate::Config) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "sync")]
     str0m::crypto::from_feature_flags().install_process_default();
-    if cfg!(debug_assertions) {
-        app.handle().plugin(tauri_plugin_log::Builder::default().level(log::LevelFilter::Info).build())?;
-    }
+    setup_log(app)?;
+    log::info!("{} {} started", app.package_info().name, app.package_info().version);
     let data_dir = data_dir::resolve(config.desktop.portable_dir, app.path().app_data_dir().ok());
     let webview_dir = data_dir.as_ref().and_then(DataDir::webview);
     // (before the window exists, so its first commands find it)

@@ -12,6 +12,7 @@
  * `sync-pc-refused`) keep their names and arguments: the desktop app bundles this code with its
  * Rust side, both must match.
  */
+import { log } from '../log';
 import { errorMessage } from '../ui/errors';
 import { SyncManager } from './manager.svelte';
 import { checkNames, type SyncNames, type SyncOptions } from './options';
@@ -113,39 +114,52 @@ export class DesktopSync<D extends object, S> {
 		let waiting: (() => void)[] | null = [];
 		const inOrder = (handle: () => void) => (waiting ? waiting.push(handle) : handle());
 		const stops = await Promise.all([
-			listen<{ conn: number; peerId: string; peerName: string; kind: 'phone' | 'pc' }>('sync-connected', ({ payload }) => inOrder(() => this.#connected(payload.conn, payload.peerId, payload.kind === 'phone'))),
+			listen<{ conn: number; peerId: string; peerName: string; kind: 'phone' | 'pc' }>('sync-connected', ({ payload }) => {
+				log.info('sync', `${payload.kind === 'phone' ? 'Phone' : 'PC'} ${payload.peerName} connected (connection ${payload.conn})`);
+				inOrder(() => this.#connected(payload.conn, payload.peerId, payload.kind === 'phone'));
+			}),
 			listen<{ conn: number; text: string }>('sync-message', ({ payload }) => inOrder(() => this.#connections.get(payload.conn)?.receive(payload.text))),
 			listen<number>('sync-closed', ({ payload }) =>
 				inOrder(() => {
+					log.info('sync', `Connection ${payload} closed`);
 					this.#connections.get(payload)?.closed();
 					this.#connections.delete(payload);
 				}),
 			),
 			listen<{ phoneId: string; phoneName: string }>('sync-paired', ({ payload }) => {
+				log.info('sync', `Paired with the phone ${payload.phoneName}`);
 				void this.refreshPhones();
 				this.onPaired?.(payload.phoneName);
 			}),
 			// (late events of a stopped instance don't count once networking is off)
 			listen<string | null>('sync-address', ({ payload }) => {
 				if (!this.enabled) return;
+				log.info('sync', payload ? `Network address now ${payload}` : 'No local network address: not reachable');
 				this.info = { ...this.info!, address: payload };
 				void this.refreshPcs();
 			}),
 			listen<FoundPc[]>('sync-pcs-found', ({ payload }) => {
-				if (this.enabled) this.found = payload;
+				if (!this.enabled) return;
+				log.info('sync', `PCs on the network: ${payload.map((pc) => pc.name).join(', ') || 'none'}`);
+				this.found = payload;
 			}),
 			listen<PairingEvent>('sync-pc-pairing', ({ payload }) => {
 				if (this.enabled) this.#pairingEvent(payload);
 			}),
-			listen<{ peerId: string; reason: string }>('sync-pc-refused', ({ payload }) => this.manager.setProblem(payload.peerId, payload.reason)),
+			listen<{ peerId: string; reason: string }>('sync-pc-refused', ({ payload }) => {
+				log.warn('sync', `A PC refused the connection: ${payload.reason}`);
+				this.manager.setProblem(payload.peerId, payload.reason);
+			}),
 		]);
 		try {
 			this.info = await invoke<DesktopInfo>('sync_start');
+			log.info('sync', `Sync ready on ${this.info.name}`);
 			for (const handle of waiting.splice(0)) handle();
 			waiting = null;
 			await Promise.all([this.refreshPhones(), this.refreshPcs()]);
 		} catch (e) {
 			this.problem = e instanceof Error ? e.message : String(e);
+			log.error('sync', `Sync can’t start: ${this.problem}`);
 		}
 		return () => {
 			for (const stop of stops) stop();
@@ -202,7 +216,13 @@ export class DesktopSync<D extends object, S> {
 	async setEnabled(enabled: boolean): Promise<void> {
 		const switched = this.#settings.then(() => invoke<DesktopInfo>('sync_set_enabled', { enabled }));
 		this.#settings = switched.catch(() => undefined);
-		this.info = await switched;
+		try {
+			this.info = await switched;
+		} catch (e) {
+			log.warn('sync', `Can’t turn sync ${enabled ? 'on' : 'off'}: ${errorMessage(e)}`);
+			throw e;
+		}
+		log.info('sync', enabled ? `Sync turned on: ${this.info.address ? `reachable at ${this.info.address}` : 'no local network address'}` : 'Sync turned off');
 		if (!enabled) {
 			this.pcPairing = null;
 			this.pcPairingStarting = null;
@@ -226,6 +246,7 @@ export class DesktopSync<D extends object, S> {
 		}
 		const shown = this.pcPairing !== null;
 		this.pcPairing = null;
+		log.info('sync', event.state === 'done' ? `Paired with the PC ${event.peerName}` : `Pairing with a PC failed${event.reason ? `: ${event.reason}` : ''}`);
 		if (event.state === 'done') {
 			this.manager.forgetProblem(event.peerId);
 			this.pcPairingResult = { ok: true, message: `Paired with ${event.peerName}.` };

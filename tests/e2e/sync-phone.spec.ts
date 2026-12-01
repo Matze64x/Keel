@@ -288,6 +288,75 @@ test('a PC that doesn’t answer yet is tried again soon: the pauses grow to 10 
 	expect(refused).toBe(5);
 });
 
+test('the log says why a connection attempt failed, and when the next one comes', async ({ page }) => {
+	const pc = new Pc(page);
+	await pc.install();
+	await open(page);
+	await page.getByRole('switch', { name: 'Sync' }).check();
+	const dialog = await typeCode(page, CODE);
+	await expect(dialog.getByRole('status')).toHaveText('Paired with Desk.');
+	await dialog.getByRole('button', { name: 'Done' }).click();
+	pc.reply = (first) => (first.t === 'auth' ? { t: 'denied', reason: 'Not ready.' } : { t: 'ok', id: PC_ID, name: 'Desk' });
+	// (saved 2 s after a line, or when the app goes to the background; a reload right away doesn't wait for it)
+	await page.evaluate(() => (window as never as { __keelLog: { flush(): Promise<void> } }).__keelLog.flush());
+	await page.reload();
+	await page.getByRole('switch', { name: 'Sync' }).check();
+	const text = () => page.evaluate(() => (window as never as { __keelLog: { text(): Promise<string> } }).__keelLog.text());
+	await expect.poll(text).toMatch(/ info  sync  Connecting to Desk \(192\.168\.1\.20:47680\)\n.* warn  sync  Can’t connect to Desk \(192\.168\.1\.20:47680\) after \d+ ms: Not ready\. \(the same failure isn’t logged again until it syncs\)\n.* info  sync  No PC reached: next try in 2 s\n/);
+	// the pairing before the reload is there too (kept), never the token or the secret
+	const log = await text();
+	expect(log).toMatch(/ info  sync  Paired with Desk \(192\.168\.1\.20:47680\) in \d+ ms\n/);
+	expect(log).toContain(' info  sync  Sync turned on (1 PC paired)\n');
+	expect(log).not.toContain(TOKEN);
+	expect(log).not.toContain('SecretSecret12345678');
+});
+
+test('a PC that keeps refusing gives a few log lines, not some for every try; connecting is logged again', async ({ page }) => {
+	const pc = new Pc(page);
+	await pc.install();
+	await page.clock.install();
+	await open(page);
+	await page.getByRole('switch', { name: 'Sync' }).check();
+	const dialog = await typeCode(page, CODE);
+	await expect(dialog.getByRole('status')).toHaveText('Paired with Desk.');
+	await dialog.getByRole('button', { name: 'Done' }).click();
+
+	let refused = 0;
+	let ready = false;
+	pc.reply = (first) => {
+		if (first.t !== 'auth' || ready) return { t: 'ok', id: PC_ID, name: 'Desk' };
+		refused++;
+		return { t: 'denied', reason: 'Not ready.' };
+	};
+	await page.getByRole('switch', { name: 'Sync' }).uncheck();
+	const messages = () => page.evaluate(() => (window as never as { __keelLog: { entries: { message: string }[] } }).__keelLog.entries.map((e) => e.message));
+	const before = (await messages()).length;
+	await page.getByRole('switch', { name: 'Sync' }).check();
+	// two minutes of tries
+	for (let s = 0; s < 120; s++) {
+		await page.clock.fastForward(1_000);
+		await page.waitForTimeout(15);
+	}
+	expect(refused).toBeGreaterThan(10);
+	expect((await messages()).slice(before)).toEqual([
+		'Sync turned on (1 PC paired)',
+		'Connecting to Desk (192.168.1.20:47680)',
+		expect.stringMatching(/^Can’t connect to Desk .* Not ready\. \(the same failure isn’t logged again until it syncs\)$/),
+		'No PC reached: next try in 2 s',
+	]);
+
+	ready = true;
+	await page.clock.fastForward(10_000);
+	await expect(syncState(page)).toHaveText('1 connected');
+	await expect.poll(async () => (await messages()).slice(before)).toEqual(expect.arrayContaining([expect.stringMatching(/^Connected to Desk \(192\.168\.1\.20:47680\) in \d+ ms$/), 'Synced with Desk: nothing new here']));
+	// (a round follows every change: one that brought nothing here isn't logged)
+	const connected = (await messages()).length;
+	await add(page, 'After connecting');
+	await expect.poll(() => pc.texts()).toContain('After connecting');
+	await page.clock.fastForward(1_000);
+	expect((await messages()).slice(connected).filter((m) => m.startsWith('Synced'))).toEqual([]);
+});
+
 test('the stored pairings (as the apps store them) are listed; renaming and removing write them back', async ({ page }) => {
 	await page.goto('/?sync');
 	await expect(page.getByRole('switch', { name: 'Sync' })).toBeEnabled();

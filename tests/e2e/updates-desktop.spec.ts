@@ -75,6 +75,17 @@ test('installed, manual updates: a new version waits for Update, which installs 
 	expect(await calls(page)).toEqual(['updater_status', 'updater_check', 'settled', 'updater_install']);
 });
 
+test('Update installs even when the storage never answers (the log can’t be saved)', async ({ page }) => {
+	// (WebKit's IndexedDB can stop answering: then keel/log's saving never settles)
+	await page.addInitScript(() => {
+		indexedDB.open = () => ({}) as IDBOpenDBRequest;
+	});
+	await installFakeTauri(page, { mode: 'installed', found: NEW });
+	await open(page, false);
+	await updateNotice(page).getByRole('button', { name: 'Update' }).click();
+	await expect.poll(() => calls(page)).toEqual(['updater_status', 'updater_check', 'settled', 'updater_install']);
+});
+
 test('installed, automatic updates: downloaded in the background, installed when the app exits; no notice', async ({ page }) => {
 	await installFakeTauri(page, { mode: 'installed', found: NEW });
 	await open(page, true);

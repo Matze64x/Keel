@@ -4,6 +4,7 @@
  * brought in reported as a notice. The transports (WebRTC to phones, TLS between PCs) only hand it
  * authenticated connections.
  */
+import { log } from '../log';
 import { errorMessage } from '../ui/errors';
 import { checkNames, type SyncOptions } from './options';
 import { PeerSession, type DeviceInfo } from './protocol';
@@ -89,6 +90,12 @@ export class SyncManager<D extends object, S> {
 	attach(connection: SyncConnection, peerIsPhone: boolean, hooks: { synced?: () => void } = {}): { receive: (text: string) => void; closed: () => void } {
 		const self = this.#self();
 		const { workspace, format, names, report: notify } = this.#options;
+		/** Rounds finished on this connection (a round follows every change: only the first, and those that brought changes, are logged) */
+		let rounds = 0;
+		/** Logs a failure unless it's the device's known problem already (a reconnecting device fails the same way each time) */
+		const logFailure = (message: string) => {
+			if (this.problems[connection.peerId] !== message) log.warn('sync', `Syncing with ${attached.state.peer?.name ?? connection.peerId} failed: ${message}`);
+		};
 		const attached: Attached<D, S> = {
 			connection,
 			state: { peer: null, peerId: connection.peerId, error: null, lastSync: null },
@@ -101,6 +108,8 @@ export class SyncManager<D extends object, S> {
 				peerId: connection.peerId,
 				send: (message) => connection.send(JSON.stringify(message)),
 				onSynced: (report) => {
+					const changes = format.total(report.changes);
+					if (rounds++ === 0 || changes > 0) log.info('sync', `Synced with ${report.peer.name}: ${changes === 0 ? 'nothing new here' : `${changes} change${changes === 1 ? '' : 's'} here`}`);
 					this.#update(attached, { peer: report.peer, lastSync: Date.now(), error: null });
 					this.#problem(connection.peerId, null);
 					this.lastSynced = { ...this.lastSynced, [connection.peerId]: Date.now() };
@@ -109,6 +118,7 @@ export class SyncManager<D extends object, S> {
 					if (format.total(report.changes) > 0) notify(report);
 				},
 				onFailed: (error) => {
+					logFailure(error.message);
 					this.#update(attached, { error: error.message });
 					this.#problem(connection.peerId, error.message);
 					connection.close();
@@ -125,6 +135,7 @@ export class SyncManager<D extends object, S> {
 					message = JSON.parse(text);
 				} catch (e) {
 					const message = `Unreadable message from the other device (${errorMessage(e)}).`;
+					logFailure(message);
 					this.#update(attached, { error: message });
 					this.#problem(connection.peerId, message);
 					attached.session.close();

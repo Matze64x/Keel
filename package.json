@@ -23,7 +23,8 @@
     "./workspace": "./src/workspace/index.ts",
     "./sync": "./src/sync/index.ts",
     "./sync/core": "./src/sync/core.ts",
-    "./sync/types": "./src/sync/types.ts"
+    "./sync/types": "./src/sync/types.ts",
+    "./log": "./src/log/index.ts"
   },
   "bin": {
     "keel-update-server": "src/updates/update-server.mjs",

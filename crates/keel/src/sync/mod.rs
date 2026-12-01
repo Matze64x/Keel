@@ -14,6 +14,7 @@ pub mod pcs;
 pub mod state;
 pub mod test_endpoint;
 
+use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
@@ -121,6 +122,17 @@ struct Inner {
     pairing_allowed: bool,
     /// Bumped on each start and stop, so an old address watcher stops
     generation: u64,
+    /// The last line logged about serving phones and PCs, by subject: the address watcher retries
+    /// every 20 s, and the same line each time would push the rest out of the log (`report`)
+    reported: HashMap<&'static str, String>,
+}
+
+/// Logs a line about `subject` (e.g. serving phones), unless it's the same as the last one about it.
+fn report(inner: &mut Inner, subject: &'static str, level: log::Level, line: String) {
+    if inner.reported.get(subject) != Some(&line) {
+        log::log!(level, "{line}");
+        inner.reported.insert(subject, line);
+    }
 }
 
 #[derive(Serialize, Clone)]
@@ -212,7 +224,7 @@ fn load(app: &AppHandle, config: Config) -> Result<Inner, String> {
     })
     .map_err(|e| format!("Can't load the sync settings: {e}"))?;
     let cert = DtlsCert { certificate: state.certificate_der().unwrap(), private_key: state.private_key_der().unwrap() };
-    Ok(Inner { config, fingerprint: fingerprint_hex(&cert), state: Arc::new(Mutex::new(state)), path, cert, running: None, enabled: false, pairing_allowed: false, generation: 0 })
+    Ok(Inner { config, fingerprint: fingerprint_hex(&cert), state: Arc::new(Mutex::new(state)), path, cert, running: None, enabled: false, pairing_allowed: false, generation: 0, reported: HashMap::new() })
 }
 
 /// Binds the endpoint's socket on the LAN address and starts serving.
@@ -220,13 +232,20 @@ fn start_endpoint(app: &AppHandle, inner: &mut Inner) -> Option<SocketAddr> {
     if let Some(mut running) = inner.running.take() {
         running.stop();
     }
-    let ip = lan_ip()?;
+    let Some(ip) = lan_ip() else {
+        report(inner, "phones", log::Level::Warn, "no address on a local network: phones and PCs can't connect".into());
+        return None;
+    };
     let (port, ice) = {
         let s = inner.state.lock().unwrap();
         (s.port, IceCreds { ufrag: s.ice_ufrag.clone(), pass: s.ice_pass.clone() })
     };
-    let socket = (0..PORT_TRIES).find_map(|i| UdpSocket::bind(SocketAddr::new(ip, port.wrapping_add(i))).ok())?;
+    let Some(socket) = (0..PORT_TRIES).find_map(|i| UdpSocket::bind(SocketAddr::new(ip, port.wrapping_add(i))).ok()) else {
+        report(inner, "phones", log::Level::Warn, format!("can't serve phones: UDP ports {port} to {} on {ip} are all taken", port.wrapping_add(PORT_TRIES - 1)));
+        return None;
+    };
     let address = socket.local_addr().ok()?;
+    report(inner, "phones", log::Level::Info, format!("serving phones at {address} (UDP){}", if address.port() != port { format!(", as port {port} is taken") } else { String::new() }));
     // phones paired from now on know this port: keep it (also for when the usual one is free again)
     if address.port() != port {
         let mut s = inner.state.lock().unwrap();
@@ -255,15 +274,27 @@ fn start_endpoint(app: &AppHandle, inner: &mut Inner) -> Option<SocketAddr> {
             EndpointEvent::Paired { phone_id, phone_name } => events_app.emit("sync-paired", PairedPayload { phone_id, phone_name }),
         };
     });
-    let endpoint = Endpoint::new(socket, config, events).ok()?;
+    let endpoint = match Endpoint::new(socket, config, events) {
+        Ok(endpoint) => endpoint,
+        Err(e) => {
+            report(inner, "phones", log::Level::Warn, format!("can't serve phones: {e}"));
+            return None;
+        }
+    };
     let (commands, receiver) = mpsc::channel();
-    let thread = std::thread::Builder::new().name(inner.config.thread_name.into()).spawn(move || endpoint.run(receiver)).ok()?;
+    let thread = match std::thread::Builder::new().name(inner.config.thread_name.into()).spawn(move || endpoint.run(receiver)) {
+        Ok(thread) => thread,
+        Err(e) => {
+            report(inner, "phones", log::Level::Warn, format!("can't serve phones: {e}"));
+            return None;
+        }
+    };
     let pcs = start_pcs(app, inner, ip);
     inner.running = Some(Running { commands, thread: Some(thread), address, pcs });
     Some(address)
 }
 
-fn start_pcs(app: &AppHandle, inner: &Inner, ip: IpAddr) -> Option<PcNet> {
+fn start_pcs(app: &AppHandle, inner: &mut Inner, ip: IpAddr) -> Option<PcNet> {
     let app = app.clone();
     let events: pcs::Events = Arc::new(move |event: PcEvent| {
         let _ = match event {
@@ -284,7 +315,14 @@ fn start_pcs(app: &AppHandle, inner: &Inner, ip: IpAddr) -> Option<PcNet> {
         save: Arc::new(move |s: &SyncState| s.save(&path)),
         discovery: true,
     };
-    let pcs = PcNet::start(tauri::async_runtime::handle().inner(), ip, config, events).map_err(|e| log::warn!("can't serve other PCs: {e}")).ok()?;
+    let pcs = match PcNet::start(tauri::async_runtime::handle().inner(), ip, config, events) {
+        Ok(pcs) => pcs,
+        Err(e) => {
+            report(inner, "pcs", log::Level::Warn, format!("can't serve other PCs: {e}"));
+            return None;
+        }
+    };
+    report(inner, "pcs", log::Level::Info, format!("serving other PCs at {} (TCP)", pcs.local_addr()));
     pcs.set_pairing_allowed(inner.pairing_allowed);
     Some(pcs)
 }
@@ -336,14 +374,20 @@ pub fn sync_set_enabled(app: AppHandle, service: State<'_, SyncService>, enabled
 }
 
 fn stop_serving(inner: &mut Inner) {
+    if inner.enabled {
+        log::info!("sync networking off");
+    }
     if let Some(mut running) = inner.running.take() {
         running.stop();
     }
     inner.enabled = false;
     inner.generation += 1;
+    // (turned on again: logged anew)
+    inner.reported.clear();
 }
 
 fn serve(app: &AppHandle, inner: &mut Inner) {
+    log::info!("sync networking on");
     inner.enabled = true;
     start_endpoint(app, inner);
     inner.generation += 1;
@@ -354,6 +398,8 @@ fn serve(app: &AppHandle, inner: &mut Inner) {
     let watcher = app.clone();
     std::thread::spawn(move || {
         let mut current = address;
+        // the network address last seen (it may be there while serving on it fails)
+        let mut last_ip = lan_ip();
         loop {
             std::thread::sleep(ADDRESS_CHECK);
             let service = watcher.state::<SyncService>();
@@ -364,9 +410,20 @@ fn serve(app: &AppHandle, inner: &mut Inner) {
             }
             // (also if the endpoint stopped, e.g. it panicked)
             let stopped = inner.running.as_ref().is_some_and(|r| r.thread.as_ref().is_none_or(|t| t.is_finished()));
-            if stopped || lan_ip() != current.map(|a| a.ip()) {
+            let ip = lan_ip();
+            if stopped || ip != current.map(|a| a.ip()) {
+                if stopped {
+                    log::warn!("the phones' endpoint stopped: restarting it");
+                } else if ip != last_ip {
+                    log::info!("network address changed: {} -> {}", last_ip.map_or("none".into(), |ip| ip.to_string()), ip.map_or("none".into(), |ip| ip.to_string()));
+                }
+                last_ip = ip;
+                let previous = current;
                 current = start_endpoint(&watcher, inner);
-                let _ = watcher.emit("sync-address", current.map(|a| a.to_string()));
+                // (the window logs each: only a change, or a restart)
+                if current != previous || stopped {
+                    let _ = watcher.emit("sync-address", current.map(|a| a.to_string()));
+                }
             } else if let Some(address) = current
                 && inner.running.as_ref().is_some_and(|r| r.pcs.is_none())
             {

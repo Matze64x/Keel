@@ -13,7 +13,7 @@
 //! After authentication, messages pass between the phone and the app's window (framed, see
 //! `framing.rs`); the sync itself happens in the window.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::ErrorKind;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -164,6 +164,20 @@ struct Session {
     /// Refused: closes at this time (after the reason went out); no more messages are read
     close_at: Option<Instant>,
     dead: bool,
+    /// Why it ended (for the log)
+    why: Option<&'static str>,
+    /// Where the phone's first packet came from (for the log)
+    source: SocketAddr,
+}
+
+impl Session {
+    /// Ends the session (removed by `reap`); the first reason counts
+    fn end(&mut self, why: &'static str) {
+        if !self.dead {
+            self.dead = true;
+            self.why = Some(why);
+        }
+    }
 }
 
 pub struct Endpoint {
@@ -175,12 +189,15 @@ pub struct Endpoint {
     ended: VecDeque<(String, Instant)>,
     pairing: Option<(String, Instant)>,
     events: Box<dyn Fn(EndpointEvent) + Send>,
+    /// Per address: how its last connection that didn't get through ended (logged only when it
+    /// changes: a refused phone tries again every 10 s); forgotten once one gets through
+    failed: HashMap<IpAddr, String>,
 }
 
 impl Endpoint {
     pub fn new(socket: UdpSocket, config: EndpointConfig, events: Box<dyn Fn(EndpointEvent) + Send>) -> std::io::Result<Self> {
         let local = socket.local_addr()?;
-        Ok(Endpoint { socket, local, config, sessions: Vec::new(), ended: VecDeque::new(), pairing: None, events })
+        Ok(Endpoint { socket, local, config, sessions: Vec::new(), ended: VecDeque::new(), pairing: None, events, failed: HashMap::new() })
     }
 
     /// Serves until `Command::Stop` or the command channel closes.
@@ -204,10 +221,10 @@ impl Endpoint {
                     let _ = s.rtc.handle_input(Input::Timeout(now));
                 }
                 if s.phone.is_none() && now.duration_since(s.started) > AUTH_TIMEOUT {
-                    s.dead = true;
+                    s.end("the phone didn't prove who it is in time");
                 }
                 if s.close_at.is_some_and(|t| t <= now) {
-                    s.dead = true;
+                    s.end("refused");
                 }
                 self.drive(i);
             }
@@ -238,7 +255,7 @@ impl Endpoint {
             }
             Command::Close { conn } => {
                 if let Some(s) = self.sessions.iter_mut().find(|s| s.conn == conn) {
-                    s.dead = true;
+                    s.end("closed by the window");
                 }
                 self.reap();
             }
@@ -246,7 +263,7 @@ impl Endpoint {
             Command::Forget { phone_id } => {
                 for s in &mut self.sessions {
                     if s.phone.as_deref() == Some(&phone_id) {
-                        s.dead = true;
+                        s.end("the phone was removed");
                     }
                 }
                 self.reap();
@@ -268,8 +285,11 @@ impl Endpoint {
             }
             match self.sessions.iter().position(|s| s.remote_ufrag == theirs && !s.dead) {
                 Some(i) => Some(i),
-                None if self.may_start(&theirs, now) => Some(self.start_session(theirs, now)),
-                None => return,
+                None if self.may_start(&theirs, now) => Some(self.start_session(theirs, source, now)),
+                None => {
+                    log::debug!("phone connection from {source} not served (too many, or its ufrag ended recently)");
+                    return;
+                }
             }
         } else {
             None
@@ -279,10 +299,11 @@ impl Endpoint {
         let index = index.or_else(|| self.sessions.iter().rposition(|s| !s.dead && s.rtc.accepts(&input)));
         let Some(i) = index else { return };
         if let Err(e) = self.sessions[i].rtc.handle_input(input) {
-            log::debug!("sync connection {}: {e}", self.sessions[i].conn);
+            log::debug!("phone connection {}: {e}", self.sessions[i].conn);
             // (a bad packet, perhaps forged by someone else, mustn't end a working connection)
             if !self.sessions[i].rtc.is_alive() {
-                self.sessions[i].dead = true;
+                log::info!("phone connection {}: {e}", self.sessions[i].conn);
+                self.sessions[i].end("WebRTC failed");
             }
         }
         self.drive(i);
@@ -297,7 +318,7 @@ impl Endpoint {
         self.sessions.len() < MAX_SESSIONS && pending < MAX_PENDING && !self.ended.iter().any(|(u, _)| u == remote_ufrag)
     }
 
-    fn start_session(&mut self, remote_ufrag: String, now: Instant) -> usize {
+    fn start_session(&mut self, remote_ufrag: String, source: SocketAddr, now: Instant) -> usize {
         let mut rtc = RtcConfig::new()
             .set_ice_lite(true)
             .set_local_ice_credentials(self.config.ice.clone())
@@ -316,6 +337,7 @@ impl Endpoint {
         api.start_sctp(false);
         let cid = api.create_data_channel(ChannelConfig { label: self.config.channel_label.into(), negotiated: Some(0), ..Default::default() });
         let conn = next_conn();
+        log::debug!("phone connection {conn} from {source}: started");
         self.sessions.push(Session {
             conn,
             rtc,
@@ -328,6 +350,8 @@ impl Endpoint {
             outbox: VecDeque::new(),
             close_at: None,
             dead: false,
+            why: None,
+            source,
         });
         self.sessions.len() - 1
     }
@@ -349,22 +373,23 @@ impl Endpoint {
                     let _ = self.socket.send_to(&t.contents, t.destination);
                 }
                 Ok(Output::Event(event)) => match event {
-                    RtcEvent::IceConnectionStateChange(IceConnectionState::Disconnected) | RtcEvent::ChannelClose(_) => self.sessions[i].dead = true,
+                    RtcEvent::IceConnectionStateChange(IceConnectionState::Disconnected) => self.sessions[i].end("ICE disconnected"),
+                    RtcEvent::ChannelClose(_) => self.sessions[i].end("the data channel closed"),
                     RtcEvent::ChannelData(data) => {
                         if data.binary {
-                            self.sessions[i].dead = true;
+                            self.sessions[i].end("a binary message arrived");
                             continue;
                         }
                         match String::from_utf8(data.data) {
                             Ok(frame) => self.frame(i, &frame),
-                            Err(_) => self.sessions[i].dead = true,
+                            Err(_) => self.sessions[i].end("a message wasn't UTF-8"),
                         }
                     }
                     _ => {}
                 },
                 Err(e) => {
-                    log::debug!("sync connection {}: {e}", self.sessions[i].conn);
-                    self.sessions[i].dead = true;
+                    log::info!("phone connection {}: {e}", self.sessions[i].conn);
+                    self.sessions[i].end("WebRTC failed");
                 }
             }
         }
@@ -382,7 +407,7 @@ impl Endpoint {
                 }
                 Ok(false) => return,
                 Err(_) => {
-                    s.dead = true;
+                    s.end("writing to the data channel failed");
                     return;
                 }
             }
@@ -398,8 +423,8 @@ impl Endpoint {
             Ok(Some(message)) => message,
             Ok(None) => return,
             Err(e) => {
-                log::debug!("sync connection {}: bad frame ({e:?})", s.conn);
-                s.dead = true;
+                log::info!("phone connection {}: bad frame ({e:?})", s.conn);
+                s.end("a bad frame arrived");
                 return;
             }
         };
@@ -415,7 +440,10 @@ impl Endpoint {
         self.sessions[i].outbox.extend(split(&text));
     }
 
-    fn deny(&mut self, i: usize, reason: &str) {
+    /// Refuses the phone with `reason` (shown there); `why` is for the log
+    fn deny(&mut self, i: usize, reason: &str, why: String) {
+        let s = &self.sessions[i];
+        log_failure(&mut self.failed, s.source.ip(), format!("phone connection {} from {}: {why}: refused", s.conn, s.source), &why);
         self.reply(i, &Reply::Denied { reason });
         self.sessions[i].close_at = Some(Instant::now() + LINGER);
     }
@@ -423,7 +451,7 @@ impl Endpoint {
     /// The phone's proof of who it is
     fn hello(&mut self, i: usize, message: &str) {
         let Ok(hello) = serde_json::from_str::<Hello>(message) else {
-            return self.deny(i, "Unexpected first message.");
+            return self.deny(i, "Unexpected first message.", "unexpected first message".into());
         };
         let state = Arc::clone(&self.config.state);
         let mut state = state.lock().unwrap();
@@ -432,7 +460,13 @@ impl Endpoint {
                 let open = self.pairing.as_ref().is_some_and(|(expected, until)| Instant::now() < *until && constant_time_eq(&secret, expected));
                 if !open || !valid_phone_id(&id) {
                     drop(state);
-                    return self.deny(i, "The pairing code is wrong or expired. Show a new code on the PC and scan it again.");
+                    let why = match &self.pairing {
+                        None => "pairing isn't open",
+                        Some((_, until)) if Instant::now() >= *until => "the code expired",
+                        Some(_) if !open => "wrong code",
+                        Some(_) => "invalid phone id",
+                    };
+                    return self.deny(i, "The pairing code is wrong or expired. Show a new code on the PC and scan it again.", format!("{} wants to pair ({why})", clean_name(&name)));
                 }
                 let token = random_hex(32);
                 let name = clean_name(&name);
@@ -442,7 +476,7 @@ impl Endpoint {
                 if let Err(e) = (self.config.save)(&next) {
                     log::warn!("saving a paired phone failed: {e}");
                     drop(state);
-                    return self.deny(i, "The PC couldn't save the pairing. Try again.");
+                    return self.deny(i, "The PC couldn't save the pairing. Try again.", format!("{} wants to pair (saving failed)", clean_name(&name)));
                 }
                 *state = next;
                 // a pairing code works once
@@ -453,8 +487,9 @@ impl Endpoint {
             Hello::Auth { id, token, name } => {
                 let known = state.phone(&id).is_some_and(|p| constant_time_eq(&sha256_hex(&token), &p.token_hash));
                 if !known {
+                    let why = format!("{} ({id}) {}", clean_name(&name), if state.phone(&id).is_some() { "is paired, but its token is wrong" } else { "isn't paired" });
                     drop(state);
-                    return self.deny(i, "This phone isn't paired with this PC (any more). Pair it again.");
+                    return self.deny(i, "This phone isn't paired with this PC (any more). Pair it again.", why);
                 }
                 let name = clean_name(&name);
                 if state.phone(&id).is_some_and(|p| p.name != name) {
@@ -475,9 +510,12 @@ impl Endpoint {
         // one connection per phone: an older one is replaced
         for (j, other) in self.sessions.iter_mut().enumerate() {
             if j != i && other.phone.as_deref() == Some(&phone_id) {
-                other.dead = true;
+                other.end("replaced by a newer connection of the phone");
             }
         }
+        let s = &self.sessions[i];
+        log::info!("phone connection {} from {}: {phone_name} ({phone_id}) connected{}", s.conn, s.source, if token.is_some() { " (paired now)" } else { "" });
+        self.failed.remove(&s.source.ip());
         let device_id = self.config.device_id.clone();
         self.reply(i, &Reply::Ok { id: &device_id, name: &pc_name, token });
         let s = &mut self.sessions[i];
@@ -490,12 +528,21 @@ impl Endpoint {
     fn reap(&mut self) {
         let events = &self.events;
         let ended = &mut self.ended;
+        let failed = &mut self.failed;
         let now = Instant::now();
         self.sessions.retain_mut(|s| {
             if !s.dead {
                 return true;
             }
             s.rtc.disconnect();
+            let why = s.why.unwrap_or("ended");
+            let lasted = now.duration_since(s.started).as_secs_f64();
+            if s.phone.is_some() {
+                log::info!("phone connection {} from {} ended after {lasted:.1} s: {why}", s.conn, s.source);
+            } else if s.close_at.is_none() {
+                // (a refused one was logged when it was refused)
+                log_failure(failed, s.source.ip(), format!("phone connection {} from {} ended after {lasted:.1} s, before the phone proved who it is: {why}", s.conn, s.source), why);
+            }
             ended.push_back((std::mem::take(&mut s.remote_ufrag), now));
             if s.phone.is_some() {
                 events(EndpointEvent::Closed { conn: s.conn });
@@ -506,9 +553,17 @@ impl Endpoint {
 
     fn close_all(&mut self) {
         for s in &mut self.sessions {
-            s.dead = true;
+            s.end("sync stopped");
         }
         self.reap();
+    }
+}
+
+/// Logs how a connection from `ip` failed, unless the last one from there failed the same way (`key`)
+fn log_failure(failed: &mut HashMap<IpAddr, String>, ip: IpAddr, line: String, key: &str) {
+    if failed.get(&ip).map(String::as_str) != Some(key) {
+        log::info!("{line}{}", if failed.contains_key(&ip) { "" } else { " (the same failure from there isn't logged again until a phone gets through)" });
+        failed.insert(ip, key.to_string());
     }
 }
 
@@ -685,6 +740,7 @@ mod tests {
 
     #[test]
     fn pairs_exchanges_large_messages_and_reconnects_with_the_token() {
+        crate::desktop::log_buffer::capture();
         let Some(server) = server() else { return eprintln!("no local network address: skipped") };
         server.commands.send(Command::Pairing(Some(("the-secret".into(), Instant::now() + Duration::from_secs(60))))).unwrap();
 
@@ -722,10 +778,19 @@ mod tests {
         again.run_until(|_| { while let Ok(e) = server.events.try_recv() { seen.push(e); } seen.len() >= 2 }, 5);
         assert!(seen.contains(&EndpointEvent::Closed { conn }), "{seen:?}");
         assert!(seen.iter().any(|e| matches!(e, EndpointEvent::Connected { phone_id, .. } if phone_id == "0123456789abcdef")), "{seen:?}");
+
+        // the log says what happened, never the pairing secret or the token
+        use crate::desktop::log_buffer::lines_with;
+        assert!(!lines_with("Test phone (0123456789abcdef) connected (paired now)").is_empty(), "no log lines captured");
+        assert!(!lines_with("Intruder wants to pair (pairing isn't open): refused").is_empty());
+        assert_eq!(lines_with("the-secret"), Vec::<String>::new());
+        assert_eq!(lines_with(&token), Vec::<String>::new());
+        assert_eq!(lines_with(&token[..16]), Vec::<String>::new());
     }
 
     #[test]
     fn refuses_unknown_phones_wrong_tokens_and_closed_pairing() {
+        crate::desktop::log_buffer::capture();
         let Some(server) = server() else { return eprintln!("no local network address: skipped") };
         let cases = [
             // pairing isn't open
@@ -743,6 +808,22 @@ mod tests {
         // nothing ever connected
         std::thread::sleep(Duration::from_millis(200));
         assert!(server.events.try_iter().all(|e| !matches!(e, EndpointEvent::Connected { .. })));
+        // the refusals are logged with their reason, the guessed token and secret aren't
+        use crate::desktop::log_buffer::lines_with;
+        assert!(!lines_with("x (0123456789abcdef) isn't paired").is_empty(), "no log lines captured");
+        // a phone that tries again and again is refused the same way: logged once (again only after another failure)
+        let mut logged = 0;
+        for attempt in 0..3 {
+            let mut phone = Phone::connect(&server, server.fingerprint.clone());
+            phone.send(r#"{"t":"auth","id":"0123456789abcdef","token":"guess","name":"x"}"#);
+            assert_eq!(reply(&mut phone)["t"], "denied");
+            if attempt == 0 {
+                logged = lines_with("x (0123456789abcdef) isn't paired").len();
+            }
+        }
+        assert_eq!(lines_with("x (0123456789abcdef) isn't paired").len(), logged, "{:?}", lines_with("phone connection"));
+        assert_eq!(lines_with("guess"), Vec::<String>::new());
+        assert_eq!(lines_with("anything"), Vec::<String>::new());
     }
 
     #[test]
@@ -760,7 +841,7 @@ mod tests {
         // unauthenticated connections are capped
         for i in 0..MAX_PENDING {
             assert!(endpoint.may_start(&format!("u{i}"), now));
-            endpoint.start_session(format!("u{i}"), now);
+            endpoint.start_session(format!("u{i}"), "192.168.1.30:50000".parse().unwrap(), now);
         }
         assert!(!endpoint.may_start("another", now));
         // connection numbers never repeat

@@ -417,10 +417,82 @@ Rust side against keel/sync.
   page in the middle of a test: the `appVersion` plugin pre-bundles `jsqr` and `idb-keyval`; add
   the Tauri modules the app uses to its own `optimizeDeps.include` if that happens.
 
+### `keel/log`: the diagnostics log
+
+Short lines with a timestamp about what happened, for the user to copy into a message when
+something didn't work ("sync took long to find the PC"). Events only, never the user's data: no
+habits, transactions or notes, no pairing secrets or tokens. Lines may name devices and their local
+addresses. Nothing is ever sent anywhere: the user copies the log by hand.
+
+What Keel logs by itself (areas `sync` and `updates`):
+
+- keel/sync on a phone: sync turned on/off, each connection attempt (the PC's name and ip:port), its
+  outcome with the time it took and the error, the pause before the next try, pairing, the app going
+  to the background and back (and a possibly stale connection closed), the network coming back,
+  why a connection closed and whether it had synced. A failure that repeats (a PC that's off is
+  tried every 10 s) is logged once, until it connects and syncs or fails another way, so it doesn't
+  push the rest out of the log;
+- keel/sync on both sides: a connection's first sync round and each that brought changes (how many,
+  not what), or why a round failed (once per problem); in the desktop app the sync starting, its address, phones and PCs connecting and closing,
+  the PCs found on the network, a PC that refused;
+- keel/updates: each check (up to date, a new version, or why it failed), downloading, updating,
+  installing (when the app exits).
+
+The app's own lines go in the same way: `log.info(area, message)`, `log.warn(…)`, `log.error(…)`.
+Logging never throws and never waits.
+
+```ts
+// main.ts, first thing
+import { log } from 'keel/log';
+import { APP_VERSION } from 'keel/updates';
+
+void log.start({ storageKey: 'discipline-log-v1', appName: 'Discipline', version: APP_VERSION });
+```
+
+`start` loads the kept lines (IndexedDB, idb-keyval's default store: prefix the key with the app's
+name) and keeps the newest 500, saved 2 s after a new line and when the app goes to the background
+(a reload right after a line may lose it; `flush()` saves now, `flushWithin(ms)` waits at most that
+long, e.g. before a reload: keel/updates does so, so a storage that doesn't answer never holds up
+an update). Lines logged before `start` are kept too. The stored shape
+(`{ entries: [{ time, level, area, message }] }`) is on users' devices: `tests/log/storage.test.ts`
+pins it with each app's key (`discipline-log-v1`, `cashguard-log-v1`, `cogito-log-v1`,
+`clavile-log-v1`); a change needs a migration.
+
+`log.text()` is the plain-text dump: a header (app, version, home screen app / browser / desktop
+app, user agent, time zone), then one line per entry in local time:
+
+```text
+2026-12-01 14:03:12.345 info  sync  Connecting to Desk (192.168.1.20:47680)
+2026-12-01 14:03:27.351 warn  sync  Can’t connect to Desk (192.168.1.20:47680) after 15006 ms: The PC can’t be reached. Is Discipline running there, on the same network?
+2026-12-01 14:03:27.352 info  sync  No PC reached: next try in 2 s
+```
+
+The app's part: a "Copy log" button in Settings that calls `log.copy()` right in the click handler
+and shows its own notice. Safari (the iPhone's home screen app too) allows the clipboard only during
+the tap, which an `await` before writing would end: `copy()` hands the text to the clipboard as a
+promise (`ClipboardItem`), falls back to `writeText` and then to the old copy command, and returns
+whether it worked.
+
+```svelte
+<button type="button" onclick={async () => (await log.copy()) ? notices.info('Log copied. Paste it into a message.') : notices.error('Can’t copy the log here.')}>Copy log</button>
+```
+
+In the desktop app, `text()` also asks the Rust side for its lines (the crate's command `keel_log`,
+feature `desktop`: nothing to register) and merges them by time, marked `[pc]`:
+`… info  [pc] sync  phone connection 3 from 192.168.1.30:51234: My iPhone (0123456789abcdef) connected`. The Rust side keeps
+its newest 500 lines in memory only (lost when the app exits; the window's own lines are kept):
+Keel's own from Info up (phone connections accepted, refused and why, sessions ending and why, PCs
+found and dialed, the endpoints' addresses, updater checks, downloads and installs; what repeats
+every few seconds, such as a phone refused again, dialing a PC that’s off or an address that can’t be served, only when it
+changes), anything else
+(Tauri, str0m, …) from Warn up. An app that logs from Rust with the `log` crate gets its Warn and
+Error lines in there too.
+
 ### Rust crate `keel`: the desktop shell and sync's Rust side
 
 `crates/keel`: the Tauri desktop app's shell (feature `desktop`: one instance at a time, the file
-commands, the portable folder, the main window), the Rust side of keel/sync (feature `sync`, which
+commands, the portable folder, the main window, the log: tauri-plugin-log with Keel's in-memory
+lines for keel/log, command `keel_log`, and stdout in a debug build), the Rust side of keel/sync (feature `sync`, which
 includes `desktop`: phones over WebRTC with str0m as an ICE-lite endpoint, other PCs over TLS 1.3 with
 pinned certificates and mDNS, pairing both, `sync.json`), and the desktop app's updates (feature
 `updater`, which includes `desktop`; see "Desktop updates"). The commands are plain app commands with

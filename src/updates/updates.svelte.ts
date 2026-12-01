@@ -26,6 +26,7 @@
  * plugin (`keel/updates/vite`), which also writes `version.json`.
  */
 import { set } from 'idb-keyval';
+import { log } from '../log';
 import type * as Desktop from './desktop';
 import type { UpdatePolicy } from './policy';
 
@@ -44,6 +45,8 @@ const INSTALL_TIMEOUT_MS = 60_000;
 const RETRY_EVERY_MS = 3000;
 /** How long after the new version is active the page reloads anyway, without a controller change */
 const SWITCH_FALLBACK_MS = 3000;
+/** How long the switch to a new version waits at most for the log to be saved */
+const LOG_FLUSH_MS = 500;
 
 /** The app's version: the day and commit it was built from, e.g. "2026-11-25 92e6f68" */
 export const APP_VERSION = __APP_VERSION__;
@@ -155,15 +158,25 @@ export class Updates {
 			immediate: true,
 			onRegisteredSW: (_url, registration) => {
 				this.#registration = registration;
-				if (registration?.waiting) this.available = true;
+				if (registration?.waiting) {
+					log.info('updates', 'A new version is installed and waiting');
+					this.available = true;
+				}
 				void this.check();
 			},
-			onNeedRefresh: () => (this.available = true),
+			onNeedRefresh: () => {
+				log.info('updates', 'A new version is installed and waiting');
+				this.available = true;
+			},
+			onRegisterError: (e: unknown) => log.error('updates', `The service worker can’t register: ${errorText(e)}`),
 		});
 		const onVisibility = () => {
 			if (document.visibilityState === 'hidden') {
 				// out of sight: a good moment for an automatic update, unless something is being edited
-				if (this.#options.isAutomatic() && this.#registration?.waiting && !document.querySelector('dialog[open]')) void this.#switch();
+				if (this.#options.isAutomatic() && this.#registration?.waiting && !document.querySelector('dialog[open]')) {
+					log.info('updates', 'Switching to the new version (automatic, the app is in the background)');
+					void this.#switch();
+				}
 			} else {
 				this.#checkIfDue();
 			}
@@ -188,6 +201,7 @@ export class Updates {
 	async #startDesktop(): Promise<() => void> {
 		const desktop = await import('./desktop');
 		const status = await desktop.status();
+		log.info('updates', status ? `Desktop release ${status.version}, updates: ${status.mode}` : 'Desktop app without updates');
 		if (!status || status.mode === 'development' || status.mode === 'unsupported') return () => {};
 		this.#desktop = desktop;
 		this.release = status.version;
@@ -195,6 +209,7 @@ export class Updates {
 		this.supported = true;
 		// (the app's tauri.conf.json: shown, and nothing checked)
 		if (status.problem) {
+			log.warn('updates', `Updates are off: ${status.problem}`);
 			this.failure = status.problem;
 			return () => {};
 		}
@@ -216,6 +231,7 @@ export class Updates {
 			const { version } = (await response.json()) as { version?: unknown };
 			this.available = Boolean(this.#registration?.waiting) || (typeof version === 'string' && version !== APP_VERSION);
 			this.newVersion = this.available && typeof version === 'string' && version !== APP_VERSION ? version : null;
+			log.info('updates', this.available ? `New version found: ${this.newVersion ?? 'installed, waiting'}` : `Up to date (${APP_VERSION})`);
 			// (automatic: lets the service worker download it now; else it refuses anyway)
 			if (this.available && this.#options.isAutomatic()) await this.#registration?.update();
 			this.checked = Date.now();
@@ -223,6 +239,7 @@ export class Updates {
 			// offline or the server is unreachable: fine, the app keeps running as it is
 			this.checked = null;
 			this.failure = navigator.onLine ? `Can’t check for updates: ${e instanceof Error ? e.message : String(e)}` : 'Offline: can’t check for updates.';
+			log.warn('updates', this.failure);
 		} finally {
 			this.busy = false;
 		}
@@ -237,11 +254,13 @@ export class Updates {
 			this.available = found !== null;
 			// (as the web app names its versions; the release's number for a release without it)
 			this.newVersion = found ? (found.display ?? found.version) : null;
+			log.info('updates', found ? `New version found: ${found.version}${found.display ? ` (${found.display})` : ''}` : `Up to date (${this.release ?? APP_VERSION})`);
 			this.checked = Date.now();
 			if (found && !this.manual && this.#options.isAutomatic()) void this.#prepare(desktop);
 		} catch (e) {
 			this.checked = null;
 			this.failure = navigator.onLine ? errorText(e) : 'Offline: can’t check for updates.';
+			log.warn('updates', `Check failed: ${this.failure}`);
 		} finally {
 			this.busy = false;
 		}
@@ -252,10 +271,14 @@ export class Updates {
 	#prepare(desktop: typeof Desktop): Promise<void> {
 		this.#preparing ??= (async () => {
 			try {
+				log.info('updates', 'Downloading the new version');
 				await desktop.download();
-				await desktop.installOnExit(this.#options.isAutomatic());
+				const onExit = this.#options.isAutomatic();
+				await desktop.installOnExit(onExit);
+				log.info('updates', `Downloaded${onExit ? ': installs when the app exits' : ''}`);
 			} catch (e) {
 				this.failure = errorText(e);
+				log.warn('updates', `Download failed: ${this.failure}`);
 			} finally {
 				this.#preparing = undefined;
 			}
@@ -274,6 +297,7 @@ export class Updates {
 		this.busy = true;
 		this.updating = true;
 		this.failure = null;
+		log.info('updates', `Updating to ${this.newVersion ?? 'the new version'}`);
 		try {
 			if (!registration.waiting) {
 				await this.#savePolicy(true);
@@ -290,8 +314,10 @@ export class Updates {
 				}
 			}
 			if (!(await this.#switch())) throw new Error('no new version to switch to.');
+			log.info('updates', 'Switching to the new version (reload)');
 		} catch (e) {
 			this.failure = `Can’t update: ${e instanceof Error ? e.message : String(e)}`;
+			log.warn('updates', this.failure);
 			this.busy = false;
 			this.updating = false;
 		}
@@ -301,6 +327,7 @@ export class Updates {
 		if (!this.supported || this.busy) return;
 		this.failure = null;
 		if (this.manual) {
+			log.info('updates', 'Opening the new version’s download page');
 			await desktop.openPage().catch((e: unknown) => (this.failure = errorText(e)));
 			return;
 		}
@@ -310,10 +337,14 @@ export class Updates {
 			// (the app restarts: a change being saved must be done)
 			await this.#settled();
 			await this.#preparing;
+			log.info('updates', `Installing ${this.newVersion ?? 'the new version'} (the app restarts)`);
+			// (the log's lines so far are kept; a storage that doesn't answer never holds up the update)
+			await log.flushWithin(LOG_FLUSH_MS);
 			await desktop.install();
 		} catch (e) {
 			// (keel::updater's messages say what failed)
 			this.failure = errorText(e);
+			log.warn('updates', `Install failed: ${this.failure}`);
 			this.busy = false;
 			this.updating = false;
 		}
@@ -321,6 +352,7 @@ export class Updates {
 
 	/** Changes the update setting */
 	async setAutomatic(auto: boolean): Promise<void> {
+		log.info('updates', `Updates set to ${auto ? 'automatic' : 'after “Update”'}`);
 		this.#options.setAutomatic(auto);
 		const desktop = this.#desktop;
 		if (desktop) {
@@ -350,7 +382,8 @@ export class Updates {
 		const controlling = new Promise<void>((resolve) => navigator.serviceWorker.addEventListener('controllerchange', () => resolve(), { once: true }));
 		// (a page the old version never controlled, e.g. the first session after installing, sees no
 		// controllerchange: then shortly after the activation)
-		void Promise.race([Promise.all([activated, controlling]), activated.then(() => sleep(SWITCH_FALLBACK_MS))]).then(() => window.location.reload());
+		// (the reload ends the page: the log is saved first, briefly)
+		void Promise.race([Promise.all([activated, controlling]), activated.then(() => sleep(SWITCH_FALLBACK_MS))]).then(() => log.flushWithin(LOG_FLUSH_MS)).then(() => window.location.reload());
 		waiting.postMessage({ type: 'SKIP_WAITING' });
 		return true;
 	}
