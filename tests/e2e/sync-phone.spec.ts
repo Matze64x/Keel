@@ -7,13 +7,17 @@
  * checked as it is. The real thing (the apps' Rust endpoint over real WebRTC) is each app's own
  * phone-sync.spec.ts.
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { addNote, EMPTY, FORMAT_VERSION, mergeNotes, parseNotes, serializeNotes, summarizeNotes, totalNoteChanges, type NoteChanges, type NotesData } from '../../demo/src/notes';
 import type { StoredBase, SyncFormat, SyncMessage } from 'keel/sync/core';
 import { runnerImport } from 'vite';
 
 // (Node doesn't load TypeScript from node_modules: an app's test loads Keel's through Vite, so this one does too)
 const { answerFor, parsePairingCode, PeerSession, Reassembler, splitFrames } = (await runnerImport<typeof import('keel/sync/core')>('keel/sync/core')).module;
+
+/** The dialog's own status lines and alerts, not the notices (which move into an open dialog, see Notices) */
+const own = (locator: Locator) => locator.and(locator.page().locator(':not(.notices *)'));
+
 
 const format: SyncFormat<NotesData, NoteChanges> = { version: FORMAT_VERSION, parse: parseNotes, serialize: serializeNotes, merge: mergeNotes, summarize: summarizeNotes, total: totalNoteChanges };
 
@@ -203,9 +207,14 @@ test('pairing with a PC by its code, then syncing both ways; after a restart it 
 	await expect(syncState(page)).toHaveText('Not paired');
 
 	const dialog = await typeCode(page, CODE);
-	await expect(dialog.getByRole('status')).toHaveText('Paired with Desk.');
+	await expect(own(dialog.getByRole('status'))).toHaveText('Paired with Desk.');
 	await expect(dialog.getByText('Desk', { exact: true })).toBeVisible();
 	await expect(dialog.getByText('connected', { exact: true })).toBeVisible();
+	// the report shows above the open dialog (it floats over the dialog's bottom, as over a page:
+	// dismissed first, so it doesn't cover Done on a phone)
+	const report = page.getByRole('status').filter({ hasText: 'Synced with Desk. Notes: 2 added.' });
+	await expect(report).toBeVisible();
+	await report.getByRole('button', { name: 'Dismiss' }).click();
 	await dialog.getByRole('button', { name: 'Done' }).click();
 
 	// on the wire as the desktop app expects it
@@ -219,7 +228,6 @@ test('pairing with a PC by its code, then syncing both ways; after a restart it 
 	// both sides combined, and reported
 	await expect(notes(page)).toHaveCount(3);
 	await expect.poll(() => pc.texts()).toEqual(['Also on the PC', 'On the PC', 'On the phone']);
-	await expect(page.getByRole('status')).toContainText('Synced with Desk. Notes: 2 added.');
 	await expect(syncState(page)).toHaveText('1 connected');
 
 	// edits travel both ways
@@ -255,11 +263,11 @@ test('a code of another app, or a PC that refuses: the reason shows', async ({ p
 	await open(page);
 	await page.getByRole('switch', { name: 'Sync' }).check();
 	const dialog = await typeCode(page, CODE.replace('KD1', 'DS1'));
-	await expect(dialog.getByRole('alert')).toHaveText('That’s not a Demo pairing code.');
+	await expect(own(dialog.getByRole('alert'))).toHaveText('That’s not a Demo pairing code.');
 	pc.reply = () => ({ t: 'denied', reason: 'The pairing code expired. Show a new one.' });
 	await dialog.getByLabel('Pairing code').fill(CODE);
 	await dialog.getByRole('button', { name: 'Pair', exact: true }).click();
-	await expect(dialog.getByRole('alert')).toHaveText('The pairing code expired. Show a new one.');
+	await expect(own(dialog.getByRole('alert'))).toHaveText('The pairing code expired. Show a new one.');
 	await expect(dialog).toContainText('No PCs paired.');
 });
 
@@ -270,7 +278,7 @@ test('a PC that doesn’t answer yet is tried again soon: the pauses grow to 10 
 	await open(page);
 	await page.getByRole('switch', { name: 'Sync' }).check();
 	const dialog = await typeCode(page, CODE);
-	await expect(dialog.getByRole('status')).toHaveText('Paired with Desk.');
+	await expect(own(dialog.getByRole('status'))).toHaveText('Paired with Desk.');
 	await dialog.getByRole('button', { name: 'Done' }).click();
 
 	// restarted while the PC isn't ready: it refuses the first four tries
@@ -294,7 +302,7 @@ test('the log says why a connection attempt failed, and when the next one comes'
 	await open(page);
 	await page.getByRole('switch', { name: 'Sync' }).check();
 	const dialog = await typeCode(page, CODE);
-	await expect(dialog.getByRole('status')).toHaveText('Paired with Desk.');
+	await expect(own(dialog.getByRole('status'))).toHaveText('Paired with Desk.');
 	await dialog.getByRole('button', { name: 'Done' }).click();
 	pc.reply = (first) => (first.t === 'auth' ? { t: 'denied', reason: 'Not ready.' } : { t: 'ok', id: PC_ID, name: 'Desk' });
 	// (saved 2 s after a line, or when the app goes to the background; a reload right away doesn't wait for it)
@@ -318,7 +326,7 @@ test('a PC that keeps refusing gives a few log lines, not some for every try; co
 	await open(page);
 	await page.getByRole('switch', { name: 'Sync' }).check();
 	const dialog = await typeCode(page, CODE);
-	await expect(dialog.getByRole('status')).toHaveText('Paired with Desk.');
+	await expect(own(dialog.getByRole('status'))).toHaveText('Paired with Desk.');
 	await dialog.getByRole('button', { name: 'Done' }).click();
 
 	let refused = 0;
@@ -382,7 +390,7 @@ test('the stored pairings (as the apps store them) are listed; renaming and remo
 	await expect(dialog.getByLabel('Name')).toHaveValue('My iPhone');
 	await dialog.getByLabel('Name').fill('Pocket');
 	await dialog.getByRole('button', { name: 'Save' }).click();
-	await expect(dialog.getByRole('status')).toHaveText('Name saved.');
+	await expect(own(dialog.getByRole('status'))).toHaveText('Name saved.');
 	expect(await stored(page)).toEqual({ device: { id: '0123456789abcdef', name: 'Pocket' }, pairings: [pairing] });
 
 	await dialog.getByRole('button', { name: 'Remove' }).click();

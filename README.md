@@ -134,6 +134,14 @@ and the types `Notice` and `Shortcut`.
   the header, e.g. while the bottom of the screen is the app's), so a message never shifts the
   page. The app's own messages (a new version, a failed backup, …) go in as children, as
   `<NoticeMessage error? ondismiss>text{#snippet actions()}<button class="link">…</button>{/snippet}</NoticeMessage>`.
+  While a modal `<dialog>` is open (Keel's Modal or the app's own), the notices move into the
+  topmost one, so they show above it and take clicks (a modal makes the rest of the page inert;
+  a popover above it stays inert too), and back when it closes. They float over the dialog's
+  bottom as over the page's, e.g. over its Done button on a phone until they go. No Undo while
+  they're in a dialog (it would change the data under what's being edited). In e2e tests, a
+  dialog-scoped `getByRole('status' | 'alert')` now also finds a notice: filter them out, e.g.
+  `locator.and(page.locator(':not(.notices *)'))`. One `<Notices>` per app; no transform, filter
+  or contain on a dialog (they'd move with it).
   `undo: { available, run, keys? }` shows Undo on notices offering it (with its keys, e.g.
   `'Mod+z'`, where there's a keyboard).
 - `preventPinchZoom()`: for mobile-first apps (see below), once at start.

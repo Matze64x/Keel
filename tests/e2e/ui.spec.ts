@@ -80,6 +80,97 @@ test('notices: a new info replaces the last, errors stay (each text once) until 
 	await expect(page.getByRole('status')).toHaveCount(1);
 });
 
+/** Whether the element is what's on screen at its center (not covered, e.g. by a modal dialog) */
+const onTop = (locator: import('@playwright/test').Locator) =>
+	locator.evaluate((element) => {
+		const r = element.getBoundingClientRect();
+		const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+		return hit !== null && element.contains(hit);
+	});
+
+test('notices show above an open dialog and take clicks there; a dialog opened later doesn’t cover them', async ({ page }) => {
+	await page.keyboard.press('i');
+	const info = page.getByRole('status');
+	await expect(info).toHaveText(/Info 1/);
+	// a dialog opened while a notice shows
+	await page.keyboard.press('n');
+	const dialog = page.getByRole('dialog', { name: 'New thing' });
+	await expect(dialog).toBeVisible();
+	await expect.poll(() => onTop(info)).toBe(true);
+	// a notice raised while the dialog is open
+	await dialog.getByRole('button', { name: 'Fail here' }).click();
+	const error = page.getByRole('alert');
+	await expect(error).toHaveText(/Failed in the dialog/);
+	await expect.poll(() => onTop(error)).toBe(true);
+	// the dialog's content changing leaves them where they are (it once made them move in and out forever)
+	const moves = await page.evaluate(async () => {
+		const dialog = document.querySelector('dialog[open]')!;
+		const notices = document.querySelector('.notices')!;
+		let moved = 0;
+		new MutationObserver((changes) => (moved += changes.filter((c) => [...c.addedNodes].includes(notices)).length)).observe(document.body, { subtree: true, childList: true });
+		for (let i = 0; i < 5; i++) dialog.prepend(document.createElement('span'));
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		return moved;
+	});
+	expect(moves).toBe(0);
+	await expect.poll(() => onTop(error)).toBe(true);
+	await error.getByRole('button', { name: 'Dismiss' }).click();
+	await expect(error).toHaveCount(0);
+	// the dialog is still open and working
+	await expect(dialog).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(dialog).toHaveCount(0);
+	// back in their place once the dialog is gone (it took them along when it was removed)
+	await expect(info).toBeVisible();
+	await expect.poll(() => onTop(info)).toBe(true);
+	await page.keyboard.press('i');
+	await expect(info).toHaveText(/Info 2/);
+	expect(await page.locator('dialog .notices').count()).toBe(0);
+});
+
+test('notices go into the dialog opened last (not the last one in the page), and leave no copy behind', async ({ page }) => {
+	await page.keyboard.press('g');
+	await page.keyboard.press('e');
+	const error = page.getByRole('alert');
+	await expect(error).toBeVisible();
+	// two native dialogs: the one opened second (on top) comes first in the page
+	await page.evaluate(() => {
+		const make = (label: string) => {
+			const d = document.createElement('dialog');
+			d.setAttribute('aria-label', label);
+			d.textContent = label;
+			return d;
+		};
+		const later = make('Opened first');
+		document.body.append(later);
+		const earlier = make('Opened second');
+		document.body.prepend(earlier);
+		later.showModal();
+		earlier.showModal();
+	});
+	await expect.poll(() => onTop(error)).toBe(true);
+	expect(await page.locator('dialog[aria-label="Opened second"] .notices').count()).toBe(1);
+	// the top one closes: into the one below
+	await page.evaluate(() => (document.querySelector('dialog[aria-label="Opened second"]') as HTMLDialogElement).close());
+	await expect.poll(() => onTop(error)).toBe(true);
+	expect(await page.locator('dialog[aria-label="Opened first"] .notices').count()).toBe(1);
+	await page.evaluate(() => (document.querySelector('dialog[aria-label="Opened first"]') as HTMLDialogElement).remove());
+	await expect.poll(() => onTop(error)).toBe(true);
+	expect(await page.locator('.notices').count()).toBe(1);
+});
+
+test('no Undo on a notice while a dialog is open (it would change the data under what’s being edited)', async ({ page }) => {
+	await page.keyboard.press('u');
+	const undo = page.getByRole('status').filter({ hasText: 'Deleted' }).getByRole('button', { name: /^Undo/ });
+	await expect(undo).toBeVisible();
+	await page.keyboard.press('n');
+	await expect(page.getByRole('dialog', { name: 'New thing' })).toBeVisible();
+	await expect(page.getByRole('status').filter({ hasText: 'Deleted' })).toBeVisible();
+	await expect(undo).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await expect(undo).toBeVisible();
+});
+
 test('the segmented choice: a radio group, arrow keys choose', async ({ page }) => {
 	const group = page.getByRole('radiogroup', { name: 'Size' });
 	await group.getByText('Small').click();

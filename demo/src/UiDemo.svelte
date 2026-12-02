@@ -73,6 +73,8 @@
 			<label>Fruit <select bind:value={fruit}><option>apple</option><option>pear</option></select></label>
 			<button type="submit">Save</button>
 		</form>
+		<!-- (a notice while a dialog is open: it must show above it, and take clicks) -->
+		<button type="button" onclick={() => notices.error('Failed in the dialog')}>Fail here</button>
 	</Modal>
 {/if}
 

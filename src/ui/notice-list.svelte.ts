@@ -2,7 +2,7 @@
  * Messages shown floating at the bottom of the screen (they don't shift the page):
  * - info ("Deleted …", "Imported."): one at a time, a new one replaces it; it goes away by itself
  * - errors: stay until dismissed (several at once, the same text only once), so none is missed
- * Inside a dialog, show problems in the dialog instead: the dialog covers these.
+ * While a modal dialog is open, `<Notices>` shows them inside it (above it, and they take clicks).
  */
 
 export interface Notice {

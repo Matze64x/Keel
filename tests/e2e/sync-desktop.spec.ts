@@ -5,13 +5,17 @@
  * the sync runs here in the test (`PeerSession`), connected through the fake's `sync_send` command
  * and `sync-message` events.
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { addNote, EMPTY, FORMAT_VERSION, mergeNotes, parseNotes, serializeNotes, summarizeNotes, totalNoteChanges, type NoteChanges, type NotesData } from '../../demo/src/notes';
 import type { DeviceInfo, StoredBase, SyncFormat, SyncMessage } from 'keel/sync/core';
 import { runnerImport } from 'vite';
 
 // (Node doesn't load TypeScript from node_modules: an app's test loads Keel's through Vite, so this one does too)
 const { PeerSession } = (await runnerImport<typeof import('keel/sync/core')>('keel/sync/core')).module;
+
+/** The dialog's own status lines and alerts, not the notices (which move into an open dialog, see Notices) */
+const own = (locator: Locator) => locator.and(locator.page().locator(':not(.notices *)'));
+
 const notes = (page: Page) => page.getByRole('list', { name: 'Notes' }).getByRole('listitem');
 
 const format: SyncFormat<NotesData, NoteChanges> = { version: FORMAT_VERSION, parse: parseNotes, serialize: serializeNotes, merge: mergeNotes, summarize: summarizeNotes, total: totalNoteChanges };
@@ -177,7 +181,7 @@ test('pairing a phone: the code shows until the phone paired, then it is listed'
 
 	await page.evaluate(() => (window as never as { fake: Fake }).fake.phones.push({ id: '0123456789abcdef', name: 'My iPhone', pairedAt: 0 }));
 	await emit(page, 'sync-paired', { phoneId: PHONE_ID, phoneName: 'My iPhone' });
-	await expect(dialog.getByRole('status')).toContainText('Paired with My iPhone.');
+	await expect(own(dialog.getByRole('status'))).toContainText('Paired with My iPhone.');
 	await expect(dialog.getByLabel('Pairing code')).toBeHidden();
 	await expect(dialog.getByText('My iPhone', { exact: true })).toBeVisible();
 	await expect(dialog.getByText('not connected')).toBeVisible();
@@ -194,7 +198,7 @@ test('renaming this PC', async ({ page }) => {
 	await expect(dialog.getByLabel('Name')).toHaveValue('Desk');
 	await dialog.getByLabel('Name').fill('Office PC');
 	await dialog.getByRole('button', { name: 'Save' }).click();
-	await expect(dialog.getByRole('status')).toContainText('Name saved');
+	await expect(own(dialog.getByRole('status'))).toContainText('Name saved');
 	expect((await fake(page)).name).toBe('Office PC');
 });
 
@@ -249,7 +253,7 @@ test('pairing with another PC: both compare the code, then it is listed', async 
 
 	await page.evaluate((id) => (window as never as { fake: Fake }).fake.pcs.push({ id, name: 'Laptop', pairedAt: 0 }), LAPTOP_ID);
 	await emit(page, 'sync-pc-pairing', { state: 'done', peerId: LAPTOP_ID, peerName: 'Laptop' });
-	await expect(dialog.getByRole('status')).toContainText('Paired with Laptop.');
+	await expect(own(dialog.getByRole('status'))).toContainText('Paired with Laptop.');
 	await expect(pairing).toBeHidden();
 	// listed as paired, no longer as one to pair with
 	await expect(dialog.getByText('not connected')).toBeVisible();
@@ -280,7 +284,7 @@ test('other PCs can pair only while Settings is open; their code shows there, an
 	await emit(page, 'sync-pc-pairing', { state: 'code', code: '111 222', peerId: LAPTOP_ID, peerName: 'Laptop', incoming: true });
 	await expect(pairing).toBeVisible();
 	await emit(page, 'sync-pc-pairing', { state: 'failed', reason: 'Canceled on Laptop.' });
-	await expect(dialog.getByRole('alert')).toHaveText('Canceled on Laptop.');
+	await expect(own(dialog.getByRole('alert'))).toHaveText('Canceled on Laptop.');
 });
 
 test('another PC syncs with this one both ways (here as the client: the lower id merges)', async ({ page }) => {
@@ -316,7 +320,7 @@ test('closing Settings stops other PCs from pairing and cancels a pairing under 
 	// an attempt nobody saw here isn't reported
 	await emit(page, 'sync-pc-pairing', { state: 'failed', reason: 'The connection to Stranger ended.' });
 	await openDevices(page);
-	await expect(dialog.getByRole('alert')).toHaveCount(0);
+	await expect(own(dialog.getByRole('alert'))).toHaveCount(0);
 	await expect(dialog.getByRole('list', { name: 'PCs on this network' }).getByRole('button', { name: 'Pair' })).toBeEnabled();
 });
 
