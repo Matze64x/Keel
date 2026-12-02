@@ -268,6 +268,16 @@ for (const layout of ['single', 'records'] as const) {
 			await expect.poll(async () => (await fakeState(page)).destroyed).toBe(true);
 			expect(await notesIn(page, BACKUP)).toBe(4);
 		});
+
+		test('closing right after typing (held back by the app until typing pauses) saves and backs it up', async ({ page }) => {
+			await importFile(page);
+			await chooseBackup(page);
+			await page.getByLabel('Draft note').fill('Typed just now');
+			await page.evaluate(() => (window as unknown as { fake: Fake }).fake.fire('tauri://close-requested'));
+			await expect.poll(async () => (await fakeState(page)).destroyed).toBe(true);
+			expect(await notesIn(page, BACKUP)).toBe(4);
+			await expect(notes(page).filter({ hasText: 'Typed just now' })).toBeVisible();
+		});
 	});
 }
 

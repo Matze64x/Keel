@@ -21,6 +21,17 @@
 	let title = $state('');
 	let backup = $state(backupPath.get());
 	let dataFolder = $state('');
+	/** A note typed here is added once typing pauses (as an editor saving typing), held back until then */
+	let draft = $state('');
+	let draftTimer: ReturnType<typeof setTimeout> | undefined;
+
+	function addDraft(): Promise<void> {
+		clearTimeout(draftTimer);
+		draftTimer = undefined;
+		const text = draft.trim();
+		draft = '';
+		return text ? act(() => workspace.edit(`Add “${text}”`, (d, now) => addNote(d, text, now))) : Promise.resolve();
+	}
 
 	onMount(() => {
 		let stop: (() => void) | undefined;
@@ -31,8 +42,12 @@
 			},
 			(e: unknown) => (loadError = errorMessage(e)),
 		);
+		const stopHolding = workspace.holdPending(() => (draftTimer === undefined ? undefined : addDraft()));
 		if (isDesktop) void dataLocation().then((l) => (dataFolder = l ? `${l.path}${l.portable ? ' (portable)' : ''}` : ''));
-		return () => stop?.();
+		return () => {
+			stopHolding();
+			stop?.();
+		};
 	});
 
 	// another tab's change: a planned import no longer applies (as in the apps)
@@ -108,6 +123,15 @@
 			<label>New note <input bind:value={newNote} /></label>
 			<button type="submit">Add</button>
 		</form>
+		<label
+			>Draft note <input
+				bind:value={draft}
+				oninput={() => {
+					clearTimeout(draftTimer);
+					draftTimer = setTimeout(() => void addDraft(), 400);
+				}}
+			/></label
+		>
 		<ul aria-label="Notes">
 			{#each workspace.data.notes as note (note.id)}
 				<li>

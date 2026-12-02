@@ -81,6 +81,8 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	/** Changes run one at a time, so they can't interleave */
 	#queue: Promise<unknown> = Promise.resolve();
 	#backupTimer: ReturnType<typeof setTimeout> | undefined;
+	/** The app's work held back before it becomes an edit (`holdPending`) */
+	#pending = new Set<() => Promise<void> | void>();
 	/** The working copy last written to the backup file (in memory: each start writes it once) */
 	#backedUp: D | null = null;
 	/** The bases loaded so far, by peer; null: none stored */
@@ -295,8 +297,20 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 		});
 	}
 
-	/** Waits until the changes made so far are saved (e.g. before the app reloads) */
+	/**
+	 * Work the app holds back before it becomes an edit (e.g. an editor that saves typing once it
+	 * pauses): `settled()`, `flushBackup()` and the desktop window closing run `flush` first, which
+	 * makes its edit at once. Returns the function that stops that (e.g. the editor is gone).
+	 */
+	holdPending(flush: () => Promise<void> | void): () => void {
+		this.#pending.add(flush);
+		return () => void this.#pending.delete(flush);
+	}
+
+	/** Waits until the changes made so far are saved, including those `holdPending` holds back (e.g. before the app reloads) */
 	async settled(): Promise<void> {
+		// (a failing flush mustn't keep the rest from being saved: the app shows its own failure)
+		await Promise.all([...this.#pending].map(async (flush) => flush()).map((p) => p.catch(() => undefined)));
 		// (a task can queue another one: wait until nothing new was queued)
 		let queue;
 		do {
@@ -307,8 +321,8 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 
 	/** Writes a pending backup right away (e.g. the window is closing). */
 	async flushBackup(): Promise<void> {
-		// a change still being saved schedules its backup only when it's done: wait for it
-		await this.#queue;
+		// a change still being saved (or held back) schedules its backup only when it's done: wait for it
+		await this.settled();
 		if (this.#backupTimer !== undefined) await this.backupNow();
 	}
 

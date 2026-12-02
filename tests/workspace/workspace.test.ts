@@ -205,6 +205,28 @@ describe('settled', () => {
 		expect(reloaded.data.notes).toHaveLength(2);
 	});
 
+	it('runs the work the app holds back first (holdPending), until it stops holding; a failing one doesn’t stop the rest', async () => {
+		const w = workspace('CashGuard');
+		await w.load();
+		let held: string | null = 'held';
+		const flush = () => {
+			const text = held;
+			held = null;
+			return text ? w.edit('Held', (d, now) => addNote(d, text, now)) : undefined;
+		};
+		const stop = w.holdPending(flush);
+		w.holdPending(() => Promise.reject(new Error('failed')));
+		await w.settled();
+		expect(w.data.notes.map((n) => n.text)).toEqual(['held']);
+		const reloaded = workspace('CashGuard');
+		await reloaded.load();
+		expect(reloaded.data.notes).toHaveLength(1);
+		stop();
+		held = 'not any more';
+		await w.settled();
+		expect(w.data.notes).toHaveLength(1);
+	});
+
 	it('a failed edit changes nothing and does not stop the queue', async () => {
 		const w = workspace('CashGuard');
 		await w.load();
