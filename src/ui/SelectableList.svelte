@@ -70,11 +70,14 @@
 	const selectedIndex = $derived(items.findIndex((item) => key(item) === selected));
 	const domId = (k: K) => `${prefix}-${k}`;
 
-	/** A focus by the app (the list shown, a dialog gone): it selects nothing, so nothing scrolls */
+	/** A focus by the app (the list shown, a dialog gone): the first row on screen is selected, but
+	 * the page doesn't scroll to it (on a short screen it can be below the fold) */
 	let quietFocus = false;
+	/** The next selection isn't scrolled to (see `quietFocus`) */
+	let noReveal = false;
 
-	/** Focuses the list without scrolling and without selecting a row (a key does that); after a
-	 * dialog is gone, since closing one returns the focus */
+	/** Focuses the list without scrolling (the first row on screen is selected if none is, but not
+	 * scrolled to); after a dialog is gone, since closing one returns the focus */
 	export function focus(): void {
 		void tick().then(() => {
 			quietFocus = true;
@@ -255,8 +258,8 @@
 	// list again mustn't scroll the page; a change of it, by a key, a click or the app, does)
 	let startSelection = true;
 	$effect(() => {
-		const first = startSelection;
-		startSelection = false;
+		const first = startSelection || noReveal;
+		startSelection = noReveal = false;
 		if (selected === null || first) return;
 		const k = selected;
 		untrack(() => {
@@ -331,8 +334,11 @@
 	onfocus={(e) => {
 		// (focused by a press: the click that follows selects; selecting the first row here could
 		// scroll it into view under the finger, and the click would then miss. Focused by the app,
-		// e.g. a tab shown: no row either, the page stays where it is; the first key selects one)
-		if (!quietFocus && selectedIndex < 0 && e.timeStamp - pressedAt > 1000) move(1);
+		// e.g. a tab shown: selected, so Space or Enter work at once, but the page stays where it is)
+		if (selectedIndex < 0 && e.timeStamp - pressedAt > 1000) {
+			noReveal = quietFocus;
+			move(1);
+		}
 	}}
 	onclick={(e) => {
 		const item = itemAt(e);

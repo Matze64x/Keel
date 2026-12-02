@@ -86,23 +86,24 @@ test('two lists in a view: the keys go to the one with the focus; the first take
 	await expect(rows(page)).toBeFocused();
 });
 
-test('a list shown (the focus put on it) or created anew neither selects a row nor scrolls the page; a key does', async ({ page }) => {
+test('a list shown (the focus put on it) selects its first row on screen without scrolling the page; one created anew doesn’t scroll either', async ({ page }) => {
 	// a short screen: the list starts below the fold (as on a phone)
 	await page.setViewportSize({ width: 390, height: 500 });
 	const scrolled = () => page.evaluate(() => window.scrollY);
 	// (clicked in the page: Playwright's check() would scroll the box, below the fold here, into view)
 	const toggle = (label: string) => page.getByLabel(label).evaluate((box) => (box as HTMLInputElement).click());
-	// the view shown again: the list takes the focus, quietly
+	// the view shown again: the list takes the focus and selects its first row (Space or Enter act on
+	// it at once), without scrolling to it
 	await toggle('Lists active');
 	await page.evaluate(() => window.scrollTo(0, 0));
 	await toggle('Lists active');
 	await expect(rows(page)).toBeFocused();
+	await expect(rows(page).getByRole('option', { selected: true })).toHaveAttribute('aria-posinset', '1');
 	await page.waitForTimeout(300);
 	expect(await scrolled()).toBe(0);
-	await expect(rows(page).getByRole('option', { selected: true })).toHaveCount(0);
-	// a key selects (the first row on screen)
+	// a key moves on, and shows the row
 	await page.keyboard.press('j');
-	await expect(rows(page).getByRole('option', { selected: true })).toHaveCount(1);
+	await expect(rows(page).getByRole('option', { selected: true })).toHaveAttribute('aria-posinset', '2');
 	// created anew with that selection (a tab rendering its list only while shown): no scrolling
 	await toggle('Rows shown');
 	await page.evaluate(() => window.scrollTo(0, 0));
