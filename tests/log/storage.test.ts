@@ -8,7 +8,7 @@ import { Log } from 'keel/log';
 import { expect, it, vi } from 'vitest';
 
 /** The keys the apps store their log under */
-const KEYS = { Discipline: 'discipline-log-v1', CashGuard: 'cashguard-log-v1', Cogito: 'cogito-log-v1', Clavile: 'clavile-log-v1' };
+const KEYS = { Discipline: 'discipline-log-v1', CashGuard: 'cashguard-log-v1', Cogito: 'cogito-log-v1', Clavile: 'clavile-log-v1', Cartula: 'cartula-log-v1' };
 
 const STORED = {
 	entries: [

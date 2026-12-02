@@ -1,5 +1,5 @@
 //! The apps' configurations as they are on users' devices and on the wire (pinned by Keel's golden
-//! tests against the apps' own builds from before Keel). Not for use in place of the app's own
+//! tests against the apps' own builds from before Keel; Cartula, begun on Keel, by its literal values). Not for use in place of the app's own
 //! `KEEL`: each app writes its values literally, and asserts them in a test against these, so a typo
 //! in either fails (`assert_eq!(KEEL, keel::known::DISCIPLINE)`): a wrong value loses a portable
 //! copy's data, the discovery by or pairing with PCs on older builds.
@@ -63,5 +63,20 @@ pub const CLAVILE: Config = Config {
         tls_name: "clavile",
         pair_hash_prefix: "clavile-pair-v2",
         thread_name: "clavile-sync",
+    },
+};
+
+/// Cartula (begun on Keel: no build from before it)
+pub const CARTULA: Config = Config {
+    desktop: crate::desktop::Config { portable_dir: "Cartula-data" },
+    sync: crate::sync::Config {
+        default_port: 47780,
+        code_prefix: "CA1",
+        channel_label: "cartula",
+        service_type: "_cartula._tcp.local.",
+        mdns_host_prefix: "cartula-",
+        tls_name: "cartula",
+        pair_hash_prefix: "cartula-pair-v2",
+        thread_name: "cartula-sync",
     },
 };

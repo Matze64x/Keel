@@ -195,3 +195,32 @@ fn the_known_configs_are_the_pinned_ones() {
         assert!(rustls::pki_types::ServerName::try_from(config.tls_name).is_ok(), "{app}");
     }
 }
+
+/// Cartula, begun on Keel (no build from before it to pin against): its literal values, its names in
+/// the same pattern, and nothing it shares with the other apps (port, QR prefix or any name).
+#[test]
+fn cartula_is_pinned_and_apart_from_the_other_apps() {
+    let c = keel::known::CARTULA;
+    assert_eq!(c.desktop.portable_dir, "Cartula-data");
+    assert_eq!(
+        c.sync,
+        Config {
+            default_port: 47780,
+            code_prefix: "CA1",
+            channel_label: "cartula",
+            service_type: "_cartula._tcp.local.",
+            mdns_host_prefix: "cartula-",
+            tls_name: "cartula",
+            pair_hash_prefix: "cartula-pair-v2",
+            thread_name: "cartula-sync",
+        }
+    );
+    assert!(rustls::pki_types::ServerName::try_from(c.sync.tls_name).is_ok());
+    let names = |c: &Config| [c.code_prefix, c.channel_label, c.service_type, c.mdns_host_prefix, c.tls_name, c.pair_hash_prefix, c.thread_name];
+    for (app, other) in APPS {
+        assert_ne!(c.sync.default_port, other.default_port, "{app}");
+        for (mine, theirs) in names(&c.sync).into_iter().zip(names(&other)) {
+            assert_ne!(mine, theirs, "{app}");
+        }
+    }
+}

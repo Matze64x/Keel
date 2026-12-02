@@ -19,9 +19,11 @@ export const APP_NAMES = {
 	CashGuard: { appName: 'CashGuard', codePrefix: 'CG1', channelLabel: 'cashguard', storageKey: 'cashguard-sync-v1', lockName: 'cashguard-sync', lastSyncedKey: 'cashguard-last-synced-v1' },
 	Cogito: { appName: 'Cogito', codePrefix: 'CO1', channelLabel: 'cogito', storageKey: 'cogito-sync-v1', lockName: 'cogito-sync', lastSyncedKey: 'cogito-last-synced-v1' },
 	Clavile: { appName: 'Clavile', codePrefix: 'CL1', channelLabel: 'clavile', storageKey: 'clavile-sync-v1', lockName: 'clavile-sync', lastSyncedKey: 'clavile-last-synced-v1' },
+	// (begun on Keel: its names as it passes them)
+	Cartula: { appName: 'Cartula', codePrefix: 'CA1', channelLabel: 'cartula', storageKey: 'cartula-sync-v1', lockName: 'cartula-sync', lastSyncedKey: 'cartula-last-synced-v1' },
 } as const satisfies Record<string, SyncNames>;
 /** Their format versions (`hello.format`) */
-const VERSIONS = { Discipline: 3, CashGuard: 'cgt_0.6.0', Cogito: 4, Clavile: 1 } as const;
+const VERSIONS = { Discipline: 3, CashGuard: 'cgt_0.6.0', Cogito: 4, Clavile: 1, Cartula: 1 } as const;
 
 const PC_ID = '00000000000000aa';
 const PHONE_ID = '0123456789abcdef';
