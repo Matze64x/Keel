@@ -19,4 +19,6 @@ const target = document.getElementById('app')!;
 if (layout === 'single' || layout === 'records') mount(WorkspaceDemo, { target, props: { layout } });
 // `?sync`: the sync demo (keel/sync); loaded only then (it starts its workspace and sync)
 else if (params.has('sync')) void import('./SyncDemo.svelte').then(({ default: SyncDemo }) => mount(SyncDemo, { target }));
+// `?binary`: binary files (keel/desktop), as a MIDI export and import
+else if (params.has('binary')) void import('./BinaryDemo.svelte').then(({ default: BinaryDemo }) => mount(BinaryDemo, { target }));
 else mount(App, { target });

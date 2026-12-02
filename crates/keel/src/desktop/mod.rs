@@ -1,5 +1,6 @@
 //! The desktop app's shell: one instance at a time, the file commands keel/desktop invokes
-//! (`read_file`, `write_file`, `file_exists`, `data_location`), Tauri's dialog plugin, the data
+//! (`read_file`, `write_file`, `read_file_bytes`, `write_file_bytes`, `file_exists`,
+//! `data_location`), Tauri's dialog plugin, the data
 //! folder (portable mode), the main window, and the log (tauri-plugin-log: the newest records in
 //! memory for keel/log, command `keel_log`; debug builds also print them).
 //!

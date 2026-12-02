@@ -3,18 +3,19 @@
  * Only call these when `isDesktop` is true; the Tauri modules are loaded on demand, so the browser
  * build doesn't need them.
  *
- * The app's Rust side provides the commands `read_file`, `write_file` (atomic), `file_exists` and
- * `data_location` (the apps' `src-tauri/src/files.rs`), and the dialog plugin.
+ * The Rust side (the keel crate, `keel::generate_handler!`) provides the commands `read_file` and
+ * `write_file` (text, atomic), `read_file_bytes` and `write_file_bytes` (raw bytes, atomic: the path
+ * in a percent-encoded `path` header), `file_exists` and `data_location`, and the dialog plugin.
  */
 import { errorMessage } from '../ui/errors';
 
 /** The desktop app (Tauri) */
 export const isDesktop = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-async function invoke<T>(command: string, args: Record<string, unknown>): Promise<T> {
+async function invoke<T>(command: string, args: Record<string, unknown> | Uint8Array, options?: { headers: Record<string, string> }): Promise<T> {
 	const { invoke } = await import('@tauri-apps/api/core');
 	try {
-		return await invoke<T>(command, args);
+		return await invoke<T>(command, args, options);
 	} catch (e) {
 		throw new Error(errorMessage(e));
 	}
@@ -23,24 +24,33 @@ async function invoke<T>(command: string, args: Record<string, unknown>): Promis
 export interface DesktopFilesOptions {
 	/** The file type in the dialogs' filter, and in the workspace's dialog titles, e.g. 'Discipline file' */
 	readonly fileTypeName: string;
-	/** The extension the app's files have (without the dot); default 'json' */
+	/** The extension the app's files have (without the dot); default 'json'. Ignored when `extensions` is given. */
 	readonly extension?: string;
-	/** The name a new backup file is suggested under (in the Documents folder), e.g. 'discipline-backup.json' */
-	readonly backupFileName: string;
+	/**
+	 * Several extensions (without the dot), e.g. ['mid', 'midi']: the dialogs show files with any of
+	 * them, and a name saved without one gets the first.
+	 */
+	readonly extensions?: readonly string[];
+	/** The name a new backup file is suggested under (in the Documents folder), e.g. 'discipline-backup.json'; none: no backup (see `suggestedBackupPath`) */
+	readonly backupFileName?: string;
 }
 
 /** The app's own files in the desktop app's dialogs: choosing one to read, where to save one, and where to suggest the backup. */
 export class DesktopFiles {
 	readonly fileTypeName: string;
+	/** The first of `extensions`: the one a name saved without any of them gets */
 	readonly extension: string;
-	readonly backupFileName: string;
+	readonly extensions: readonly string[];
+	readonly backupFileName: string | undefined;
 	readonly #filters: { name: string; extensions: string[] }[];
 
-	constructor({ fileTypeName, extension = 'json', backupFileName }: DesktopFilesOptions) {
+	constructor({ fileTypeName, extension = 'json', extensions = [extension], backupFileName }: DesktopFilesOptions) {
+		if (extensions.length === 0) throw new Error('DesktopFiles: no extension given');
 		this.fileTypeName = fileTypeName;
-		this.extension = extension;
+		this.extensions = [...extensions];
+		this.extension = extensions[0]!;
 		this.backupFileName = backupFileName;
-		this.#filters = [{ name: fileTypeName, extensions: [extension] }];
+		this.#filters = [{ name: fileTypeName, extensions: [...extensions] }];
 	}
 
 	/** Lets the user pick an existing file of the app. Returns its path, or null if canceled. */
@@ -53,10 +63,9 @@ export class DesktopFiles {
 	async chooseFileToSave(title: string, defaultPath: string): Promise<string | null> {
 		const { ask, save } = await import('@tauri-apps/plugin-dialog');
 		const chosen = await save({ title, filters: this.#filters, defaultPath });
-		const suffix = `.${this.extension}`;
-		if (!chosen || chosen.toLowerCase().endsWith(suffix.toLowerCase())) return chosen;
+		if (!chosen || this.extensions.some((extension) => chosen.toLowerCase().endsWith(`.${extension.toLowerCase()}`))) return chosen;
 		// the extension is added after the dialog's own "replace?" question, so ask again for that name
-		const path = `${chosen}${suffix}`;
+		const path = `${chosen}.${this.extension}`;
 		if (await fileExists(path)) {
 			if (!(await ask(`${fileNameOf(path)} already exists. Replace it?`, { title, kind: 'warning' }))) return null;
 		}
@@ -66,6 +75,7 @@ export class DesktopFiles {
 	/** Where a new backup file is suggested: in the Documents folder (a bare name would mean the folder the app was started from) */
 	async suggestedBackupPath(): Promise<string> {
 		const name = this.backupFileName;
+		if (name === undefined) throw new Error(`DesktopFiles (${this.fileTypeName}): no backupFileName given, so there's no backup to suggest a path for`);
 		try {
 			const { documentDir, join } = await import('@tauri-apps/api/path');
 			return await join(await documentDir(), name);
@@ -82,6 +92,24 @@ export function readFile(path: string): Promise<string> {
 /** Writes atomically: the file has either its old content or all of the new one, never a part. */
 export async function writeFile(path: string, contents: string): Promise<void> {
 	await invoke('write_file', { path, contents });
+}
+
+/** The file's bytes, unchanged (e.g. a MIDI file) */
+export async function readFileBytes(path: string): Promise<Uint8Array> {
+	// an ArrayBuffer (a raw response); a number array if Tauri fell back to postMessage
+	const bytes = await invoke<ArrayBuffer | number[]>('read_file_bytes', { path });
+	return new Uint8Array(bytes);
+}
+
+/**
+ * Writes the bytes unchanged, atomically like `writeFile`. They go as the request's raw body (not
+ * a JSON array of numbers), the path in a header: percent-encoded, as a header holds ASCII only.
+ */
+export async function writeFileBytes(path: string, bytes: Uint8Array): Promise<void> {
+	// (bytes in shared memory: copied, since fetch refuses them and Tauri would then send every later
+	// call the slower way for the rest of the session)
+	const body = bytes.buffer instanceof ArrayBuffer ? bytes : new Uint8Array(bytes);
+	await invoke('write_file_bytes', body, { headers: { path: encodeURIComponent(path) } });
 }
 
 export function fileExists(path: string): Promise<boolean> {

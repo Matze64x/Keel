@@ -184,31 +184,46 @@ The app defines the colors, light and dark: `--bg`, `--surface`, `--text`, `--mu
 
 ### `keel/desktop`: files in the desktop app and the browser
 
-The TypeScript half of the desktop app's files; the Rust half (commands `read_file`, `write_file`
-(atomic), `file_exists`, `data_location`, and Tauri's dialog plugin) is the Rust crate's
-`keel::desktop` (below). The Tauri
+The TypeScript half of the desktop app's files, text and binary (e.g. MIDI); the Rust half
+(commands `read_file`, `write_file`, `read_file_bytes`, `write_file_bytes` (writes atomic),
+`file_exists`, `data_location`, and Tauri's dialog plugin) is the Rust crate's `keel::desktop`
+(below). The Tauri
 modules (`@tauri-apps/api`, `@tauri-apps/plugin-dialog`, which the app has) are loaded on demand,
 only in the desktop app.
 
 ```ts
-import { DesktopFiles, dataLocation, fileNameOf, isDesktop, onWindowClose, readFile, requestPersistentStorage, saveFile, writeFile } from 'keel/desktop';
+import { DesktopFiles, dataLocation, fileNameOf, isDesktop, onWindowClose, readFile, readFileBytes, requestPersistentStorage, saveFile, writeFile, writeFileBytes } from 'keel/desktop';
 
 // the app's files in the dialogs, e.g. in its lib/desktop.ts
 export const files = new DesktopFiles({ fileTypeName: 'Discipline file', backupFileName: 'discipline-backup.json' });
 const path = await files.chooseFileToSave('Back up to', settings.backupPath ?? (await files.suggestedBackupPath()));
+
+// a binary file type: several extensions, no backup
+const midiFiles = new DesktopFiles({ fileTypeName: 'MIDI file', extensions: ['mid', 'midi'] });
+if (isDesktop) {
+	const path = await midiFiles.chooseFileToSave('Export a MIDI file', 'song.mid');
+	if (path) await writeFileBytes(path, bytes);
+} else await saveFile(bytes, 'song.mid', 'audio/midi');
 ```
 
-- `DesktopFiles({ fileTypeName, backupFileName, extension? })` (extension default `json`):
-  `chooseExistingFile(title)`, `chooseFileToSave(title, defaultPath)` (adds the extension to a name
-  typed without it, and then asks "<name> already exists. Replace it?" itself), and
-  `suggestedBackupPath()` (in the Documents folder: a bare name would mean the folder the app was
-  started from).
-- `isDesktop`, `readFile(path)`, `writeFile(path, text)`, `fileExists(path)`, `dataLocation()`
-  (`{ path, portable }`), `onWindowClose(beforeClose)` (waits for it at most 5 s, then closes),
-  `fileNameOf(path)`. Failures are `Error`s with Tauri's message.
-- Browser: `saveFile(text, fileName, type?)` hands a file to the user: the share sheet on touch
-  screens ("Save to Files" on iOS), else a download; false if the share sheet was canceled. Call it
-  right from the click (no await before it). `requestPersistentStorage()` asks the browser not to
+- `DesktopFiles({ fileTypeName, backupFileName?, extension?, extensions? })` (extension default
+  `json`; `extensions`, e.g. `['mid', 'midi']`, instead of it for several): `chooseExistingFile(title)`
+  and `chooseFileToSave(title, defaultPath)` (both dialogs filter by all the extensions; a name
+  saved with none of them gets the first, and then it asks "<name> already exists. Replace it?"
+  itself), and `suggestedBackupPath()` (in the Documents folder: a bare name would mean the folder
+  the app was started from; throws if no `backupFileName` was given).
+- `isDesktop`, `readFile(path)`, `writeFile(path, text)`, `readFileBytes(path)` (a `Uint8Array`),
+  `writeFileBytes(path, bytes)`, `fileExists(path)`, `dataLocation()` (`{ path, portable }`),
+  `onWindowClose(beforeClose)` (waits for it at most 5 s, then closes), `fileNameOf(path)`. Writes
+  are atomic (the file has the old content or all of the new). Bytes pass as raw IPC bodies and
+  responses (not JSON number arrays), the path of `writeFileBytes` percent-encoded in a header.
+  Failures are `Error`s with Tauri's message.
+- Browser: `saveFile(contents, fileName, type?)` hands a file to the user: the share sheet on touch
+  screens ("Save to Files" on iOS), else a download; false if the share sheet was canceled.
+  `contents` is text or, unchanged, a `Uint8Array` or `Blob` (`type` default `application/json`;
+  if the share sheet refuses it, text goes as `text/plain`, bytes as `application/octet-stream`;
+  Chrome on Android shares neither for e.g. `.mid`, so there it's a download).
+  Call it right from the click (no await before it). `requestPersistentStorage()` asks the browser not to
   evict the data.
 
 ### `keel/workspace`: the app's data in the browser storage
@@ -501,7 +516,8 @@ Error lines in there too.
 ### Rust crate `keel`: the desktop shell and sync's Rust side
 
 `crates/keel`: the Tauri desktop app's shell (feature `desktop`: one instance at a time, the file
-commands, the portable folder, the main window, the log: tauri-plugin-log with Keel's in-memory
+commands `read_file`, `write_file`, `read_file_bytes`, `write_file_bytes`, `file_exists`,
+`data_location`, the portable folder, the main window, the log: tauri-plugin-log with Keel's in-memory
 lines for keel/log, command `keel_log`, and stdout in a debug build), the Rust side of keel/sync (feature `sync`, which
 includes `desktop`: phones over WebRTC with str0m as an ICE-lite endpoint, other PCs over TLS 1.3 with
 pinned certificates and mDNS, pairing both, `sync.json`), and the desktop app's updates (feature
