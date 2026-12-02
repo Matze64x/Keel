@@ -88,15 +88,15 @@ const onTop = (locator: import('@playwright/test').Locator) =>
 		return hit !== null && element.contains(hit);
 	});
 
-test('notices show above an open dialog and take clicks there; a dialog opened later doesn’t cover them', async ({ page }) => {
+test('notices raised while a dialog is open show above it and take clicks there; older ones wait outside', async ({ page }) => {
 	await page.keyboard.press('i');
 	const info = page.getByRole('status');
 	await expect(info).toHaveText(/Info 1/);
-	// a dialog opened while a notice shows
+	// a dialog opened while a notice shows: that one stays outside
 	await page.keyboard.press('n');
 	const dialog = page.getByRole('dialog', { name: 'New thing' });
 	await expect(dialog).toBeVisible();
-	await expect.poll(() => onTop(info)).toBe(true);
+	expect(await dialog.getByText('Info 1').count()).toBe(0);
 	// a notice raised while the dialog is open
 	await dialog.getByRole('button', { name: 'Fail here' }).click();
 	const error = page.getByRole('alert');
@@ -128,11 +128,12 @@ test('notices show above an open dialog and take clicks there; a dialog opened l
 	expect(await page.locator('dialog .notices').count()).toBe(0);
 });
 
-test('notices go into the dialog opened last (not the last one in the page), and leave no copy behind', async ({ page }) => {
+test('the notices’ place moves into the dialog opened last (not the last one in the page), and leaves no copy behind', async ({ page }) => {
 	await page.keyboard.press('g');
 	await page.keyboard.press('e');
 	const error = page.getByRole('alert');
 	await expect(error).toBeVisible();
+	// (the error came before the dialogs: it stays outside, behind them, and shows again after)
 	// two native dialogs: the one opened second (on top) comes first in the page
 	await page.evaluate(() => {
 		const make = (label: string) => {
@@ -148,27 +149,46 @@ test('notices go into the dialog opened last (not the last one in the page), and
 		later.showModal();
 		earlier.showModal();
 	});
-	await expect.poll(() => onTop(error)).toBe(true);
 	expect(await page.locator('dialog[aria-label="Opened second"] .notices').count()).toBe(1);
+	expect(await page.locator('dialog').getByRole('alert').count()).toBe(0);
 	// the top one closes: into the one below
 	await page.evaluate(() => (document.querySelector('dialog[aria-label="Opened second"]') as HTMLDialogElement).close());
-	await expect.poll(() => onTop(error)).toBe(true);
 	expect(await page.locator('dialog[aria-label="Opened first"] .notices').count()).toBe(1);
 	await page.evaluate(() => (document.querySelector('dialog[aria-label="Opened first"]') as HTMLDialogElement).remove());
 	await expect.poll(() => onTop(error)).toBe(true);
-	expect(await page.locator('.notices').count()).toBe(1);
+	// (both lists back in their place: the one for the app's own messages, and the one that moves)
+	expect(await page.locator('.notices').count()).toBe(2);
+	expect(await page.locator('dialog .notices').count()).toBe(0);
 });
 
-test('no Undo on a notice while a dialog is open (it would change the data under what’s being edited)', async ({ page }) => {
-	await page.keyboard.press('u');
-	const undo = page.getByRole('status').filter({ hasText: 'Deleted' }).getByRole('button', { name: /^Undo/ });
-	await expect(undo).toBeVisible();
+test('Notices: the app’s own messages stay outside a dialog (one that stays until acted on would cover its buttons for good)', async ({ page }) => {
+	const own = page.getByRole('status').filter({ hasText: "An app's own message" });
+	await expect(own).toBeVisible();
 	await page.keyboard.press('n');
-	await expect(page.getByRole('dialog', { name: 'New thing' })).toBeVisible();
-	await expect(page.getByRole('status').filter({ hasText: 'Deleted' })).toBeVisible();
-	await expect(undo).toHaveCount(0);
-	await page.keyboard.press('Escape');
-	await expect(undo).toBeVisible();
+	const dialog = page.getByRole('dialog', { name: 'New thing' });
+	await expect(dialog).toBeVisible();
+	expect(await dialog.locator('.notices').getByText("An app's own message").count()).toBe(0);
+	// the dialog's buttons take clicks
+	await dialog.getByRole('button', { name: 'Save' }).click();
+	await expect(dialog).toHaveCount(0);
+	// back once it's closed
+	await expect.poll(() => onTop(own)).toBe(true);
+});
+
+test('a notice from before a dialog opened stays outside it (e.g. one offering Undo for 30 s would only cover its buttons)', async ({ page }) => {
+	await page.keyboard.press('u');
+	const deleted = page.getByRole('status').filter({ hasText: 'Deleted' });
+	await expect(deleted.getByRole('button', { name: /^Undo/ })).toBeVisible();
+	await page.keyboard.press('n');
+	const dialog = page.getByRole('dialog', { name: 'New thing' });
+	await expect(dialog).toBeVisible();
+	expect(await dialog.locator('.notices').getByText('Deleted').count()).toBe(0);
+	// the dialog's buttons take clicks right away
+	await dialog.getByRole('button', { name: 'Save' }).click();
+	await expect(dialog).toHaveCount(0);
+	// still there, with its Undo, once the dialog is closed
+	await expect(deleted.getByRole('button', { name: /^Undo/ })).toBeVisible();
+	await expect.poll(() => onTop(deleted)).toBe(true);
 });
 
 test('the segmented choice: a radio group, arrow keys choose', async ({ page }) => {
@@ -268,7 +288,7 @@ test('Notices: the app\'s own messages first, Undo with its keys, at the top on 
 	await undo.click();
 	await expect(page.getByText('Undone: 1')).toBeVisible();
 	// at the bottom, or the top
-	const box = async () => (await page.locator('.notices').boundingBox())!;
+	const box = async () => (await page.locator('.notices').first().boundingBox())!;
 	const height = page.viewportSize()!.height;
 	expect((await box()).y).toBeGreaterThan(height / 2);
 	await page.getByLabel('Notices on top').check();
