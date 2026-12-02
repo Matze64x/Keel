@@ -201,7 +201,7 @@ export class Updates {
 	async #startDesktop(): Promise<() => void> {
 		const desktop = await import('./desktop');
 		const status = await desktop.status();
-		log.info('updates', status ? `Desktop release ${status.version}, updates: ${status.mode}` : 'Desktop app without updates');
+		log.info('updates', status ? `Desktop app ${APP_VERSION}, updates: ${status.mode}` : 'Desktop app without updates');
 		if (!status || status.mode === 'development' || status.mode === 'unsupported') return () => {};
 		this.#desktop = desktop;
 		this.release = status.version;
@@ -254,7 +254,8 @@ export class Updates {
 			this.available = found !== null;
 			// (as the web app names its versions; the release's number for a release without it)
 			this.newVersion = found ? (found.display ?? found.version) : null;
-			log.info('updates', found ? `New version found: ${found.version}${found.display ? ` (${found.display})` : ''}` : `Up to date (${this.release ?? APP_VERSION})`);
+			// (the window logs the check, by the versions' names; the Rust side downloading and installing)
+			log.info('updates', found ? `New version found: ${found.display ?? found.version}` : `Up to date (${APP_VERSION})`);
 			this.checked = Date.now();
 			if (found && !this.manual && this.#options.isAutomatic()) void this.#prepare(desktop);
 		} catch (e) {
@@ -271,11 +272,8 @@ export class Updates {
 	#prepare(desktop: typeof Desktop): Promise<void> {
 		this.#preparing ??= (async () => {
 			try {
-				log.info('updates', 'Downloading the new version');
 				await desktop.download();
-				const onExit = this.#options.isAutomatic();
-				await desktop.installOnExit(onExit);
-				log.info('updates', `Downloaded${onExit ? ': installs when the app exits' : ''}`);
+				await desktop.installOnExit(this.#options.isAutomatic());
 			} catch (e) {
 				this.failure = errorText(e);
 				log.warn('updates', `Download failed: ${this.failure}`);
@@ -337,7 +335,6 @@ export class Updates {
 			// (the app restarts: a change being saved must be done)
 			await this.#settled();
 			await this.#preparing;
-			log.info('updates', `Installing ${this.newVersion ?? 'the new version'} (the app restarts)`);
 			// (the log's lines so far are kept; a storage that doesn't answer never holds up the update)
 			await log.flushWithin(LOG_FLUSH_MS);
 			await desktop.install();

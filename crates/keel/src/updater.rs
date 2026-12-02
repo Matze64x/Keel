@@ -269,7 +269,8 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let state = app.state::<UpdaterState>();
     match config_problem(app.config().plugins.0.get("updater"), !cfg!(debug_assertions)) {
         Some(problem) => {
-            log::warn!("updates are off: {problem}");
+            // (the window logs it, see keel/updates)
+        log::debug!("updates are off: {problem}");
             let _ = state.problem.set(problem);
         }
         None => app.plugin(tauri_plugin_updater::Builder::new().build())?,
@@ -309,6 +310,15 @@ fn state<R: Runtime>(app: &AppHandle<R>) -> Result<tauri::State<'_, UpdaterState
     }
 }
 
+/// The update's name in the log: its `display_version` (the commit's day and hash, as the web app's
+/// version) with the release's number, or the number alone
+fn name_of(update: &Update) -> String {
+    match update.raw_json.get("display_version").and_then(|name| name.as_str()).filter(|name| is_release_name(name)) {
+        Some(name) => format!("{name} ({})", update.version),
+        None => update.version.clone(),
+    }
+}
+
 fn page_of<R: Runtime>(app: &AppHandle<R>, update: &Update) -> Option<String> {
     let page = update.raw_json.get("page")?.as_str()?;
     is_release_page(page, app.config().plugins.0.get("updater")).then(|| page.to_string())
@@ -325,8 +335,9 @@ pub async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<Option<Found>, Stri
     let os_target = target(Os::CURRENT, std::env::consts::ARCH).ok_or("Updates aren’t available on this system.")?;
     state(app)?;
     let fail = |e: tauri_plugin_updater::Error| {
+        // (the window logs the check, by the versions' names)
         let message = format!("Can’t check for updates: {e}");
-        log::warn!("{message}");
+        log::debug!("{message}");
         message
     };
     let updater = app.updater_builder().target(os_target).build().map_err(fail)?;
@@ -334,11 +345,11 @@ pub async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<Option<Found>, Stri
     let state = state(app)?;
     let mut pending = state.lock();
     let Some(update) = update else {
-        log::info!("update check: up to date ({})", app.package_info().version);
+        log::debug!("update check: up to date ({})", app.package_info().version);
         *pending = Pending::default();
         return Ok(None);
     };
-    log::info!("update check: {} found (this is {})", update.version, app.package_info().version);
+    log::debug!("update check: {} found (this is {})", update.version, app.package_info().version);
     let found = Found {
         version: update.version.clone(),
         display: update.raw_json.get("display_version").and_then(|name| name.as_str()).filter(|name| is_release_name(name)).map(str::to_string),
@@ -364,13 +375,13 @@ pub async fn download<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         }
         pending.update.clone().ok_or("No update to download: check first.")?
     };
-    log::info!("downloading {}", update.version);
+    log::info!("downloading {}", name_of(&update));
     let package = update.download(|_, _| {}, || {}).await.map_err(|e| {
         let message = format!("Can’t download the update: {e}");
         log::warn!("{message}");
         message
     })?;
-    log::info!("downloaded {} ({} bytes, signature verified)", update.version, package.len());
+    log::info!("downloaded {} ({} bytes, signature verified)", name_of(&update), package.len());
     let state = state(app)?;
     let mut pending = state.lock();
     // (still the update the last check found)
@@ -454,7 +465,7 @@ pub fn run_linux_installer(script: &[u8], dir: &Path, timeout: Duration) -> Resu
 /// installer starts it; Linux: here). Without it (the app is exiting), the next start is the new
 /// version. On Windows this ends the process.
 pub fn install_package<R: Runtime>(app: &AppHandle<R>, update: Update, package: &[u8], restart: bool) -> Result<(), String> {
-    log::info!("installing {}{}", update.version, if restart { " and restarting" } else { " (the app is exiting)" });
+    log::info!("installing {}{}", name_of(&update), if restart { " and restarting" } else { " (the app is exiting)" });
     let result = install_os_package(app, update, package, restart);
     match &result {
         Ok(()) => log::info!("installed"),

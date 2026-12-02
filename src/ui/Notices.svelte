@@ -35,16 +35,17 @@
 	const shownInDialog = $derived(inDialog ? notices.list.filter(forDialog) : []);
 	const shownOutside = $derived(inDialog ? notices.list.filter((n) => !forDialog(n)) : notices.list);
 
-	// A modal <dialog> sits in the browser's top layer, above anything a z-index can lift, and makes
-	// the rest of the page inert (a popover shown above it stays inert too). So while one is open,
-	// the `notices` raised while it's open (each goes away by itself or has its Dismiss) show in a second list that moves into
-	// the topmost one (still fixed to the screen: shown above it, and their buttons take clicks), and
-	// back to its place when it closes. The app's own messages (the children: e.g. a new version,
-	// which stays until it's acted on) stay outside, behind the dialog until it closes: in it they
-	// could cover its buttons for good. A dialog removed while they're in it
-	// takes them along: they come back at once. (One <Notices> per app: two would each want the top.)
-	// A dialog with a transform, filter or contain (e.g. an open animation) would make them move
-	// with it, relative to the dialog.
+	// While a modal <dialog> is open, the rest of the page is inert and below it (the dialog is in the
+	// browser's top layer; a popover above it would stay inert too). So a second list, holding the
+	// `notices` raised since it opened, moves into the topmost open dialog: fixed to the screen as
+	// ever, shown above the dialog, and its buttons take clicks. Each of those goes away by itself or
+	// has its Dismiss. The rest waits outside, behind the dialog, until it closes: older notices,
+	// those offering Undo (not offered in a dialog: it would change the data under what's being
+	// edited), and the app's own messages (the children, e.g. a new version, which stays until acted
+	// on). In the dialog they could cover its buttons for good.
+	// Notes: a dialog removed while the list is in it takes it along; it comes back at once. One
+	// <Notices> per app (two would each want the top). A dialog with a transform, filter or contain
+	// (e.g. an open animation) would make the list move with it.
 	$effect(() => {
 		const box = element;
 		if (!box) return;

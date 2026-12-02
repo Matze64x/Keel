@@ -150,6 +150,10 @@ for (const mode of ['portable', 'other'] as const) {
 		await expect(updateNotice(page)).toHaveCount(0);
 		await page.getByRole('button', { name: 'Download' }).click();
 		await expect.poll(() => calls(page)).toEqual(['updater_status', 'updater_check', 'updater_open_page']);
+		// the log too, by the name, once (the Rust side doesn't log the check again)
+		const text = await page.evaluate(() => (window as never as { __keelLog: { text(): Promise<string> } }).__keelLog.text());
+		expect(text).toContain('New version found: 2026-12-01 abc1234');
+		expect(text).not.toContain('2026.1201.8');
 	});
 }
 
