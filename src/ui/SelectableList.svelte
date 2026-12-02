@@ -70,9 +70,20 @@
 	const selectedIndex = $derived(items.findIndex((item) => key(item) === selected));
 	const domId = (k: K) => `${prefix}-${k}`;
 
-	/** Focuses the list without scrolling; after a dialog is gone, since closing one returns the focus */
+	/** A focus by the app (the list shown, a dialog gone): it selects nothing, so nothing scrolls */
+	let quietFocus = false;
+
+	/** Focuses the list without scrolling and without selecting a row (a key does that); after a
+	 * dialog is gone, since closing one returns the focus */
 	export function focus(): void {
-		void tick().then(() => element?.focus({ preventScroll: true }));
+		void tick().then(() => {
+			quietFocus = true;
+			try {
+				element?.focus({ preventScroll: true });
+			} finally {
+				quietFocus = false;
+			}
+		});
 	}
 
 	// svelte-ignore state_referenced_locally
@@ -240,8 +251,13 @@
 	// keep the selection visible (not with `scrollIntoView`, which ignores the sticky header and in
 	// WebKit sometimes scrolled far past a row that was already visible): first by where the row
 	// should be, then, once it's rendered, by where it is
+	// (not for the selection the list starts with, e.g. kept while a tab's list was gone: showing the
+	// list again mustn't scroll the page; a change of it, by a key, a click or the app, does)
+	let startSelection = true;
 	$effect(() => {
-		if (selected === null) return;
+		const first = startSelection;
+		startSelection = false;
+		if (selected === null || first) return;
 		const k = selected;
 		untrack(() => {
 			const index = selectedIndex;
@@ -314,8 +330,9 @@
 	}}
 	onfocus={(e) => {
 		// (focused by a press: the click that follows selects; selecting the first row here could
-		// scroll it into view under the finger, and the click would then miss)
-		if (selectedIndex < 0 && e.timeStamp - pressedAt > 1000) move(1);
+		// scroll it into view under the finger, and the click would then miss. Focused by the app,
+		// e.g. a tab shown: no row either, the page stays where it is; the first key selects one)
+		if (!quietFocus && selectedIndex < 0 && e.timeStamp - pressedAt > 1000) move(1);
 	}}
 	onclick={(e) => {
 		const item = itemAt(e);

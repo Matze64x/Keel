@@ -19,6 +19,8 @@
 	let active = $state(true);
 	let showSelection = $state(true);
 	let selectionBar = $state(true);
+	/** Whether the long list exists at all (an app's tab that renders its list only while shown) */
+	let rowsShown = $state(true);
 </script>
 
 <section>
@@ -27,14 +29,17 @@
 	<label><input type="checkbox" bind:checked={active} /> Lists active</label>
 	<label><input type="checkbox" bind:checked={showSelection} /> Show the fruit selection</label>
 	<label><input type="checkbox" bind:checked={selectionBar} /> Selection bar</label>
+	<label><input type="checkbox" bind:checked={rowsShown} /> Rows shown</label>
 	<SelectableList items={few} key={(r) => r.id} bind:selected={selectedFew} label="Fruit" {active} {showSelection} cards shared="other" group="Fruit" itemName="fruit" open="double-click" onopen={(r) => (opened = r.name)}>
 		{#snippet row(r)}<span class="row">{r.name}</span>{/snippet}
 		{#snippet empty()}<p>No fruit.</p>{/snippet}
 	</SelectableList>
-	<SelectableList items={many} key={(r) => r.id} bind:selected={selectedMany} label="Rows" {active} {selectionBar} shared="first" group="Rows" itemName="row" onopen={(r) => (opened = r.name)}>
-		{#snippet row(r)}<span class="row">{r.name}</span>{/snippet}
-		{#snippet empty()}<p>No rows.</p>{/snippet}
-	</SelectableList>
+	{#if rowsShown}
+		<SelectableList items={many} key={(r) => r.id} bind:selected={selectedMany} label="Rows" {active} {selectionBar} shared="first" group="Rows" itemName="row" onopen={(r) => (opened = r.name)}>
+			{#snippet row(r)}<span class="row">{r.name}</span>{/snippet}
+			{#snippet empty()}<p>No rows.</p>{/snippet}
+		</SelectableList>
+	{/if}
 </section>
 
 <style>
