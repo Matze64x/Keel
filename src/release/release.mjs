@@ -12,6 +12,9 @@
 //   keel-release manifest <version> <name> <repo> <installer.sh> <setup.exe>
 //                                            prints latest.json for the release (Tauri's updater's
 //                                            static format; reads each file's .sig next to it)
+//   keel-release tauri-versions              fails if an installed @tauri-apps/* package's major.minor
+//                                            differs from its Rust crate's (package-lock.json against
+//                                            src-tauri/Cargo.lock): `tauri build` refuses that
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -124,6 +127,37 @@ export function manifest({ version, name, repo, notes, date, installer, setup })
 	};
 }
 
+/**
+ * The @tauri-apps/* npm packages whose major.minor differs from their Rust crate's, as `tauri build`
+ * checks them ("Found version mismatched Tauri packages"): `@tauri-apps/api` against `tauri`,
+ * `@tauri-apps/plugin-<x>` against `tauri-plugin-<x>`. A fresh `npm install` takes a new minor
+ * through `^` while Cargo.lock stays, and only the release's build would notice.
+ * @param {string} packageLock package-lock.json's text
+ * @param {string} cargoLock Cargo.lock's text
+ * @returns {string[]} one line per mismatch, e.g. "@tauri-apps/api 2.13.0 : tauri 2.12.7"
+ */
+export function tauriMismatches(packageLock, cargoLock) {
+	/** @type {Map<string, string[]>} */
+	const crates = new Map();
+	for (const [, name, version] of cargoLock.matchAll(/^\[\[package\]\]\s*\nname = "([^"]+)"\s*\nversion = "([^"]+)"/gm)) {
+		crates.set(/** @type {string} */ (name), [...(crates.get(/** @type {string} */ (name)) ?? []), /** @type {string} */ (version)]);
+	}
+	/** @param {string} version */
+	const minor = (version) => version.split('.').slice(0, 2).join('.');
+	const mismatches = [];
+	const packages = JSON.parse(packageLock).packages ?? {};
+	for (const [path, entry] of Object.entries(packages)) {
+		const npm = /^node_modules\/(@tauri-apps\/(api|plugin-[a-z0-9-]+))$/.exec(path);
+		if (!npm) continue;
+		const crate = npm[2] === 'api' ? 'tauri' : `tauri-${npm[2]}`;
+		const version = /** @type {{ version: string }} */ (entry).version;
+		for (const crateVersion of crates.get(crate) ?? []) {
+			if (minor(crateVersion) !== minor(version)) mismatches.push(`${npm[1]} ${version} : ${crate} ${crateVersion}`);
+		}
+	}
+	return mismatches;
+}
+
 /** @param {string[]} argv */
 function main([command, ...args]) {
 	const env = process.env;
@@ -149,8 +183,15 @@ function main([command, ...args]) {
 		const file = (path) => ({ name: basename(path), signature: readFileSync(`${path}.sig`, 'utf8') });
 		const notes = `Desktop release ${version}, built from ${env['GITHUB_SHA']?.slice(0, 7) ?? 'unknown'}.`;
 		console.log(JSON.stringify(manifest({ version, name, repo, notes, date: new Date(), installer: file(installer), setup: file(setup) }), null, 2));
+	} else if (command === 'tauri-versions') {
+		const mismatches = tauriMismatches(readFileSync('package-lock.json', 'utf8'), readFileSync('src-tauri/Cargo.lock', 'utf8'));
+		if (mismatches.length) {
+			throw new Error(
+				`keel-release: npm packages and Rust crates of Tauri differ in major.minor, which \`tauri build\` refuses:\n  ${mismatches.join('\n  ')}\nPin the npm package with ~ to the crate's minor, or update the crate (cargo update -p <crate>).`,
+			);
+		}
 	} else {
-		console.error('usage: keel-release version | prepare <version> | newer <version> [<previous>] | name | manifest <version> <name> <owner/repo> <installer.sh> <setup.exe>');
+		console.error('usage: keel-release version | prepare <version> | newer <version> [<previous>] | name | tauri-versions | manifest <version> <name> <owner/repo> <installer.sh> <setup.exe>');
 		process.exit(2);
 	}
 }

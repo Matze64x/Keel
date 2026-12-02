@@ -58,6 +58,8 @@ jobs:
           libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
       # the Rust build embeds the built web app
       - run: npm ci && npm run build
+      # the npm and Rust sides of Tauri on one major.minor, as `tauri build` (only the release runs it) demands
+      - run: npx keel-release tauri-versions
       - run: cargo test
         working-directory: src-tauri
       - run: cargo clippy --all-targets -- -D warnings

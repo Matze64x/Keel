@@ -68,6 +68,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
+      # (fails at once what `tauri build` would refuse after minutes of building)
+      - run: npx keel-release tauri-versions
       - id: version
         run: |
           set -eu

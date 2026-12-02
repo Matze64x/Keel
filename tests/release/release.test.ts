@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { isHigher, isReleaseName, isReleaseVersion, manifest, prepareConfig, releaseVersion } from '../../src/release/release.mjs';
+import { isHigher, isReleaseName, isReleaseVersion, manifest, prepareConfig, releaseVersion, tauriMismatches } from '../../src/release/release.mjs';
 
 const SCRIPT = resolve('src/release/release.mjs');
 
@@ -139,4 +139,40 @@ test('the program, as the workflow runs it', () => {
 	expect(latest.platforms['linux-x86_64-installer']).toEqual({ url: 'https://github.com/Matze64x/Demo/releases/download/v2026.1130.7/Demo-install.sh', signature: 'c2lnLWxpbnV4' });
 
 	expect(() => execFileSync('node', [SCRIPT, 'nothing'], { stdio: 'pipe' })).toThrow();
+});
+
+describe('tauriMismatches', () => {
+	const cargoLock = (tauri: string, dialog: string) =>
+		`version = 4\n\n[[package]]\nname = "serde"\nversion = "1.0.228"\n\n[[package]]\nname = "tauri"\nversion = "${tauri}"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n\n[[package]]\nname = "tauri-plugin-dialog"\nversion = "${dialog}"\n\n[[package]]\nname = "tauri-plugin-log"\nversion = "2.8.0"\n`;
+	const packageLock = (api: string, dialog: string) =>
+		JSON.stringify({
+			lockfileVersion: 3,
+			packages: {
+				'': { name: 'app' },
+				'node_modules/@tauri-apps/api': { version: api },
+				'node_modules/@tauri-apps/plugin-dialog': { version: dialog },
+				// (the CLI has no crate of its own name to compare with)
+				'node_modules/@tauri-apps/cli': { version: '2.14.0' },
+				'node_modules/@tauri-apps/cli-linux-x64-gnu': { version: '2.14.0' },
+			},
+		});
+
+	test('the same major.minor passes, whatever the patch; a crate without an npm package is fine', () => {
+		expect(tauriMismatches(packageLock('2.12.5', '2.8.0'), cargoLock('2.12.7', '2.8.4'))).toEqual([]);
+	});
+
+	test("a new minor on the npm side (a fresh npm install through ^), as Cartula's first release", () => {
+		expect(tauriMismatches(packageLock('2.13.0', '2.9.0'), cargoLock('2.12.7', '2.8.4'))).toEqual(['@tauri-apps/api 2.13.0 : tauri 2.12.7', '@tauri-apps/plugin-dialog 2.9.0 : tauri-plugin-dialog 2.8.4']);
+		expect(tauriMismatches(packageLock('2.12.5', '2.8.4'), cargoLock('3.0.0', '2.8.4'))).toEqual(['@tauri-apps/api 2.12.5 : tauri 3.0.0']);
+	});
+
+	test('the command fails with the mismatches, and passes for matching lock files', () => {
+		const dir = mkdtempSync(join(tmpdir(), 'keel-release-'));
+		mkdirSync(join(dir, 'src-tauri'));
+		writeFileSync(join(dir, 'src-tauri/Cargo.lock'), cargoLock('2.12.7', '2.8.4'));
+		writeFileSync(join(dir, 'package-lock.json'), packageLock('2.12.5', '2.8.4'));
+		execFileSync('node', [SCRIPT, 'tauri-versions'], { cwd: dir, stdio: 'pipe' });
+		writeFileSync(join(dir, 'package-lock.json'), packageLock('2.13.0', '2.8.4'));
+		expect(() => execFileSync('node', [SCRIPT, 'tauri-versions'], { cwd: dir, stdio: 'pipe' })).toThrow(/@tauri-apps\/api 2\.13\.0 : tauri 2\.12\.7/);
+	});
 });
