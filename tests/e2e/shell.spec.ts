@@ -44,9 +44,9 @@ test('the empty state adds the first one; a screen below a tab has ‹ back, and
 	await expect(page.getByText('No things yet.')).toBeVisible();
 	await page.getByRole('button', { name: 'Add a thing' }).click();
 	// the count on the tab
-	await expect(header.getByRole('button', { name: /^Things ?, 1 things$/ })).toBeVisible();
+	await expect(header.getByRole('button', { name: 'Things, 1 things', exact: true })).toBeVisible();
 	// a text badge ('1+')
-	await expect(header.getByRole('button', { name: /^Stats ?, 1\+$/ })).toBeVisible();
+	await expect(header.getByRole('button', { name: 'Stats, 1+', exact: true })).toBeVisible();
 
 	// phones: the tabs on a row of their own, below the name
 	const nav = header.getByRole('navigation', { name: 'Sections' });

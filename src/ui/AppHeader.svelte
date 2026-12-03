@@ -63,9 +63,10 @@
 					type="button"
 					class="tab"
 					aria-current={current === tab.id ? 'page' : undefined}
+					aria-label={tab.badge ? `${tab.label}, ${tab.badge}${tab.badgeLabel ? ` ${tab.badgeLabel}` : ''}` : undefined}
 					title={tab.keys ? displayKeys(tab.keys) : undefined}
 					onclick={() => ontab?.(tab.id)}
-					>{tab.label}{#if tab.badge}<span class="badge" aria-hidden="true">{tab.badge}</span><span class="visually-hidden">, {tab.badge}{tab.badgeLabel ? ` ${tab.badgeLabel}` : ''}</span>{/if}</button
+					>{tab.label}{#if tab.badge}<span class="badge" aria-hidden="true">{tab.badge}</span>{/if}</button
 				>
 			{/each}
 		</nav>
@@ -113,14 +114,6 @@
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
-	}
-	.visually-hidden {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip-path: inset(50%);
-		white-space: nowrap;
 	}
 	nav {
 		grid-area: nav;
