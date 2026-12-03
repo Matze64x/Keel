@@ -47,18 +47,21 @@
 		if (focused instanceof HTMLElement && dialog.contains(focused)) focused.blur();
 	}
 
+	/** What had the focus when the dialog opened: the browser hands it back there on closing */
+	let opener: Element | null = null;
+
 	/**
-	 * On a touch screen, after closing: the browser hands the focus back to what opened the dialog
-	 * (a row's ⋯), which then kept a focus highlight on a phone, where focus means nothing (no
-	 * keyboard). With a keyboard the focus returning there is what's wanted.
+	 * On a touch screen, after closing: the focus the browser handed back to what opened the dialog
+	 * (a row's ⋯) kept a focus highlight on a phone, where focus means nothing (no keyboard). Only
+	 * that one: a focus the app moves elsewhere on purpose (e.g. into a field) stays. With a keyboard
+	 * the focus returning there is what's wanted.
 	 */
 	function dropReturnedFocus() {
-		if (!touchFirst) return;
-		const focused = document.activeElement;
-		if (focused instanceof HTMLElement && focused !== document.body) focused.blur();
+		if (touchFirst && opener instanceof HTMLElement && document.activeElement === opener) opener.blur();
 	}
 	$effect(() => {
 		const closeScope = shortcuts.openDialog();
+		opener = document.activeElement;
 		dialog.showModal();
 		// Without a field marked `autofocus` (where data is entered), the dialog itself takes the
 		// focus: browsers would focus its first control (e.g. a dropdown in Settings) on their own.

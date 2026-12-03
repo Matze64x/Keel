@@ -361,3 +361,12 @@ test('on a phone a dialog is full screen; a compact one stays a card (with its Ã
 	await menu.getByRole('button', { name: 'Close' }).click();
 	await expect(menu).toHaveCount(0);
 });
+
+test('a focus the app moves on purpose after a dialog closes stays, also on a touch screen', async ({ page }) => {
+	await page.getByRole('button', { name: 'Menu' }).click();
+	await expect(page.getByRole('dialog', { name: 'Row menu' })).toBeVisible();
+	// (Escape: the dialog closes itself, the app's onclose runs after, and focuses the field)
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('dialog', { name: 'Row menu' })).toHaveCount(0);
+	await expect(page.getByLabel('Name')).toBeFocused();
+});

@@ -16,6 +16,7 @@
 	let closed = $state(0);
 	let wideOpen = $state(false);
 	let menuOpen = $state(false);
+	let nameField: HTMLInputElement | undefined = $state();
 	let padPresses = $state(0);
 
 	$effect(() => {
@@ -46,7 +47,7 @@
 	<button onclick={() => (dialogOpen = true)}>New thing</button>
 	<Segmented label="Size" bind:value={size} options={[{ value: 's', label: 'Small' }, { value: 'm', label: 'Medium' }, { value: 'l', label: 'Large' }]} />
 	<p>Size: {size}</p>
-	<label>Name <input type="text" /></label>
+	<label>Name <input type="text" bind:this={nameField} /></label>
 	<button onclick={() => (wideOpen = true)}>Long dialog</button>
 	<button onclick={() => (menuOpen = true)}>Menu</button>
 	<p>Closed: {closed}</p>
@@ -82,7 +83,8 @@
 {/if}
 
 {#if menuOpen}
-	<Modal title="Row menu" onclose={() => (menuOpen = false)} compact>
+	<!-- (closed with Escape, it moves the focus into a field on purpose, right away, as an app might) -->
+	<Modal title="Row menu" onclose={() => ((menuOpen = false), nameField?.focus())} compact>
 		<p><button onclick={() => (menuOpen = false)}>Rename…</button></p>
 		<p><button onclick={() => (menuOpen = false)}>Delete</button></p>
 	</Modal>
