@@ -721,7 +721,8 @@ the rest is this list, which each app follows.
 - **Empty screens**: `EmptyState`: what's missing plus the button that adds the first one.
 - **Theme**: Automatic (default) / Light / Dark per device; colors by role as above.
 - **Notices**: keel's `Notices` at the bottom; errors in a dialog as red text (`role="alert"`) in it.
-- **Desktop keyboard**: "?" lists them; at least Mod+, (Settings), Mod+Z / Mod+Shift+Z / Mod+Y,
+- **Desktop keyboard** (not in an app that by the user's decision has none: Cogito, everything by
+  tap): "?" lists them; at least Mod+, (Settings), Mod+Z / Mod+Shift+Z / Mod+Y,
   Mod+O (Import), Mod+S (Export), `n` (new), `g <letter>` (tabs), Escape (back).
 - **Type and shape**: system font (base.css); the app's name 1.25rem bold, a screen's title 1.2rem,
   Settings headings 1.1rem, small text 0.85rem; buttons and fields 0.5rem corners, cards and dialogs

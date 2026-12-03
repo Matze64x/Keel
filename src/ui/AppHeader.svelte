@@ -12,8 +12,8 @@
 	export interface Tab {
 		id: string;
 		label: string;
-		/** a count (e.g. things due), shown next to the label; 0 or absent: none */
-		badge?: number;
+		/** a count (e.g. things due) shown next to the label, or a text like '4+'; 0, '' or absent: none */
+		badge?: number | string;
 		/** what the count counts, for screen readers (e.g. 'due': "Manage, 4 due") */
 		badgeLabel?: string;
 		/** the tab's keyboard shortcut, for the tooltip (e.g. 'g t') */

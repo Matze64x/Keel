@@ -35,7 +35,7 @@
 	tabs={[
 		{ id: 'today', label: 'Today', keys: 'g t' },
 		{ id: 'things', label: 'Things', badge: things.length, badgeLabel: 'things' },
-		{ id: 'stats', label: 'Stats' },
+		{ id: 'stats', label: 'Stats', badge: things.length ? `${things.length}+` : '' },
 	]}
 	current={tab}
 	ontab={openTab}

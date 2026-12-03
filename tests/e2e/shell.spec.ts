@@ -45,6 +45,8 @@ test('the empty state adds the first one; a screen below a tab has ‹ back, and
 	await page.getByRole('button', { name: 'Add a thing' }).click();
 	// the count on the tab
 	await expect(header.getByRole('button', { name: /^Things ?, 1 things$/ })).toBeVisible();
+	// a text badge ('1+')
+	await expect(header.getByRole('button', { name: /^Stats ?, 1\+$/ })).toBeVisible();
 
 	// phones: the tabs on a row of their own, below the name
 	const nav = header.getByRole('navigation', { name: 'Sections' });
