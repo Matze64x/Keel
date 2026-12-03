@@ -1,9 +1,0 @@
-/*
- * The desktop-first profile (after `keel/ui/base.css`): an app used mostly with mouse and keyboard
- * (also on a phone). Scroll bars stay, and pinch zoom works (e.g. to read a chart or a table on a
- * phone); only double-tap zoom is off, so quick taps aren't delayed or zoomed.
- */
-
-html {
-	touch-action: manipulation;
-}

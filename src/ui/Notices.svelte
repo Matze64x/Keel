@@ -124,7 +124,7 @@
 		left: 50%;
 		bottom: max(1rem, env(safe-area-inset-bottom));
 		transform: translateX(-50%);
-		width: min(36rem, calc(100vw - 1.5rem));
+		width: min(36rem, calc(100% - 1.5rem));
 		display: grid;
 		gap: 0.5rem;
 		/* only the messages take clicks, not the space between them */

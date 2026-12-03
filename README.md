@@ -177,7 +177,13 @@ The app shell, the same in every app (see [The apps' shared look and flows](#the
   or contain on a dialog (they'd move with it).
   `undo: { available, run, keys? }` shows Undo on notices offering it (with its keys, e.g.
   `'Mod+z'`, where there's a keyboard).
-- `preventPinchZoom()`: for mobile-first apps (see below), once at start.
+- `preventPinchZoom()`: no pinch zoom on iOS (see `adaptive.css` below), once at start; only acts
+  on touch screens.
+- `<UndoImportNotice {workspace}>`: the banner after an import, "Imported." with Undo import, as
+  long as it can be undone (until the next change, also after a restart); dismissing it keeps the
+  import (`workspace.keepImport()`). Among `<Notices>`' children, so it waits behind an open dialog
+  (Settings) and shows when that closes; it replaces an "Undo import" button in Settings. It floats
+  over the bottom of the screen while shown: leave room below the last row.
 - `stopTouchDefaults` (`{@attach stopTouchDefaults}`): no iOS text selection, Look Up or magnifier
   while a finger presses or drags on the element; for elements handled with pointer events (the
   click that would follow doesn't come).
@@ -187,18 +193,18 @@ The components use the app's CSS variables: `--surface`, `--text`, `--muted`, `-
 height of something to tap, else 2.25rem, the apps' desktop value). Buttons inside them get their
 look from the app's CSS (e.g. `.primary`). Texts are in English.
 
-### `keel/ui/*.css`: the base stylesheet and the two profiles
+### `keel/ui/*.css`: the base stylesheet and the device profile
 
-Some apps are mobile-first (the phone's home screen app), some desktop-first; both are first-class.
-In the app's `main.ts`, before its own CSS:
+Every app is made fully for the phone and the PC, and adapts to the device it runs on. In the
+app's `main.ts`, before its own CSS:
 
 ```ts
 import 'keel/ui/base.css';
-import 'keel/ui/mobile-first.css'; // or 'keel/ui/desktop-first.css'
+import 'keel/ui/adaptive.css';
 import './app.css'; // the app's colors and its own styles
 ```
 
-- `base.css`, for every app: `--tap` (2.25rem, 2.75rem on touch screens; the app doesn't set it
+- `base.css`, for every app: `--tap` (2.25rem, 2.5rem on touch screens; the app doesn't set it
   itself, or its value would win on touch screens too), box-sizing, the body,
   buttons (`.primary`, `.danger` outlined red, `.primary.danger` filled red for the button that
   confirms a destructive action; hover only where a pointer hovers), fields, the on/off switch
@@ -206,10 +212,11 @@ import './app.css'; // the app's colors and its own styles
   `.main-actions`), `.button-row` (buttons that wrap whole, e.g. Settings → Data), `color-scheme`
   from `data-theme` (and a dark page before `followTheme` runs, in the system's dark mode), `kbd`, `.muted`, and "an app, not a page" (no text selection except in fields
   and `.copyable`).
-- `mobile-first.css`: no scroll bars, no pinch or double-tap zoom (with `preventPinchZoom()` and
-  the viewport `width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no,
-  viewport-fit=cover`, for iOS).
-- `desktop-first.css`: scroll bars stay, pinch zoom works; double-tap zoom is off.
+- `adaptive.css`: on a touch screen no scroll bars, no pinch or double-tap zoom (with
+  `preventPinchZoom()` and the viewport `width=device-width, initial-scale=1.0, maximum-scale=1.0,
+  user-scalable=no, viewport-fit=cover`, which desktop browsers ignore); with a mouse scroll bars
+  stay and zoom works, only double-tap zoom is off. (Replaces `mobile-first.css` and
+  `desktop-first.css`.)
 
 The app defines the colors, light (on `:root`) and dark (on `:root[data-theme='dark']`, see
 `followTheme`): `--bg`, `--surface`, `--text`, `--muted`, `--border`, `--control-border`,
@@ -354,7 +361,8 @@ The workspace (reactive: `ready`, `unreadable`, `revision`, `backupError`, `data
 - `edit(label, (data, now) => data, { undoable? })`, `undo()`, `redo()` (the label, or null).
 - `planImport(fileName, text)` → `ImportCandidate` (`ok` with `plan` and `warnings`, or `errors`),
   `chooseImport()` (desktop), `applyImport(candidate)` (refused if the data changed since),
-  `undoImport()`, `exportFile()` (call right from the click).
+  `undoImport()`, `keepImport()` (no longer undoable, e.g. the banner dismissed), `exportFile()`
+  (call right from the click).
 - `setBackupPath(path | null)`, `backupNow()`, `flushBackup()`.
 - `clear()`: no undo; forgets every peer's base (only while sync is off); the backup file keeps
   the last data. If the data was `unreadable`, the app reloads the page afterward.
@@ -695,8 +703,9 @@ app's folder (npm's, also from a subfolder), passes `CI`, `E2E_WORKERS` and the 
 ## The apps' shared look and flows
 
 All apps should feel like one family (user, 2026-12-03): the same structure, flows and meaning of
-colors and controls. What differs on purpose: each app's accent and tints, desktop-first CashGuard
-vs the mobile-first others, and each app's own screens. Keel's components carry the shared parts;
+colors and controls. What differs on purpose: each app's accent and tints, and each app's own
+screens. Every app is made fully for both phone and PC and adapts to the device (`adaptive.css`,
+`touchFirst`). Keel's components carry the shared parts;
 the rest is this list, which each app follows.
 
 - **Top bar**: `AppHeader`: name, tabs, then the sync switch and the screen's tools, "?" (where the
@@ -715,19 +724,19 @@ the rest is this list, which each app follows.
 - **Settings** (the gear, Mod+,): a full-screen Modal "Settings". Every section has an h3 heading,
   in this order: **Appearance** (`ThemeSetting`, then other display settings of this device, e.g.
   the date format), the app's own sections (e.g. Days, Piano, Keyboard), **Devices**
-  (keel/sync's Devices), **Data** (Import, Export, Undo import, "Clear data…", in a `.button-row`;
-  the backup on desktop), **App** (version, updates, Copy log), then "Done". Notes say "On this
+  (keel/sync's Devices), **Data** (Import, Export, "Clear data…", in a `.button-row`; the backup on
+  desktop; undoing an import is the `UndoImportNotice` banner, not a button here), **App** (version, updates, Copy log), then "Done". Notes say "On this
   device only." or "For all synced devices." The sync switch is in the top bar, not here.
 - **Empty screens**: `EmptyState`: what's missing plus the button that adds the first one.
 - **Theme**: Automatic (default) / Light / Dark per device; colors by role as above.
 - **Notices**: keel's `Notices` at the bottom; errors in a dialog as red text (`role="alert"`) in it.
-- **Desktop keyboard** (not in an app that by the user's decision has none: Cogito, everything by
-  tap): "?" lists them; at least Mod+, (Settings), Mod+Z / Mod+Shift+Z / Mod+Y,
-  Mod+O (Import), Mod+S (Export), `n` (new), `g <letter>` (tabs), Escape (back).
+- **Desktop keyboard**: "?" lists them; at least Mod+, (Settings), Mod+Z / Mod+Shift+Z / Mod+Y,
+  Mod+O (Import), Mod+S (Export), `n` (new), `g <letter>` (tabs), Escape (back). (Cogito: the
+  app-wide ones; its games are played with the mouse.)
 - **Type and shape**: system font (base.css); the app's name 1.25rem bold, a screen's title 1.2rem,
   Settings headings 1.1rem, small text 0.85rem; buttons and fields 0.5rem corners, cards and dialogs
-  0.75rem; content in a centered column (lists and settings 44rem in mobile-first apps; wider only
-  for what needs it: tables, charts, an editor, a board).
+  0.75rem; content in a centered column on a phone; on a PC a screen may use the width (more
+  columns, a side panel) where that helps, lists and settings still read best at about 44rem.
 
 ## GitHub workflows
 

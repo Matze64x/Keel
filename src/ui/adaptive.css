@@ -1,0 +1,31 @@
+/*
+ * The device profile (after `keel/ui/base.css`), the same for every app: each app is made fully for
+ * the phone and fully for the PC (user, 2026-12-03), and adapts to the device it runs on.
+ *
+ * - On a touch screen (the phone's home screen app): an app, not a page. No scroll bars (scrolling
+ *   itself still works), no pinch or double-tap zoom. For iOS, which ignores both for pinching, also
+ *   call `preventPinchZoom()` (keel/ui) at start, and set the viewport to `width=device-width,
+ *   initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover` (desktop browsers
+ *   ignore it).
+ * - With a mouse: scroll bars stay, zoom works (the browser's, a trackpad's pinch); only
+ *   double-tap zoom is off, so quick taps on a touch-screen laptop aren't delayed.
+ *
+ * (the same test as `touchFirst` in keel/ui)
+ */
+
+html {
+	touch-action: manipulation;
+}
+
+@media (hover: none) and (pointer: coarse) {
+	* {
+		scrollbar-width: none;
+	}
+	/* (older WebKit: no scrollbar-width) */
+	::-webkit-scrollbar {
+		display: none;
+	}
+	body {
+		touch-action: pan-x pan-y;
+	}
+}

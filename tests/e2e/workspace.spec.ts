@@ -94,6 +94,9 @@ for (const layout of ['single', 'records'] as const) {
 			await preview.getByRole('button', { name: 'Apply import' }).click();
 			await expect(notes(page)).toHaveCount(3);
 			await expect(page.getByText('Last file: notes.json')).toBeVisible();
+			// the banner offers to undo it
+			const banner = page.getByRole('status').filter({ hasText: 'Imported.' });
+			await expect(banner.getByRole('button', { name: 'Undo import' })).toBeVisible();
 			// the same file again: nothing new
 			await expect(await importFile(page, FILE)).toContainText('Nothing new');
 			await page.getByRole('button', { name: 'Cancel' }).click();
@@ -108,7 +111,7 @@ for (const layout of ['single', 'records'] as const) {
 				const text = readFileSync(await file.path(), 'utf8');
 				expect(text).toContain('"title": "From a file"');
 				expect(text.match(/"id"/g)).toHaveLength(3);
-				await expect(page.getByRole('status')).toHaveText('Exported.');
+				await expect(page.getByRole('status').filter({ hasNotText: 'Imported' })).toHaveText('Exported.');
 			}
 
 			await page.getByRole('button', { name: 'Undo import' }).click();
@@ -117,6 +120,14 @@ for (const layout of ['single', 'records'] as const) {
 			await expect(notes(page)).toHaveText(['Mine ×']);
 			await expect(page.getByRole('button', { name: 'Undo import' })).toBeHidden();
 			await expect(page.getByText('Last file: none')).toBeVisible();
+
+			// dismissed, the banner keeps the import: gone for good, also after a restart
+			await (await importFile(page, FILE)).getByRole('button', { name: 'Apply import' }).click();
+			await banner.getByRole('button', { name: 'Dismiss' }).click();
+			await expect(banner).toHaveCount(0);
+			await page.reload();
+			await expect(notes(page)).toHaveCount(3);
+			await expect(banner).toHaveCount(0);
 		});
 
 		test('clear: deletes the data here and every base; the title stays; other apps’ keys stay', async ({ page }) => {
@@ -127,7 +138,7 @@ for (const layout of ['single', 'records'] as const) {
 			await expect(notes(page)).toHaveCount(2);
 			await store(page, { [`keel-demo-${layout}-base-v1:peer`]: { text: '', hash: '', previous: null }, 'other-app-base-v1:peer': 'keep', 'other-app-workspace-v1': 'keep' });
 			await page.getByRole('button', { name: 'Clear data' }).click();
-			await expect(page.getByRole('status')).toHaveText('Cleared the data on this device.');
+			await expect(page.getByRole('status').filter({ hasNotText: 'Imported' })).toHaveText('Cleared the data on this device.');
 			await expect(notes(page)).toHaveCount(0);
 			await page.reload();
 			await expect(notes(page)).toHaveCount(0);
@@ -209,7 +220,7 @@ test('on touch screens, export hands the file to the share sheet', async ({ page
 	await page.goto('/?workspace=single');
 	await (await importFile(page, FILE, 'mine.json')).getByRole('button', { name: 'Apply import' }).click();
 	await page.getByRole('button', { name: 'Export' }).click();
-	await expect(page.getByRole('status')).toHaveText('Exported.');
+	await expect(page.getByRole('status').filter({ hasNotText: 'Imported' })).toHaveText('Exported.');
 	const shared = await page.evaluate(() => (window as unknown as { shared: unknown }).shared);
 	expect(shared).toEqual({ name: 'mine.json', type: 'application/json', text: FILE });
 });

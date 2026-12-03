@@ -1,6 +1,6 @@
 import { mount } from 'svelte';
 import 'keel/ui/base.css';
-import 'keel/ui/mobile-first.css';
+import 'keel/ui/adaptive.css';
 import './app.css';
 import { followTheme, preventPinchZoom } from 'keel/ui';
 import { log } from 'keel/log';

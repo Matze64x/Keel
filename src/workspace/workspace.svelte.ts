@@ -238,6 +238,13 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 		});
 	}
 
+	/** Keeps the import: it can no longer be undone (e.g. the user dismissed "Undo import"). */
+	keepImport(): Promise<void> {
+		return this.#serial(async () => {
+			if (this.#beforeImport) await this.#commit(this.#current, null);
+		});
+	}
+
 	/**
 	 * Hands the working copy to the user as a file: in the browser as a download or via the share
 	 * sheet (it must start right from the click: browsers block it after an await), in the desktop

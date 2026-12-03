@@ -70,6 +70,21 @@ describe.each(['Discipline', 'Cogito'] as App[])('%s layout', (app) => {
 		await w.applyImport(again);
 		await w.edit('Add', (d, now) => addNote(d, 'after', now));
 		expect(w.canUndoImport).toBe(false);
+
+		// kept: no longer undoable, the data stays, also after a restart
+		const third = w.planImport('file.json', FILE);
+		if (!third.ok) throw new Error('not ok');
+		await w.applyImport(third);
+		const imported = w.data;
+		await w.keepImport();
+		expect(w.canUndoImport).toBe(false);
+		expect(w.data).toBe(imported);
+		const restarted = workspace(app);
+		await restarted.load();
+		expect(restarted.canUndoImport).toBe(false);
+		// (a records layout may load them in another order)
+		const ids = (d: typeof imported) => d.notes.map((n) => n.id).sort();
+		expect(ids(restarted.data)).toEqual(ids(imported));
 	});
 
 	it('clearing: no undo, every base forgotten, the format keeps what it keeps', async () => {

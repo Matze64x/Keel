@@ -3,7 +3,6 @@
  * the segmented choice.
  */
 import { expect, test } from '@playwright/test';
-import { readFileSync } from 'node:fs';
 
 test.beforeEach(async ({ page }) => {
 	await page.goto('/');
@@ -302,12 +301,13 @@ test('Notices: the app\'s own messages first, Undo with its keys, at the top on 
 	await expect(own).toHaveCount(0);
 });
 
-test('the mobile-first profile: no zoom gestures, no scroll bars; base styles apply', async ({ page }) => {
-	expect(await page.evaluate(() => getComputedStyle(document.body).touchAction)).toBe('pan-x pan-y');
+test('the adaptive profile: on a touch screen no zoom gestures; with a mouse zoom stays (only double-tap zoom is off); base styles apply', async ({ page, isMobile }) => {
+	expect(await page.evaluate(() => getComputedStyle(document.body).touchAction)).toBe(isMobile ? 'pan-x pan-y' : 'auto');
+	expect(await page.evaluate(() => getComputedStyle(document.documentElement).touchAction)).toBe('manipulation');
 	expect(await page.evaluate(() => getComputedStyle(document.documentElement).userSelect)).toBe('none');
 	expect(await page.getByLabel('Name').evaluate((e) => getComputedStyle(e).userSelect)).toBe('text');
 	const tap = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--tap').trim());
-	expect(tap).toBe(test.info().project.name === 'iphone' ? '2.75rem' : '2.25rem');
+	expect(tap).toBe(test.info().project.name === 'iphone' ? '2.5rem' : '2.25rem');
 });
 
 test('an error notice is an alert, in the negative color', async ({ page }) => {
@@ -327,16 +327,6 @@ test('an error notice is an alert, in the negative color', async ({ page }) => {
 	expect(color).toBe(expected);
 });
 
-test('mobile-first: no scroll bars', async ({ page, browserName }) => {
-	test.skip(browserName !== 'firefox', 'scrollbar-width is only readable in Firefox (WebKit uses ::-webkit-scrollbar)');
-	expect(await page.evaluate(() => getComputedStyle(document.body).scrollbarWidth)).toBe('none');
-});
-
-test('desktop-first instead: pinch zoom stays (only double-tap zoom is off)', async ({ page }) => {
-	// (the demo is mobile-first: the desktop-first sheet added on top, as the last word)
-	await page.addStyleTag({ content: readFileSync('src/ui/desktop-first.css', 'utf8') });
-	expect(await page.evaluate(() => getComputedStyle(document.documentElement).touchAction)).toBe('manipulation');
-});
 
 test('stopTouchDefaults: a touch on the element starts no default gesture, pointer events still arrive', async ({ page, isMobile }) => {
 	test.skip(!isMobile, 'touch events: the iPhone project');

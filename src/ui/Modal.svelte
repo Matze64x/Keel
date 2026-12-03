@@ -93,7 +93,7 @@
 
 <style>
 	dialog {
-		width: min(32rem, calc(100vw - 2rem));
+		width: min(32rem, calc(100% - 2rem));
 		max-height: calc(100dvh - 2rem);
 		border: 1px solid var(--border);
 		border-radius: 0.75rem;
@@ -103,10 +103,10 @@
 		overflow: auto;
 	}
 	dialog.wide {
-		width: min(52rem, calc(100vw - 2rem));
+		width: min(52rem, calc(100% - 2rem));
 	}
 	dialog.compact {
-		width: min(22rem, calc(100vw - 2rem));
+		width: min(22rem, calc(100% - 2rem));
 	}
 	dialog:focus {
 		outline: none;
@@ -145,8 +145,8 @@
 	/* phones: full screen, like a native sheet (a compact dialog stays a card) */
 	@media (max-width: 40rem) {
 		dialog:not(.compact) {
-			width: 100vw;
-			max-width: 100vw;
+			width: 100%;
+			max-width: 100%;
 			height: 100dvh;
 			max-height: 100dvh;
 			margin: 0;

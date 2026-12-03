@@ -21,6 +21,7 @@ export { default as Modal } from './Modal.svelte';
 export { default as PageBar } from './PageBar.svelte';
 export { default as NoticeMessage } from './NoticeMessage.svelte';
 export { default as Notices } from './Notices.svelte';
+export { default as UndoImportNotice } from './UndoImportNotice.svelte';
 export { INFO_MS, Notices as NoticeList, notices, showError, UNDO_MS, type Notice } from './notice-list.svelte';
 export { touchFirst } from './pointer';
 export { default as Segmented } from './Segmented.svelte';

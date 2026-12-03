@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
 	import { dataLocation, isDesktop } from 'keel/desktop';
-	import { errorMessage } from 'keel/ui';
+	import { errorMessage, Notices, UndoImportNotice } from 'keel/ui';
 	import { onMount } from 'svelte';
 	import { addNote, deleteNote, setTitle } from './notes';
 	import { backupPath, files, NotesWorkspace, type ImportCandidate, type Layout } from './workspace.svelte';
@@ -153,7 +153,6 @@
 			<label>Import <input type="file" accept=".json,application/json,text/plain" disabled={!workspace.ready} onchange={choose} /></label>
 		{/if}
 		<button disabled={!workspace.ready} onclick={() => void act(async () => (await workspace.exportFile()) && (message = 'Exported.'))}>Export</button>
-		{#if workspace.canUndoImport}<button onclick={() => void act(() => workspace.undoImport())}>Undo import</button>{/if}
 		<button disabled={!workspace.ready && !workspace.unreadable} onclick={() => void act(clear)}>Clear data</button>
 		<p>Last file: {workspace.fileName ?? 'none'}</p>
 		<p>Reloaded: {workspace.revision}</p>
@@ -188,9 +187,13 @@
 	{/if}
 </main>
 
+<!-- (as in the apps: undoing an import is the banner's, not a button in Settings) -->
+<Notices><UndoImportNotice {workspace} /></Notices>
+
 <style>
 	main {
-		padding: 0 1rem;
+		/* (room below the last row for the banner after an import) */
+		padding: 0 1rem 6rem;
 	}
 	.error {
 		color: var(--negative);

@@ -1,8 +1,7 @@
 /*
  * Keel's base stylesheet for the apps (`import 'keel/ui/base.css'` before the app's own CSS):
- * what every app shares, desktop-first or mobile-first. Add one profile after it:
- * `keel/ui/mobile-first.css` (an app, not a page: no scroll bars, no zoom) or
- * `keel/ui/desktop-first.css` (scroll bars, pinch zoom).
+ * what every app shares. Then `keel/ui/adaptive.css`: by device, an app on a phone (no scroll bars,
+ * no zoom), a desktop app with a mouse (scroll bars, zoom).
  *
  * The app defines the colors (light and dark): --bg, --surface, --text, --muted, --border,
  * --control-border (3:1 against the surface), --accent, --accent-text, --accent-soft, --focus (the
@@ -23,7 +22,7 @@
 
 :root {
 	/* the smallest size of small controls (tabs, icon buttons, segment choices): larger on touch
-	   screens, where a finger needs about 44 px */
+	   screens, for a finger */
 	--tap: 2.25rem;
 
 	color-scheme: light dark;
@@ -49,10 +48,11 @@
 	}
 }
 
-/* (the same test as `touchFirst` in keel/ui: a touch screen, not a mouse) */
+/* (the same test as `touchFirst` in keel/ui: a touch screen, not a mouse) a finger's size: 40 px,
+   a little under the 44 the platforms recommend, for slimmer bars (user, 2026-12-03) */
 @media (hover: none) and (pointer: coarse) {
 	:root {
-		--tap: 2.75rem;
+		--tap: 2.5rem;
 	}
 }
 
