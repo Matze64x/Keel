@@ -120,7 +120,9 @@ and the types `Notice` and `Shortcut`.
 - `<Modal title onclose wide? compact? closeButton? style?>`: a modal `<dialog>`: traps the focus, closes on
   Escape, returns the focus; while open only `inDialog` shortcuts apply; Enter in a dropdown submits
   the dialog's form. Full screen on phones, except `compact` (a card up to 22rem wide everywhere: short menus, a
-  name prompt, a confirmation). `style` e.g. sets another `--accent`. `closeButton`
+  name prompt, a confirmation). A compact card is centered, so the phone's keyboard may cover its
+  buttons: fine for a text prompt (Return submits), not for a numeric field (iOS's decimal pad has
+  no Return key, so its Save must stay reachable: keep that dialog full screen). `style` e.g. sets another `--accent`. `closeButton`
   (default true; `false` leaves it out): an × next to the title, labeled "Close": a dialog with its
   own text button "Close" then has two buttons of that name (twice for screen readers, a strict-mode
   clash for `getByRole('button', { name: 'Close' })`), so name that one e.g. "OK".
