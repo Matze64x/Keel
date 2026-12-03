@@ -15,7 +15,7 @@
 	});
 </script>
 
-<Modal title="Keyboard shortcuts" {onclose} wide>
+<Modal title="Keyboard shortcuts" {onclose} wide closeButton>
 	<div class="groups">
 		{#each groups as [group, list] (group)}
 			<section>
@@ -30,7 +30,7 @@
 		{/each}
 	</div>
 	<p class="hint">Tab and Shift+Tab move between fields. <kbd>Esc</kbd> closes.</p>
-	<div class="buttons"><button class="primary" onclick={onclose}>Close</button></div>
+	<div class="buttons"><button class="primary" onclick={onclose}>OK</button></div>
 </Modal>
 
 <style>

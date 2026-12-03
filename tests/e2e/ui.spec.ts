@@ -59,7 +59,11 @@ test('? shows the shortcuts that apply, by group', async ({ page }) => {
 	await expect(help).toContainText('g then e');
 	// (the dialog's shortcut only applies while its dialog is open)
 	await expect(help).not.toContainText('Save the thing');
-	await help.getByRole('button', { name: 'Close', exact: true }).click();
+	await help.getByRole('button', { name: 'OK', exact: true }).click();
+	await expect(help).toHaveCount(0);
+	// the × as in the apps' other dialogs, the only button named "Close"
+	await page.keyboard.press('?');
+	await help.getByRole('button', { name: 'Close' }).click();
 	await expect(help).toHaveCount(0);
 });
 
