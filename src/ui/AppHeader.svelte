@@ -167,6 +167,8 @@
 		header {
 			grid-template-columns: minmax(0, 1fr) auto;
 			grid-template-areas: 'title tools' 'nav nav';
+			/* (the name next to the tools: room for both) */
+			column-gap: 0.5rem;
 		}
 		header.focus,
 		header.no-tabs {
