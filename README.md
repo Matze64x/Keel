@@ -442,7 +442,7 @@ Rust side against keel/sync.
 - The app's e2e hook that builds a `SyncManager` (e.g. `__disciplineTest` in sync.spec) changes to
   `new SyncManager({ workspace, format, names, report }, self)`.
 - The dev server finds Keel's own dependencies late (Keel isn't pre-bundled), and may reload the
-  page in the middle of a test: the `appVersion` plugin pre-bundles `jsqr` and `idb-keyval`; add
+  page while you work (the e2e tests use a build, so not there): the `appVersion` plugin pre-bundles `jsqr` and `idb-keyval`; add
   the Tauri modules the app uses to its own `optimizeDeps.include` if that happens.
 
 ### `keel/log`: the diagnostics log
@@ -630,11 +630,17 @@ export default defineConfig(e2eConfig({ name: 'App', envPrefix: 'APP', port: 541
 ```
 
 - Tests in `tests/e2e`, in Firefox and in WebKit as on the iPhone (projects `firefox`, `iphone`).
-- Servers: the dev server, the build as published below `/<name>/` (in `dist-pages`, which the
-  publish workflow uploads), and two published versions for the update tests (`dist-update`).
-- Ports from the app's own range, so the apps' tests can run at the same time: `port` the dev
-  server, +1 the published build, +8 / +9 the update servers. Ranges: Discipline 5410,
-  CashGuard 5420, Cogito 5430, Clavile 5440, Keel 5450.
+- Servers: the app most tests use, a production build at the root (in `dist-e2e`, built with
+  `VITE_E2E=1`, served statically), the build as published below `/<name>/` (in `dist-pages`, which
+  the publish workflow uploads), and two published versions for the update tests (`dist-update`).
+  Not the dev server: a page load there is every module on its own (~250 requests to one Node
+  process), which a busy machine slowed past the tests' timeouts. So the app's test hooks turn on
+  with `if (import.meta.env.DEV || import.meta.env.VITE_E2E)`, keel/updates registers no service
+  worker in that build, and `.gitignore` lists `dist-e2e`. (An app that sets its own `envPrefix` in
+  vite.config.ts must keep `VITE_` in it; Svelte's dev-only checks don't run in e2e any more.)
+- Ports from the app's own range, so the apps' tests can run at the same time: `port` the app
+  under test, +1 the published build, +8 / +9 the update servers. Ranges: Discipline 5410,
+  CashGuard 5420, Cogito 5430, Clavile 5440, Keel 5450, Cartula 5460.
 - 4 workers on a developer's machine (the apps' runs may overlap), Playwright's default in CI;
   `E2E_WORKERS=<n>` overrides it.
 - A test finds the servers with `e2eUrls(testInfo)`: `published` (the published build's URL),

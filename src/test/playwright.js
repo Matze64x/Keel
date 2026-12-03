@@ -9,13 +9,15 @@ import { fileURLToPath } from 'node:url';
  * and whatever folder Playwright runs the command in
  */
 const UPDATE_SERVER = JSON.stringify(fileURLToPath(new URL('../updates/update-server.mjs', import.meta.url)));
+/** The static server for the build most tests use (static-server.mjs), likewise */
+const STATIC_SERVER = JSON.stringify(fileURLToPath(new URL('./static-server.mjs', import.meta.url)));
 
 /** Workers per test run on a developer's machine: the apps' runs may overlap (CI keeps Playwright's default) */
 const LOCAL_WORKERS = 4;
 
 /**
  * The ports of an app's test servers, from its own range (each app has one, so the apps' tests can
- * run at the same time): `port` the dev server, +1 the published build, +8 / +9 the update servers
+ * run at the same time): `port` the app under test, +1 the published build, +8 / +9 the update servers
  * (Firefox / iPhone: publishing switches a whole server).
  * @param {number} port
  */
@@ -23,8 +25,12 @@ export function e2ePorts(port) {
 	return { dev: port, published: port + 1, update: { firefox: port + 8, iphone: port + 9 } };
 }
 
+/** How long a test server may take to start: each builds the app first, which a busy machine slows */
+const SERVER_START_MS = 300_000;
+
 /**
- * The whole Playwright config of an app: end-to-end tests against the dev server, and against the
+ * The whole Playwright config of an app: end-to-end tests against a production build of the app
+ * (at the root, `VITE_E2E=1`: the app's test hooks on, no service worker), and against the
  * build exactly as it's published on GitHub Pages (below /<name>/, in dist-pages, which the publish
  * workflow uploads), and two published builds of different versions for the update tests
  * (`keel-update-server`). Firefox, and WebKit (Safari's engine) as on the iPhone.
@@ -40,9 +46,13 @@ export function e2eConfig({ name, envPrefix, port, viteConfig, root = '.' }) {
 	const base = `/${name}/`;
 	/** @param {string} command  e.g. "build ...", or "" for the dev server */
 	const vite = (command) => ['npx vite', command, viteConfig && `--config ${viteConfig}`].filter(Boolean).join(' ');
+	// (the tests run against a production build, not the dev server: a page load from the dev server
+	// is every module on its own, ~250 requests to one Node process, which a busy machine slowed past
+	// the tests' timeouts; a build is a few files from a static server)
 	/** @param {string} outDir  @param {string} [suffix] */
 	const build = (outDir, suffix) => `${suffix ? `${envPrefix}_VERSION_SUFFIX=${suffix} ` : ''}${vite(`build --outDir ${outDir} --emptyOutDir`)}`;
 	const updateDir = root === '.' ? 'dist-update' : `${root}/dist-update`;
+	const e2eDir = root === '.' ? 'dist-e2e' : `${root}/dist-e2e`;
 	// E2E_WORKERS: a number ("10"), or a percentage ("50%") as Playwright takes it; anything else is
 	// passed on as it is, and Playwright rejects it loudly
 	const fromEnv = process.env['E2E_WORKERS'];
@@ -62,19 +72,28 @@ export function e2eConfig({ name, envPrefix, port, viteConfig, root = '.' }) {
 		// to for Vite) Firefox gathers no WebRTC candidates, and phone sync can't connect
 		use: { baseURL: `http://127.0.0.1:${ports.dev}`, trace: 'retain-on-failure' },
 		webServer: [
-			{ command: vite(`--port ${ports.dev} --strictPort --host 127.0.0.1`), url: `http://127.0.0.1:${ports.dev}`, reuseExistingServer: false },
+			// the app for most tests: built with VITE_E2E=1 (`import.meta.env.VITE_E2E`: the app's test
+			// hooks; keel/updates registers no service worker), at the root
+			{
+				command: `export VITE_E2E=1 && ${build('dist-e2e')} && node ${STATIC_SERVER} ${ports.dev} ${e2eDir}`,
+				url: `http://127.0.0.1:${ports.dev}`,
+				reuseExistingServer: false,
+				timeout: SERVER_START_MS,
+			},
 			// the published build, for what only exists there (service worker, manifest, base path)
 			{
-				command: `export ${envPrefix}_BASE=${base} && ${build('dist-pages')} && ${vite(`preview --outDir dist-pages --port ${ports.published} --strictPort`)}`,
+				command: `unset VITE_E2E; export ${envPrefix}_BASE=${base} && ${build('dist-pages')} && ${vite(`preview --outDir dist-pages --port ${ports.published} --strictPort`)}`,
 				url: `http://localhost:${ports.published}${base}`,
 				reuseExistingServer: false,
+				timeout: SERVER_START_MS,
 			},
 			// two published builds of different versions, for updates (`keel-update-server`): one server
 			// per project, since publishing switches a whole server
 			{
-				command: `export ${envPrefix}_BASE=${base} && ${build('dist-update/first')} && ${build('dist-update/next', 'next')} && (node ${UPDATE_SERVER} ${ports.update.iphone} ${base} ${updateDir} & node ${UPDATE_SERVER} ${ports.update.firefox} ${base} ${updateDir})`,
+				command: `unset VITE_E2E; export ${envPrefix}_BASE=${base} && ${build('dist-update/first')} && ${build('dist-update/next', 'next')} && (node ${UPDATE_SERVER} ${ports.update.iphone} ${base} ${updateDir} & node ${UPDATE_SERVER} ${ports.update.firefox} ${base} ${updateDir})`,
 				url: `http://127.0.0.1:${ports.update.firefox}${base}`,
 				reuseExistingServer: false,
+				timeout: SERVER_START_MS,
 			},
 		],
 		projects: [

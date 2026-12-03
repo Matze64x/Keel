@@ -148,7 +148,9 @@ export class Updates {
 	async start(settled: () => Promise<void>): Promise<() => void> {
 		this.#settled = settled;
 		if (isDesktop) return this.#startDesktop();
-		if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return () => {};
+		// (no service worker in development, nor in the build the e2e tests use, VITE_E2E: only the
+		// published builds' tests have one)
+		if (!import.meta.env.PROD || import.meta.env['VITE_E2E'] || !('serviceWorker' in navigator)) return () => {};
 		this.supported = true;
 		// a home screen app's storage is kept anyway; for a browser tab, ask to keep it too
 		void navigator.storage?.persist?.().catch(() => false);
