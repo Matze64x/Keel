@@ -99,13 +99,38 @@ it. See `src/updates/update-server.mjs` and Keel's own `tests/e2e/updates.spec.t
 ### `keel/ui`: UI basics
 
 ```ts
-import { attempt, errorMessage, Modal, NoticeMessage, Notices, notices, Segmented, SelectableList, ShortcutHelp, shortcuts, touchFirst } from 'keel/ui';
+import { AppHeader, attempt, EmptyState, errorMessage, followTheme, Modal, NoticeMessage, Notices, notices, PageBar, Segmented, SelectableList, ShortcutHelp, shortcuts, ThemeSetting, touchFirst } from 'keel/ui';
 ```
 
 The parts work together (Modal counts open dialogs in `shortcuts`, ShortcutHelp lists `shortcuts`,
 `showError` writes to `notices`): switch an app's own copies over all at once, not one by one.
 Also exported: `INFO_MS`, `UNDO_MS`, `displayKeys`, the classes `NoticeList` and `ShortcutRegistry`,
-and the types `Notice` and `Shortcut`.
+and the types `Notice` and `Shortcut`; for the theme `applyTheme`, `effectiveTheme`, `isThemeChoice`,
+`THEME_CHOICES` and the types `Theme`, `ThemeChoice`; `Tab` (AppHeader's tabs).
+
+The app shell, the same in every app (see [The apps' shared look and flows](#the-apps-shared-look-and-flows)):
+
+- `<AppHeader title tabs? current? ontab? focus? tools? onhelp? onsettings settingsKeys? bind:height?>`:
+  the top bar: the app's name (or a snippet in its place), its tabs (`{ id, label, badge?, badgeLabel?, keys? }`;
+  the current one tinted), then `tools` (a snippet: the sync switch, the screen's buttons), "?" for
+  the keyboard shortcuts (with `onhelp`; not on touch screens) and the Settings gear at the far
+  right. Sticky, on `--surface`. Up to 40rem wide the tabs get a row of their own; `focus` hides it
+  (a screen that fills the phone). `height`: the bar's height, for screens that fit what's left.
+- `<PageBar title backLabel? onback>{extra}</PageBar>`: the top of a screen below a tab (a lesson,
+  a habit's details, a note): ‹ back (labeled "Back", or `backLabel`) at the far left, the title,
+  then the screen's own buttons.
+- `<EmptyState text action? onaction?>`: what a screen shows while it has nothing: what's missing,
+  and a primary button that adds the first one. The text names no key or gesture.
+- Theme: `followTheme(() => settings.theme, onapply?)` in `main.ts`, before mounting: sets
+  `data-theme` on `<html>` to `'light'` or `'dark'` (the system's for `'auto'`), follows the system's
+  changes and the setting's (it reads it in an effect), and sets every `<meta name="theme-color">`
+  to the page's `--bg`. The choice (`ThemeChoice`, `'auto' | 'light' | 'dark'`, default `'auto'`)
+  is the app's per-device setting, read synchronously (localStorage), so the theme is set before
+  the app shows anything. index.html: `<html data-theme="auto">` (until then the page is dark in the
+  system's dark mode, not a white flash; a choice that overrides the system applies when main.ts
+  runs). Moving the dark colors and calling `followTheme` belong in one change: either alone
+  leaves the app without dark mode or with mismatched native controls. `<ThemeSetting bind:value>`: Settings → Appearance (Automatic / Light / Dark and
+  what it means). The app's CSS: light colors on `:root`, dark ones on `:root[data-theme='dark']`.
 
 - `notices`: messages floating at the bottom. `info(text, undo?)` (one at a time, goes away by
   itself; one offering undo stays longer), `error(text)` (stays until dismissed, each text once),
@@ -175,18 +200,25 @@ import './app.css'; // the app's colors and its own styles
 
 - `base.css`, for every app: `--tap` (2.25rem, 2.75rem on touch screens; the app doesn't set it
   itself, or its value would win on touch screens too), box-sizing, the body,
-  buttons (`.primary`, `.danger`, hover only where a pointer hovers), fields, the on/off switch
+  buttons (`.primary`, `.danger` outlined red, `.primary.danger` filled red for the button that
+  confirms a destructive action; hover only where a pointer hovers), fields, the on/off switch
   (`input[type=checkbox][role=switch]`), a dialog's button rows (`.buttons .item-actions` /
-  `.main-actions`), `kbd`, `.muted`, and "an app, not a page" (no text selection except in fields
+  `.main-actions`), `.button-row` (buttons that wrap whole, e.g. Settings → Data), `color-scheme`
+  from `data-theme` (and a dark page before `followTheme` runs, in the system's dark mode), `kbd`, `.muted`, and "an app, not a page" (no text selection except in fields
   and `.copyable`).
 - `mobile-first.css`: no scroll bars, no pinch or double-tap zoom (with `preventPinchZoom()` and
   the viewport `width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no,
   viewport-fit=cover`, for iOS).
 - `desktop-first.css`: scroll bars stay, pinch zoom works; double-tap zoom is off.
 
-The app defines the colors, light and dark: `--bg`, `--surface`, `--text`, `--muted`, `--border`,
-`--control-border`, `--accent`, `--accent-text`, `--accent-soft`, `--focus` (optional: else
-`--accent`), `--negative`.
+The app defines the colors, light (on `:root`) and dark (on `:root[data-theme='dark']`, see
+`followTheme`): `--bg`, `--surface`, `--text`, `--muted`, `--border`, `--control-border`,
+`--accent`, `--accent-text`, `--accent-soft`, `--focus` (optional: else `--accent`), `--positive`,
+`--negative`, `--warning`. Their meaning is the same in every app (only the hues differ): `--bg`
+the page, `--surface` what lies on it (top bar, cards, dialogs, notices), in both themes the
+lighter of the two (white on a tinted page in light); `--accent` the app's own color;
+`--positive` on, done, right, income; `--negative` errors, wrong, destructive, expenses;
+`--warning` something to look at that isn't an error.
 
 ### `keel/desktop`: files in the desktop app and the browser
 
@@ -659,6 +691,42 @@ Run the tests in Docker, in Microsoft's Playwright image (as in CI, so both rend
 app's folder (npm's, also from a subfolder), passes `CI`, `E2E_WORKERS` and the app's version
 (`<envPrefix>_VERSION`: the image may have no git) into the container, and sets
 `<envPrefix>_IN_CONTAINER=1`.
+
+## The apps' shared look and flows
+
+All apps should feel like one family (user, 2026-12-03): the same structure, flows and meaning of
+colors and controls. What differs on purpose: each app's accent and tints, desktop-first CashGuard
+vs the mobile-first others, and each app's own screens. Keel's components carry the shared parts;
+the rest is this list, which each app follows.
+
+- **Top bar**: `AppHeader`: name, tabs, then the sync switch and the screen's tools, "?" (where the
+  app has shortcuts, not on touch), the Settings gear last. On `--surface`, sticky.
+- **Screens below a tab**: `PageBar`, ‹ back at the far left; Escape goes back on desktop.
+- **Creating**: one primary button for the main thing ("New", or "New <thing>" where a screen has
+  several), shortcut `n` on desktop. Where creating fast is the app's point (Cartula's notes), a
+  round floating + at the bottom right instead.
+- **Rows**: a tap opens the item. Actions on an item are inside its editor or its ⋯ menu (a compact
+  Modal); no swipe actions.
+- **Editing**: a Modal (full screen on phones, `compact` for short ones), × in the title bar; at the
+  bottom the item's actions on the left (Delete as `.danger`), "Cancel" then the primary "Save" on the
+  right. Dialogs whose choices apply at once have only "Done". Screens that edit text autosave.
+- **Deleting**: at once, with a notice "Deleted “X”." offering Undo (Mod+Z). A confirmation only for
+  what can't be undone, i.e. "Clear data?" (Cancel, then "Clear data" as `.primary.danger`).
+- **Settings** (the gear, Mod+,): a full-screen Modal "Settings". Every section has an h3 heading,
+  in this order: **Appearance** (`ThemeSetting`, then other display settings of this device, e.g.
+  the date format), the app's own sections (e.g. Days, Piano, Keyboard), **Devices**
+  (keel/sync's Devices), **Data** (Import, Export, Undo import, "Clear data…", in a `.button-row`;
+  the backup on desktop), **App** (version, updates, Copy log), then "Done". Notes say "On this
+  device only." or "For all synced devices." The sync switch is in the top bar, not here.
+- **Empty screens**: `EmptyState`: what's missing plus the button that adds the first one.
+- **Theme**: Automatic (default) / Light / Dark per device; colors by role as above.
+- **Notices**: keel's `Notices` at the bottom; errors in a dialog as red text (`role="alert"`) in it.
+- **Desktop keyboard**: "?" lists them; at least Mod+, (Settings), Mod+Z / Mod+Shift+Z / Mod+Y,
+  Mod+O (Import), Mod+S (Export), `n` (new), `g <letter>` (tabs), Escape (back).
+- **Type and shape**: system font (base.css); the app's name 1.25rem bold, a screen's title 1.2rem,
+  Settings headings 1.1rem, small text 0.85rem; buttons and fields 0.5rem corners, cards and dialogs
+  0.75rem; content in a centered column (lists and settings 44rem in mobile-first apps; wider only
+  for what needs it: tables, charts, an editor, a board).
 
 ## GitHub workflows
 

@@ -6,8 +6,19 @@
  *
  * The app defines the colors (light and dark): --bg, --surface, --text, --muted, --border,
  * --control-border (3:1 against the surface), --accent, --accent-text, --accent-soft, --focus (the
- * keyboard focus outline; else --accent), --negative. The app's CSS doesn't set --tap itself: a
- * later `--tap` would override the larger value on touch screens.
+ * keyboard focus outline; else --accent), --positive, --negative, --warning. The app's CSS doesn't
+ * set --tap itself: a later `--tap` would override the larger value on touch screens.
+ *
+ * What each color means is the same in every app (only the hues differ):
+ * - --bg is the page; --surface is what lies on it: the top bar, cards, dialogs, notices. In a light
+ *   theme --surface is the lighter one (white on a tinted page), in a dark theme too (a little
+ *   lighter than the near-black page).
+ * - --accent: the app's own color (the main action, the current tab, links).
+ * - --positive: on, done, right, income (the sync switch when on). --negative: errors, wrong,
+ *   delete and other destructive actions, expenses. --warning: something to look at, not an error.
+ *
+ * Light and dark (keel/ui `followTheme`): the light colors on `:root`, the dark ones on
+ * `:root[data-theme='dark']`.
  */
 
 :root {
@@ -20,6 +31,22 @@
 	color: var(--text);
 	background: var(--bg);
 	-webkit-text-size-adjust: 100%;
+}
+
+/* light or dark as set by followTheme (data-theme). Before it runs, the app's index.html has
+   `<html data-theme="auto">`: in the system's dark mode a dark page then, not a white flash, while
+   the app loads (an app without it is unaffected) */
+:root[data-theme='light'] {
+	color-scheme: light;
+}
+:root[data-theme='dark'] {
+	color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+	:root[data-theme='auto'] {
+		color-scheme: dark;
+		background: #000;
+	}
 }
 
 /* (the same test as `touchFirst` in keel/ui: a touch screen, not a mouse) */
@@ -147,10 +174,29 @@ input[type='checkbox'][role='switch']:disabled {
 	}
 }
 
-/* destructive actions (delete) */
+/* destructive actions (delete): outlined in red; filled red (with .primary) only as the button
+   that confirms one, e.g. "Clear data" in "Clear data?" */
 button.danger {
 	color: var(--negative);
 	border-color: var(--negative);
+}
+/* (--accent-text: the apps' --negative is as light or as dark as their --accent, so the same text
+   color reads on both) */
+button.primary.danger {
+	background: var(--negative);
+	border-color: var(--negative);
+	color: var(--accent-text);
+}
+
+/* a row of buttons (e.g. Settings → Data: Import, Export, Clear data…): a button that doesn't fit
+   goes to the next line whole, instead of breaking its label */
+.button-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+.button-row > button {
+	white-space: nowrap;
 }
 
 /*

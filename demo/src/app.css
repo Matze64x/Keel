@@ -10,5 +10,24 @@
 	--accent-text: #fff;
 	--accent-soft: #dbe6fd;
 	--focus: #2563eb;
+	--positive: #15803d;
 	--negative: #c81e1e;
+	--warning: #a16207;
+}
+
+/* (only where followTheme sets it: the shell demo) */
+:root[data-theme='dark'] {
+	--bg: #0a0c10;
+	--surface: #15171c;
+	--text: #ffffff;
+	--muted: #a1a8b3;
+	--border: #26282e;
+	--control-border: #60656f;
+	--accent: #4d8dff;
+	--accent-text: #000000;
+	--accent-soft: rgb(77 141 255 / 0.2);
+	--focus: #4d8dff;
+	--positive: #b8f53b;
+	--negative: #ff4d4d;
+	--warning: #ffd23f;
 }
