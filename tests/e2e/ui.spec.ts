@@ -216,8 +216,9 @@ test('a held Enter submits once', async ({ page }) => {
 	await expect(page.getByText('Saved: apple')).toBeVisible();
 });
 
-test('closing by the user calls onclose; the close button of a long dialog', async ({ page }) => {
+test('closing by the user calls onclose; the close button, there by default, left out by closeButton={false}', async ({ page }) => {
 	await page.keyboard.press('n');
+	await expect(page.getByRole('dialog', { name: 'New thing' }).getByRole('button', { name: 'Close' })).toHaveCount(0);
 	await page.keyboard.press('Escape');
 	await expect(page.getByText('Closed: 1')).toBeVisible();
 	await page.getByRole('button', { name: 'Long dialog' }).click();

@@ -63,6 +63,7 @@
 			dialogOpen = false;
 		}}
 		style="--accent: #c33"
+		closeButton={false}
 	>
 		<form
 			onsubmit={(event) => {
@@ -79,7 +80,7 @@
 {/if}
 
 {#if wideOpen}
-	<Modal title="Long dialog" onclose={() => (wideOpen = false)} wide closeButton>
+	<Modal title="Long dialog" onclose={() => (wideOpen = false)} wide>
 		<p>Long content.</p>
 	</Modal>
 {/if}

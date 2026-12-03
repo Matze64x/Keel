@@ -15,7 +15,7 @@
 	});
 </script>
 
-<Modal title="Keyboard shortcuts" {onclose} wide closeButton>
+<Modal title="Keyboard shortcuts" {onclose} wide>
 	<div class="groups">
 		{#each groups as [group, list] (group)}
 			<section>

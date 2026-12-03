@@ -14,14 +14,14 @@
 		title,
 		onclose,
 		wide = false,
-		closeButton = false,
+		closeButton = true,
 		style,
 		children,
 	}: {
 		title: string;
 		onclose: () => void;
 		wide?: boolean;
-		/** An × next to the title, which stays on top while the dialog scrolls (for long dialogs) */
+		/** An × next to the title (labeled "Close"), which stays on top while the dialog scrolls; default true, the apps' one way out of every dialog on a phone */
 		closeButton?: boolean;
 		/** Inline style for the dialog, e.g. CSS variables for a different accent color */
 		style?: string | undefined;
