@@ -12,7 +12,8 @@
  * The parts work together: Modal counts open dialogs in `shortcuts`, ShortcutHelp lists
  * `shortcuts`, `showError` writes to `notices`. An app switches them together, not one by one.
  */
-export { default as AppHeader, type Tab } from './AppHeader.svelte';
+export { default as AppHeader } from './AppHeader.svelte';
+export type { Tab } from './tab';
 export { attempt } from './attempt';
 export { default as EmptyState } from './EmptyState.svelte';
 export { errorMessage } from './errors';

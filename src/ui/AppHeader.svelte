@@ -1,29 +1,17 @@
 <!--
 	The app's top bar, the same in every app: the app's name, its tabs, then its tools (`tools`: the
 	sync switch, buttons of the screen), the keyboard shortcuts' "?" (with `onhelp`; not on touch
-	screens, where the ? key still opens them) and the Settings gear, at the far right. Sticky, on
+	screens or below 40rem, where the ? key still opens them) and the Settings gear, at the far right. Sticky, on
 	--surface. On phones (up to 40rem) the tabs get a row of their own; `focus` hides that row (a
 	screen that fills the phone: a game, a lesson).
 
 	`title` is the app's name, or a snippet in its place (e.g. a page bar for a screen of its own).
 	`height` (bindable) is the bar's height, for screens that size themselves to what's left.
 -->
-<script lang="ts" module>
-	export interface Tab {
-		id: string;
-		label: string;
-		/** a count (e.g. things due) shown next to the label, or a text like '4+'; 0, '' or absent: none */
-		badge?: number | string;
-		/** what the count counts, for screen readers (e.g. 'due': "Manage, 4 due") */
-		badgeLabel?: string;
-		/** the tab's keyboard shortcut, for the tooltip (e.g. 'g t') */
-		keys?: string;
-	}
-</script>
-
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { touchFirst } from './pointer';
+	import type { Tab } from './tab';
 	import { displayKeys } from './shortcuts.svelte';
 
 	let {
@@ -73,7 +61,7 @@
 	{/if}
 	<div class="tools">
 		{@render tools?.()}
-		{#if onhelp && !touchFirst}<button type="button" class="icon" aria-label="Keyboard shortcuts" title="?" onclick={onhelp}>?</button>{/if}
+		{#if onhelp && !touchFirst}<button type="button" class="icon help" aria-label="Keyboard shortcuts" title="?" onclick={onhelp}>?</button>{/if}
 		<button type="button" class="icon" aria-label="Settings" title={settingsKeys ? `Settings (${displayKeys(settingsKeys)})` : 'Settings'} onclick={onsettings}>
 			<svg viewBox="0 0 24 24" aria-hidden="true"
 				><path
@@ -185,6 +173,10 @@
 			grid-template-areas: 'title tools';
 		}
 		header.focus nav {
+			display: none;
+		}
+		/* (a narrow window: the name and the tools come first; ? still opens the help) */
+		.help {
 			display: none;
 		}
 		.tab {

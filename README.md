@@ -113,7 +113,7 @@ The app shell, the same in every app (see [The apps' shared look and flows](#the
 - `<AppHeader title tabs? current? ontab? focus? tools? onhelp? onsettings settingsKeys? bind:height?>`:
   the top bar: the app's name (or a snippet in its place), its tabs (`{ id, label, badge?, badgeLabel?, keys? }`;
   the current one tinted), then `tools` (a snippet: the sync switch, the screen's buttons), "?" for
-  the keyboard shortcuts (with `onhelp`; not on touch screens) and the Settings gear at the far
+  the keyboard shortcuts (with `onhelp`; not on touch screens or below 40rem) and the Settings gear at the far
   right. Sticky, on `--surface`. Up to 40rem wide the tabs get a row of their own; `focus` hides it
   (a screen that fills the phone). `height`: the bar's height, for screens that fit what's left.
 - `<PageBar title backLabel? onback>{extra}</PageBar>`: the top of a screen below a tab (a lesson,
