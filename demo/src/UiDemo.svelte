@@ -15,6 +15,7 @@
 	/** How often the dialog's `onclose` fired (not when it goes away after Save) */
 	let closed = $state(0);
 	let wideOpen = $state(false);
+	let menuOpen = $state(false);
 	let padPresses = $state(0);
 
 	$effect(() => {
@@ -47,6 +48,7 @@
 	<p>Size: {size}</p>
 	<label>Name <input type="text" /></label>
 	<button onclick={() => (wideOpen = true)}>Long dialog</button>
+	<button onclick={() => (menuOpen = true)}>Menu</button>
 	<p>Closed: {closed}</p>
 	<p>Undone: {demo.undone}</p>
 	<div class="pad" role="button" tabindex="-1" {@attach stopTouchDefaults} onpointerdown={() => (padPresses++)}>Press pad ({padPresses})</div>
@@ -76,6 +78,13 @@
 		</form>
 		<!-- (a notice while a dialog is open: it must show above it, and take clicks) -->
 		<button type="button" onclick={() => notices.error('Failed in the dialog')}>Fail here</button>
+	</Modal>
+{/if}
+
+{#if menuOpen}
+	<Modal title="Row menu" onclose={() => (menuOpen = false)} compact>
+		<p><button onclick={() => (menuOpen = false)}>Rename…</button></p>
+		<p><button onclick={() => (menuOpen = false)}>Delete</button></p>
 	</Modal>
 {/if}
 

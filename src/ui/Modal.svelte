@@ -14,6 +14,7 @@
 		title,
 		onclose,
 		wide = false,
+		compact = false,
 		closeButton = true,
 		style,
 		children,
@@ -21,6 +22,8 @@
 		title: string;
 		onclose: () => void;
 		wide?: boolean;
+		/** A small card (as wide as its content needs, up to 22rem), on phones too, which show the others full screen: for short menus, a name prompt, a confirmation */
+		compact?: boolean;
 		/** An × next to the title (labeled "Close"), which stays on top while the dialog scrolls; default true, the apps' one way out of every dialog on a phone */
 		closeButton?: boolean;
 		/** Inline style for the dialog, e.g. CSS variables for a different accent color */
@@ -63,6 +66,7 @@
 	{style}
 	tabindex="-1"
 	class:wide
+	class:compact
 	aria-labelledby={id}
 	oncancel={releaseFocus}
 	onclose={() => {
@@ -101,6 +105,9 @@
 	dialog.wide {
 		width: min(52rem, calc(100vw - 2rem));
 	}
+	dialog.compact {
+		width: min(22rem, calc(100vw - 2rem));
+	}
 	dialog:focus {
 		outline: none;
 	}
@@ -135,10 +142,9 @@
 		font-size: 1.5rem;
 		line-height: 1;
 	}
-	/* phones: full screen, like a native sheet */
+	/* phones: full screen, like a native sheet (a compact dialog stays a card) */
 	@media (max-width: 40rem) {
-		dialog,
-		dialog.wide {
+		dialog:not(.compact) {
 			width: 100vw;
 			max-width: 100vw;
 			height: 100dvh;
@@ -149,7 +155,7 @@
 			padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom))
 				max(1rem, env(safe-area-inset-left));
 		}
-		.title-bar {
+		dialog:not(.compact) .title-bar {
 			top: calc(-1 * max(1rem, env(safe-area-inset-top)));
 			margin: calc(-1 * max(1rem, env(safe-area-inset-top))) calc(-1 * max(1rem, env(safe-area-inset-right))) 1rem
 				calc(-1 * max(1rem, env(safe-area-inset-left)));

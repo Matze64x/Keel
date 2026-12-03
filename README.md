@@ -117,9 +117,10 @@ and the types `Notice` and `Shortcut`.
   `<svelte:window onkeydown={shortcuts.handle} />`, show `<ShortcutHelp>` while `shortcuts.helpOpen`.
   Keys like `n`, `?`, `Mod+Enter` (Ctrl, or ⌘ on Apple devices), sequences like `g t`; see `Shortcut`.
 - `touchFirst`: the device is used by touch (hints speak of tapping, keyboard help is left out).
-- `<Modal title onclose wide? closeButton? style?>`: a modal `<dialog>`: traps the focus, closes on
+- `<Modal title onclose wide? compact? closeButton? style?>`: a modal `<dialog>`: traps the focus, closes on
   Escape, returns the focus; while open only `inDialog` shortcuts apply; Enter in a dropdown submits
-  the dialog's form. Full screen on phones. `style` e.g. sets another `--accent`. `closeButton`
+  the dialog's form. Full screen on phones, except `compact` (a card up to 22rem wide everywhere: short menus, a
+  name prompt, a confirmation). `style` e.g. sets another `--accent`. `closeButton`
   (default true; `false` leaves it out): an × next to the title, labeled "Close": a dialog with its
   own text button "Close" then has two buttons of that name (twice for screen readers, a strict-mode
   clash for `getByRole('button', { name: 'Close' })`), so name that one e.g. "OK".

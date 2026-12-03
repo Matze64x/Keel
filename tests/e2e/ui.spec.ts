@@ -350,3 +350,21 @@ test('stopTouchDefaults: a touch on the element starts no default gesture, point
 	await pad.tap();
 	await expect(pad).toHaveText('Press pad (1)');
 });
+
+test('on a phone a dialog is full screen; a compact one stays a card (with its ×), centered', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 700 });
+	await page.getByRole('button', { name: 'Long dialog' }).click();
+	const long = page.getByRole('dialog', { name: 'Long dialog' });
+	expect(await long.boundingBox()).toMatchObject({ x: 0, y: 0, width: 390, height: 700 });
+	await long.getByRole('button', { name: 'Close' }).click();
+	await page.getByRole('button', { name: 'Menu', exact: true }).click();
+	const menu = page.getByRole('dialog', { name: 'Row menu' });
+	const box = (await menu.boundingBox())!;
+	expect(box.width).toBeLessThanOrEqual(22 * 16);
+	expect(box.height).toBeLessThan(350);
+	// centered, both ways
+	expect(Math.abs(box.x + box.width / 2 - 195)).toBeLessThan(2);
+	expect(Math.abs(box.y + box.height / 2 - 350)).toBeLessThan(2);
+	await menu.getByRole('button', { name: 'Close' }).click();
+	await expect(menu).toHaveCount(0);
+});
