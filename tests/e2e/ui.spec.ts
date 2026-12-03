@@ -11,7 +11,7 @@ test.beforeEach(async ({ page }) => {
 	if (!test.info().title.startsWith('Notices')) await page.getByRole('status').filter({ hasText: "An app's own message" }).getByRole('button', { name: 'Dismiss' }).click();
 });
 
-test('a shortcut opens the dialog; Escape closes it and the focus returns', async ({ page }) => {
+test('a shortcut opens the dialog; Escape closes it and the focus returns (with a keyboard; not on a touch screen)', async ({ page }) => {
 	const opener = page.getByRole('button', { name: 'New thing' });
 	await opener.focus();
 	await page.keyboard.press('n');
@@ -21,7 +21,10 @@ test('a shortcut opens the dialog; Escape closes it and the focus returns', asyn
 	expect(await dialog.evaluate((d) => getComputedStyle(d).getPropertyValue('--accent').trim())).toBe('#c33');
 	await page.keyboard.press('Escape');
 	await expect(dialog).toHaveCount(0);
-	await expect(opener).toBeFocused();
+	// with a keyboard the focus returns to the opener; on a touch screen nothing keeps it (a phone
+	// showed a focus highlight on the tapped ⋯ that opened a menu)
+	if (test.info().project.name === 'iphone') await expect(opener).not.toBeFocused();
+	else await expect(opener).toBeFocused();
 });
 
 test('while a dialog is open only its shortcuts apply; Enter in a dropdown submits the form', async ({ page }) => {

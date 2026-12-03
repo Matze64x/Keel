@@ -46,6 +46,17 @@
 		const focused = document.activeElement;
 		if (focused instanceof HTMLElement && dialog.contains(focused)) focused.blur();
 	}
+
+	/**
+	 * On a touch screen, after closing: the browser hands the focus back to what opened the dialog
+	 * (a row's ⋯), which then kept a focus highlight on a phone, where focus means nothing (no
+	 * keyboard). With a keyboard the focus returning there is what's wanted.
+	 */
+	function dropReturnedFocus() {
+		if (!touchFirst) return;
+		const focused = document.activeElement;
+		if (focused instanceof HTMLElement && focused !== document.body) focused.blur();
+	}
 	$effect(() => {
 		const closeScope = shortcuts.openDialog();
 		dialog.showModal();
@@ -57,6 +68,7 @@
 			closeScope();
 			releaseFocus();
 			dialog.close();
+			dropReturnedFocus();
 		};
 	});
 </script>
@@ -70,6 +82,7 @@
 	aria-labelledby={id}
 	oncancel={releaseFocus}
 	onclose={() => {
+		dropReturnedFocus();
 		if (!unmounting) onclose();
 	}}
 	onkeydown={(event) => {
