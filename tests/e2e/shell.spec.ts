@@ -113,3 +113,11 @@ test("Settings: a row of buttons wraps a button whole, never inside its label; a
 	expect(colors.color).toBe('rgb(200, 30, 30)');
 	expect(colors.border).toBe('rgb(200, 30, 30)');
 });
+
+test('Settings → App → Open-source licenses shows the third-party notices', async ({ page }) => {
+	await page.getByRole('button', { name: 'Settings' }).click();
+	await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Open-source licenses' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Open-source licenses' });
+	await expect(dialog).toContainText('Third-party software in');
+	await expect(dialog).toContainText('svelte');
+});

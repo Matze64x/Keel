@@ -4,7 +4,7 @@
 	choice is applied by followTheme in main.ts).
 -->
 <script lang="ts">
-	import { AppHeader, EmptyState, Modal, PageBar, ShortcutHelp, shortcuts, ThemeSetting, type Shortcut } from 'keel/ui';
+	import { AppHeader, EmptyState, Modal, OpenSourceLicenses, PageBar, ShortcutHelp, shortcuts, ThemeSetting, type Shortcut } from 'keel/ui';
 	import { shellSettings } from './shell.svelte';
 
 	let tab = $state('today');
@@ -79,6 +79,8 @@
 			<button type="button">Undo import</button>
 			<button type="button" class="danger">Clear data…</button>
 		</div>
+		<h3>App</h3>
+		<div class="button-row"><OpenSourceLicenses /></div>
 		<div class="buttons"><div class="main-actions"><button type="button" class="primary" onclick={() => (settingsOpen = false)}>Done</button></div></div>
 	</Modal>
 {/if}

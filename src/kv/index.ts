@@ -7,6 +7,9 @@
  *
  * One shared connection per page (or worker), opened on first use; Safari sometimes closes it on its
  * own, then the next use opens a new one.
+ *
+ * Based on idb-keyval by Jake Archibald (Apache-2.0; its notice is in src/licenses/texts and in every
+ * app's third-party notices, see keel-licenses).
  */
 
 export const DB_NAME = 'keyval-store';

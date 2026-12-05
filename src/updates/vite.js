@@ -42,7 +42,9 @@ export function appVersion(envPrefix) {
 }
 
 /** What the service worker precaches by default: the whole app (never version.json, see `pwaOptions`) */
-const GLOB_PATTERNS = ['**/*.{js,css,html,svg,png}'];
+// (the third-party notices too: Settings shows them offline as well; precached by revision, so
+// downloaded again only when they change)
+const GLOB_PATTERNS = ['**/*.{js,css,html,svg,png}', 'third-party-notices.txt'];
 
 /**
  * The vite-plugin-pwa options `keel/updates` needs, given the app's manifest: its own service

@@ -23,6 +23,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+      # the demo's third-party notices match Keel's dependencies (as the apps' CI checks theirs)
+      - run: node src/licenses/licenses.mjs --check --out demo/public/third-party-notices.txt
       - run: npm test
       - run: npm run test:e2e
       - if: failure()

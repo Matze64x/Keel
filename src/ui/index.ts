@@ -18,6 +18,7 @@ export { attempt } from './attempt';
 export { default as EmptyState } from './EmptyState.svelte';
 export { errorMessage } from './errors';
 export { default as Modal } from './Modal.svelte';
+export { default as OpenSourceLicenses } from './OpenSourceLicenses.svelte';
 export { default as PageBar } from './PageBar.svelte';
 export { default as NoticeMessage } from './NoticeMessage.svelte';
 export { default as Notices } from './Notices.svelte';

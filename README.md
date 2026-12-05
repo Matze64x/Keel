@@ -179,6 +179,8 @@ The app shell, the same in every app (see [The apps' shared look and flows](#the
   `'Mod+z'`, where there's a keyboard).
 - `preventPinchZoom()`: no pinch zoom on iOS (see `adaptive.css` below), once at start; only acts
   on touch screens.
+- `<OpenSourceLicenses />`: a button "Open-source licenses" that shows the app's third-party notices
+  (`public/third-party-notices.txt`, see `keel-licenses`) in a dialog; for Settings → App.
 - `<UndoImportNotice {workspace}>`: the banner after an import, "Imported." with Undo import, as
   long as it can be undone (until the next change, also after a restart); dismissing it keeps the
   import (`workspace.keepImport()`). Among `<Notices>`' children, so it waits behind an open dialog
@@ -661,6 +663,32 @@ its QR code had, the QR layout, the PC pairing code, the mDNS announcement); a f
 synced gets the app's default TCP port. CashGuard's stricter reading of `sync.json` isn't kept:
 Keel reads every app's files (all of them write every field).
 
+### `keel-licenses`: the third-party notices
+
+Distributing an app (the web app, the desktop installers, selling it) requires shipping the
+licenses and copyright notices of what it's built with. `npx keel-licenses` (in the app's repo)
+writes them to `public/third-party-notices.txt`; commit it. The web app serves it (precached, so
+offline too), the desktop app has it in its bundle, and `<OpenSourceLicenses />` (keel/ui, a
+button for Settings → App) shows it.
+
+- What's in it:
+  - JavaScript: the npm packages reachable from `dependencies`, plus build tools whose code ends up
+    in the bundle (Svelte's runtime, Vite's and vite-plugin-pwa's helpers, workbox-window), except
+    the app and Keel; and what Keel's own code is based on (idb-keyval, for src/kv).
+  - Rust: every crate compiled into the desktop app for the release targets (Linux, Windows),
+    normal dependencies only (a few build-time crates remain: Cargo merges features), and the Rust
+    standard library.
+  - Each package's license and notice files (also `LICENSES/` and `third_party/` folders). A choice
+    like "MIT OR Apache-2.0" is used under MIT, and the declined licenses' own files are left out;
+    notices like `LICENSE-THIRD-PARTY` stay. A package without a license file gets the standard
+    text with its authors (MIT, ISC, BSD-3-Clause) or is named with others of its license. Each
+    distinct text once; where the MPL-2.0 parts' source is. Deterministic: code-point order, no dates.
+- Anything that isn't a package (an icon traced from a public-domain drawing, a sound, data):
+  `licenses.json` in the repo, `[{ "name", "what", "license", "source", "text"? }]`.
+- The CI (app-test-and-publish.yml, desktop job) runs `npm exec --no -- keel-licenses --check`: it
+  fails while the file doesn't match the dependencies, e.g. after a bump. Run `npx keel-licenses`
+  and commit. Generate the file before moving the workflow pin to a Keel commit that has this check.
+
 ### `keel/test/playwright`: the end-to-end test setup
 
 The whole Playwright config, in `playwright.config.ts`:
@@ -725,7 +753,7 @@ the rest is this list, which each app follows.
   in this order: **Appearance** (`ThemeSetting`, then other display settings of this device, e.g.
   the date format), the app's own sections (e.g. Days, Piano, Keyboard), **Devices**
   (keel/sync's Devices), **Data** (Import, Export, "Clear data…", in a `.button-row`; the backup on
-  desktop; undoing an import is the `UndoImportNotice` banner, not a button here), **App** (version, updates, Copy log), then "Done". Notes say "On this
+  desktop; undoing an import is the `UndoImportNotice` banner, not a button here), **App** (version, updates, Copy log, `OpenSourceLicenses`), then "Done". Notes say "On this
   device only." or "For all synced devices." The sync switch is in the top bar, not here.
 - **Empty screens**: `EmptyState`: what's missing plus the button that adds the first one.
 - **Theme**: Automatic (default) / Light / Dark per device; colors by role as above.

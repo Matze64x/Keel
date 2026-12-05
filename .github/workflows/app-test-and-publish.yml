@@ -60,6 +60,9 @@ jobs:
       - run: npm ci && npm run build
       # the npm and Rust sides of Tauri on one major.minor, as `tauri build` (only the release runs it) demands
       - run: npx keel-release tauri-versions
+      # the third-party notices the app ships (public/third-party-notices.txt) match its dependencies
+      # (npm exec --no: only the app's own keel-licenses, never one downloaded from the registry)
+      - run: npm exec --no -- keel-licenses --check
       - run: cargo test
         working-directory: src-tauri
       - run: cargo clippy --all-targets -- -D warnings
