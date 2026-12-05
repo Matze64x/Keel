@@ -5,10 +5,10 @@
  *   under one, so a change writes only its record (with years of records, rewriting everything on
  *   every tap took tens of milliseconds and battery).
  *
- * All apps on one origin (e.g. github.io) share idb-keyval's default database: every key here is
+ * All apps on one origin (e.g. github.io) share one IndexedDB database (src/kv, the one idb-keyval used before): every key here is
  * the app's own (prefixed by it), and nothing is ever deleted outside the app's prefixes.
  */
-import { createStore, del, get, promisifyRequest, type UseStore } from 'idb-keyval';
+import { createStore, del, get, promisifyRequest, type UseStore } from '../kv';
 
 /** A snapshot as file text (assembled from its parts when loaded) */
 export interface StoredSnapshot {
@@ -55,8 +55,8 @@ function checkKey(name: string, key: string): string {
 
 /** What both layouts share: the bases, the revision check, telling the other tabs */
 abstract class Storage {
-	// idb-keyval's default database and store, opened explicitly to write several keys in one transaction
-	protected readonly store: UseStore = createStore('keyval-store', 'keyval');
+	// the shared database and store (keel's kv), a connection of its own, to write several keys in one transaction
+	protected readonly store: UseStore = createStore();
 	readonly #basePrefix: string;
 	// One channel for sending and receiving: a channel doesn't receive its own messages, so a tab is
 	// only told about saves of other tabs (a second channel object in the same tab would hear them).

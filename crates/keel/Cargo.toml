@@ -16,7 +16,6 @@ sync = [
   "dep:serde",
   "dep:serde_json",
   "dep:qrcode",
-  "dep:gethostname",
   "dep:sha2",
   "dep:getrandom",
   "dep:rustls",
@@ -25,7 +24,7 @@ sync = [
   "dep:mdns-sd",
 ]
 # the desktop app updates itself from the app's GitHub releases (Tauri's updater: signed packages)
-updater = ["desktop", "dep:tauri-plugin-updater", "dep:serde", "dep:serde_json", "dep:open"]
+updater = ["desktop", "dep:tauri-plugin-updater", "dep:serde", "dep:serde_json"]
 
 [dependencies]
 log = { version = "0.4", optional = true }
@@ -37,7 +36,6 @@ tauri-plugin-single-instance = { version = "2", optional = true }
 str0m = { version = "0.25", default-features = false, features = ["rust-crypto"], optional = true }
 serde_json = { version = "1", optional = true }
 qrcode = { version = "0.14", default-features = false, features = ["svg"], optional = true }
-gethostname = { version = "1", optional = true }
 sha2 = { version = "0.10", optional = true }
 getrandom = { version = "0.3", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
@@ -47,8 +45,6 @@ tokio = { version = "1.54.1", features = ["net", "io-util", "time", "macros", "r
 mdns-sd = { version = "0.22.0", features = ["async"], optional = true }
 # (no zip: the releases have the Windows installer itself, and Linux installs with Keel's own step)
 tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls"], optional = true }
-# (the release page in the browser: ShellExecute on Windows, xdg-open and the like on Linux)
-open = { version = "5", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

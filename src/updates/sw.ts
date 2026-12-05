@@ -9,7 +9,7 @@
  * `startServiceWorker`.
  */
 /// <reference lib="webworker" />
-import { get } from 'idb-keyval';
+import { get } from '../kv';
 import { cleanupOutdatedCaches, PrecacheController, PrecacheRoute } from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
 import { mayInstall, type UpdatePolicy } from './policy';
@@ -18,7 +18,7 @@ declare const self: ServiceWorkerGlobalScope;
 
 export interface ServiceWorkerOptions {
 	/**
-	 * IndexedDB key of the update policy (idb-keyval's default store, which all apps on one origin
+	 * IndexedDB key of the update policy (Keel's shared store (src/kv), which all apps on one origin
 	 * share, e.g. github.io: prefix it with the app's name). The same as the page's (`Updates`).
 	 */
 	readonly policyKey: string;

@@ -4,7 +4,7 @@
  * themselves). It reconnects by itself: when the app comes back to the foreground, the network
  * returns, or after a growing pause. Only one tab of the app syncs at a time (Web Locks).
  */
-import { get, set, update } from 'idb-keyval';
+import { get, set, update } from '../kv';
 import { log } from '../log';
 import { errorMessage } from '../ui/errors';
 import { SyncManager } from './manager.svelte';

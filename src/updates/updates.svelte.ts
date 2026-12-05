@@ -25,7 +25,7 @@
  * and a service worker that calls `startServiceWorker` (`keel/updates/sw`); the `appVersion` Vite
  * plugin (`keel/updates/vite`), which also writes `version.json`.
  */
-import { set } from 'idb-keyval';
+import { set } from '../kv';
 import { log } from '../log';
 import type * as Desktop from './desktop';
 import type { UpdatePolicy } from './policy';
@@ -56,7 +56,7 @@ const isDesktop = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in wind
 
 export interface UpdatesOptions {
 	/**
-	 * IndexedDB key of the update policy (idb-keyval's default store, which all apps on one origin
+	 * IndexedDB key of the update policy (Keel's shared store (src/kv), which all apps on one origin
 	 * share, e.g. github.io: prefix it with the app's name). The same as the service worker's.
 	 * Never change it: the installed app's service worker reads the stored policy by this key.
 	 */

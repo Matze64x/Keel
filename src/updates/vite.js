@@ -34,7 +34,7 @@ export function appVersion(envPrefix) {
 	const version = appVersionString(envPrefix);
 	return {
 		name: 'keel-app-version',
-		config: () => ({ define: { __APP_VERSION__: JSON.stringify(version) }, optimizeDeps: { exclude: ['keel'], include: ['keel > jsqr', 'keel > idb-keyval'] } }),
+		config: () => ({ define: { __APP_VERSION__: JSON.stringify(version) }, optimizeDeps: { exclude: ['keel'], include: ['keel > jsqr'] } }),
 		generateBundle() {
 			this.emitFile({ type: 'asset', fileName: 'version.json', source: `${JSON.stringify({ version })}\n` });
 		},

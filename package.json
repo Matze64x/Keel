@@ -63,7 +63,6 @@
     }
   },
   "dependencies": {
-    "idb-keyval": "^6.3.0",
     "jsqr": "^1.4.0",
     "workbox-core": "^7.4.1",
     "workbox-precaching": "^7.4.1",
@@ -77,6 +76,7 @@
     "@tsconfig/svelte": "^5.0.8",
     "@types/node": "^24.19.2",
     "fake-indexeddb": "^6.2.8",
+    "idb-keyval": "^6.3.0",
     "svelte": "^5.57.3",
     "svelte-check": "^4.7.7",
     "typescript": "~6.0.3",

@@ -97,9 +97,27 @@ pub fn constant_time_eq(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+/// The computer's name, as the system shows it: Windows' COMPUTERNAME, the Mac's computer name
+/// (`scutil`), Linux's host name. "PC" if none is found.
 fn default_name() -> String {
-    let name = gethostname::gethostname().to_string_lossy().trim().to_string();
+    let name = computer_name().unwrap_or_default().trim().to_string();
     if name.is_empty() { "PC".into() } else { name }
+}
+
+#[cfg(windows)]
+fn computer_name() -> Option<String> {
+    std::env::var("COMPUTERNAME").ok()
+}
+
+#[cfg(target_os = "macos")]
+fn computer_name() -> Option<String> {
+    let output = std::process::Command::new("scutil").args(["--get", "ComputerName"]).output().ok()?;
+    output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn computer_name() -> Option<String> {
+    std::fs::read_to_string("/proc/sys/kernel/hostname").or_else(|_| std::fs::read_to_string("/etc/hostname")).ok().or_else(|| std::env::var("HOSTNAME").ok())
 }
 
 impl SyncState {

@@ -13,7 +13,7 @@ export interface SyncNames {
 	readonly codePrefix: string;
 	/** The WebRTC data channel's label, e.g. 'discipline' (negotiated, id 0: kept as the desktop side has it) */
 	readonly channelLabel: string;
-	/** IndexedDB key (idb-keyval's default store) of this device's id and its pairings, e.g. 'discipline-sync-v1' */
+	/** IndexedDB key (Keel's shared store, src/kv) of this device's id and its pairings, e.g. 'discipline-sync-v1' */
 	readonly storageKey: string;
 	/** The Web Lock that lets one tab sync, e.g. 'discipline-sync' */
 	readonly lockName: string;

@@ -81,7 +81,7 @@ const stop = await updates.start(() => workspace.settled().then(() => workspace.
 
 Type checking: the page's tsconfig needs the types `vite/client` and `vite-plugin-pwa/client`; the
 service worker's needs the lib `WebWorker` and the types `vite-plugin-pwa/client`. Use
-`APP_VERSION`: `__APP_VERSION__` is only declared inside Keel. `idb-keyval` and `workbox-*` come
+`APP_VERSION`: `__APP_VERSION__` is only declared inside Keel. `workbox-*` and `jsqr` come
 with Keel.
 
 The app is expected to use native `<dialog>` elements for anything being edited: an automatic
@@ -340,7 +340,7 @@ storage: {
 
 The data must be immutable, and a change must keep the unchanged objects: the workspace compares by
 identity (whether something changed, what undo still applies to, which records to write, what the
-backup has). All apps on one origin share idb-keyval's default store: every key and prefix must be
+backup has). All apps on one origin share one IndexedDB store (Keel's src/kv, the database idb-keyval used before): every key and prefix must be
 the app's own (an empty one is refused); nothing outside them is ever deleted.
 
 Moving an app to it: the options carry the app's existing keys, literally (they're on users'
@@ -485,7 +485,7 @@ Rust side against keel/sync.
 - The app's e2e hook that builds a `SyncManager` (e.g. `__disciplineTest` in sync.spec) changes to
   `new SyncManager({ workspace, format, names, report }, self)`.
 - The dev server finds Keel's own dependencies late (Keel isn't pre-bundled), and may reload the
-  page while you work (the e2e tests use a build, so not there): the `appVersion` plugin pre-bundles `jsqr` and `idb-keyval`; add
+  page while you work (the e2e tests use a build, so not there): the `appVersion` plugin pre-bundles `jsqr`; add
   the Tauri modules the app uses to its own `optimizeDeps.include` if that happens.
 
 ### `keel/log`: the diagnostics log
@@ -520,7 +520,7 @@ import { APP_VERSION } from 'keel/updates';
 void log.start({ storageKey: 'discipline-log-v1', appName: 'Discipline', version: APP_VERSION });
 ```
 
-`start` loads the kept lines (IndexedDB, idb-keyval's default store: prefix the key with the app's
+`start` loads the kept lines (IndexedDB, Keel's shared store: prefix the key with the app's
 name) and keeps the newest 500, saved 2 s after a new line and when the app goes to the background
 (a reload right after a line may lose it; `flush()` saves now, `flushWithin(ms)` waits at most that
 long, e.g. before a reload: keel/updates does so, so a storage that doesn't answer never holds up

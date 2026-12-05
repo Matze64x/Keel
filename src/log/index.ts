@@ -4,13 +4,13 @@
  * no habit, transaction or note content, no pairing secrets or tokens. It may name devices and
  * their local addresses. Nothing is ever sent anywhere: the user copies it by hand (`copy()`).
  *
- * Kept on the device (IndexedDB, idb-keyval's default store, under the app's `storageKey`): the
+ * Kept on the device (IndexedDB, Keel's shared store (src/kv), under the app's `storageKey`): the
  * newest `LOG_LIMIT` entries. In the desktop app, `text()` adds the Rust side's lines (command
  * `keel_log` of the crate's feature `desktop`), marked `[pc]`.
  *
  * Logging never throws and never waits: a failing storage only means the lines aren't kept.
  */
-import { get, set } from 'idb-keyval';
+import { get, set } from '../kv';
 
 export type LogLevel = 'info' | 'warn' | 'error';
 
@@ -30,7 +30,7 @@ export interface StoredLog {
 }
 
 export interface LogOptions {
-	/** IndexedDB key, e.g. 'discipline-log-v1' (idb-keyval's default store, which all apps on one origin share) */
+	/** IndexedDB key, e.g. 'discipline-log-v1' (Keel's shared store, which all apps on one origin share) */
 	readonly storageKey: string;
 	/** Shown in the header of `text()`, e.g. 'Discipline' */
 	readonly appName: string;

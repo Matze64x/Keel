@@ -544,7 +544,37 @@ pub fn updater_install_on_exit(app: AppHandle, enabled: bool) -> Result<(), Stri
 #[tauri::command]
 pub fn updater_open_page(app: AppHandle) -> Result<(), String> {
     let page = state(&app)?.lock().update.as_ref().and_then(|update| page_of(&app, update)).ok_or("No release page: check first.")?;
-    open::that_detached(&page).map_err(|e| format!("Can’t open {page}: {e}"))
+    open_in_browser(&page).map_err(|e| format!("Can’t open {page}: {e}"))
+}
+
+/// Opens an https page in the default browser, without waiting for it.
+fn open_in_browser(url: &str) -> std::io::Result<()> {
+    if !url.starts_with("https://") {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not an https page"));
+    }
+    #[cfg(windows)]
+    let mut command = {
+        // (rundll32's URL handler: unlike `cmd /c start`, no shell parsing of the URL)
+        let mut c = std::process::Command::new("rundll32");
+        c.args(["url.dll,FileProtocolHandler", url]);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut c = std::process::Command::new("open");
+        c.arg(url);
+        c
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let mut command = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(url);
+        c
+    };
+    let mut child = command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn()?;
+    // (waited for in the background: no zombie process left until the app exits)
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 /// Installs a downloaded update when the app exits, if keel/updates asked for it (automatic updates).

@@ -39,7 +39,7 @@ export interface StoredRecord {
 }
 
 /**
- * Where the workspace is stored (IndexedDB, idb-keyval's default store, which all apps on one origin
+ * Where the workspace is stored (IndexedDB, Keel's shared store (src/kv), which all apps on one origin
  * share). The keys are literal: they're on users' devices, so they never change (and never derive
  * them); each must be the app's own (prefixed with its name).
  */
