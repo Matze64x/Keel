@@ -349,6 +349,11 @@ export class Updates {
 		}
 	}
 
+	/** The update setting (the app's, read through `isAutomatic`): new versions automatically, or after "Update" */
+	get automatic(): boolean {
+		return this.#options.isAutomatic();
+	}
+
 	/** Changes the update setting */
 	async setAutomatic(auto: boolean): Promise<void> {
 		log.info('updates', `Updates set to ${auto ? 'automatic' : 'after “Update”'}`);

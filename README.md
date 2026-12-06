@@ -663,6 +663,18 @@ its QR code had, the QR layout, the PC pairing code, the mDNS announcement); a f
 synced gets the app's default TCP port. CashGuard's stricter reading of `sync.json` isn't kept:
 Keel reads every app's files (all of them write every field).
 
+### `keel/settings`: the shared parts of Settings
+
+```svelte
+<h3>App</h3>
+<AppSection {updates} />
+```
+
+- `<AppSection updates>`: Settings → App, the same in every app: the version, the update controls
+  (Check for updates / Update / Download with their status, the Updates choice Automatic / Manual
+  with "On this device only.", none in a portable copy), Copy log (with its notice) and
+  `OpenSourceLicenses`. The app writes the heading. `updates.automatic` reads the app's setting.
+
 ### `keel-licenses`: the third-party notices
 
 Distributing an app (the web app, the desktop installers, selling it) requires shipping the
@@ -753,7 +765,7 @@ the rest is this list, which each app follows.
   in this order: **Appearance** (`ThemeSetting`, then other display settings of this device, e.g.
   the date format), the app's own sections (e.g. Days, Piano, Keyboard), **Devices**
   (keel/sync's Devices), **Data** (Import, Export, "Clear data…", in a `.button-row`; the backup on
-  desktop; undoing an import is the `UndoImportNotice` banner, not a button here), **App** (version, updates, Copy log, `OpenSourceLicenses`), then "Done". Notes say "On this
+  desktop; undoing an import is the `UndoImportNotice` banner, not a button here), **App** (keel/settings' `AppSection`), then "Done". Notes say "On this
   device only." or "For all synced devices." The sync switch is in the top bar, not here.
 - **Empty screens**: `EmptyState`: what's missing plus the button that adds the first one.
 - **Theme**: Automatic (default) / Light / Dark per device; colors by role as above.

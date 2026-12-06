@@ -3,12 +3,13 @@
 	and update notice; the update setting is kept in localStorage), and `keel/ui` (UiDemo).
 -->
 <script lang="ts">
-	import { APP_VERSION, Updates } from 'keel/updates';
+	import { Updates } from 'keel/updates';
 	import { NoticeMessage, Notices, notices } from 'keel/ui';
 	import { demo } from './demo.svelte';
 	import { onMount } from 'svelte';
 	import { POLICY_KEY } from './policy-key';
 	import ListDemo from './ListDemo.svelte';
+	import { AppSection } from 'keel/settings';
 	import UiDemo from './UiDemo.svelte';
 
 	const SETTING_KEY = 'keel-demo-updates';
@@ -37,30 +38,11 @@
 </header>
 
 <main>
-	<p>Version {APP_VERSION}</p>
 	{#if updates.release}<p>Desktop release {updates.release}</p>{/if}
-	{#if updates.supported}
-		<p>
-			{#if updates.available && updates.manual}
-				<!-- (a portable copy: the new version is downloaded by hand) -->
-				<button onclick={() => void updates.apply()}>Download</button>
-				<span>Version {updates.newVersion} available.</span>
-			{:else if updates.available}
-				<button disabled={updates.busy} onclick={() => void updates.apply()}>{updates.updating ? 'Updating…' : 'Update'}</button>
-				<span>New version available.</span>
-			{:else}
-				<button disabled={updates.busy} onclick={() => void updates.check()}>Check for updates</button>
-				{#if updates.checked !== null && !updates.busy}<span>Up to date.</span>{/if}
-			{/if}
-		</p>
-		{#if updates.failure}<p role="alert">{updates.failure}</p>{/if}
-		<!-- (a portable copy never updates itself: no setting) -->
-		<fieldset hidden={updates.manual}>
-			<legend>Updates</legend>
-			<label><input type="radio" name="updates" checked={automatic} onchange={() => void updates.setAutomatic(true)} /> Automatic</label>
-			<label><input type="radio" name="updates" checked={!automatic} onchange={() => void updates.setAutomatic(false)} /> Manual</label>
-		</fieldset>
-	{/if}
+	<!-- (Settings → App, as in the apps) -->
+	<section aria-label="App">
+		<AppSection {updates} />
+	</section>
 	<button onclick={() => dialog?.showModal()}>Open a dialog</button>
 	<UiDemo />
 	<ListDemo />
