@@ -44,11 +44,17 @@ export const storages: Record<Layout, WorkspaceStorage<NotesData>> = {
 
 export const files = new DesktopFiles({ fileTypeName: 'Demo file', backupFileName: 'keel-demo-backup.json' });
 
-/** The backup setting, kept in localStorage like the apps' settings */
+/** The backup setting, kept in localStorage like the apps' settings (and reactive, as theirs are) */
 const BACKUP_KEY = 'keel-demo-backup-path';
+// (the unit tests import this in Node, without localStorage)
+let backupPathValue = $state(typeof localStorage === 'undefined' ? null : localStorage.getItem(BACKUP_KEY));
 export const backupPath: BackupPathSetting = {
-	get: () => localStorage.getItem(BACKUP_KEY),
-	set: (path) => (path ? localStorage.setItem(BACKUP_KEY, path) : localStorage.removeItem(BACKUP_KEY)),
+	get: () => backupPathValue,
+	set: (path) => {
+		backupPathValue = path;
+		if (path) localStorage.setItem(BACKUP_KEY, path);
+		else localStorage.removeItem(BACKUP_KEY);
+	},
 };
 
 export class NotesWorkspace extends Workspace<NotesData, ImportPlan, number> {

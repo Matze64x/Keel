@@ -4,10 +4,11 @@
 -->
 <script lang="ts">
 	import { dataLocation, isDesktop } from 'keel/desktop';
-	import { errorMessage, Notices, UndoImportNotice } from 'keel/ui';
+	import { errorMessage, Modal, Notices, UndoImportNotice } from 'keel/ui';
+	import { DataSection } from 'keel/settings';
 	import { onMount } from 'svelte';
 	import { addNote, deleteNote, setTitle } from './notes';
-	import { backupPath, files, NotesWorkspace, type ImportCandidate, type Layout } from './workspace.svelte';
+	import { NotesWorkspace, type ImportCandidate, type Layout } from './workspace.svelte';
 
 	let { layout }: { layout: Layout } = $props();
 
@@ -19,7 +20,7 @@
 	let candidate = $state.raw<ImportCandidate | null>(null);
 	let newNote = $state('');
 	let title = $state('');
-	let backup = $state(backupPath.get());
+	let settingsOpen = $state(false);
 	let dataFolder = $state('');
 	/** A note typed here is added once typing pauses (as an editor saving typing), held back until then */
 	let draft = $state('');
@@ -74,12 +75,7 @@
 		if (file) candidate = workspace.planImport(file.name, await file.text());
 	}
 
-	async function chooseBackup() {
-		const path = await files.chooseFileToSave('Back up to', backup ?? (await files.suggestedBackupPath()));
-		if (!path) return;
-		await workspace.setBackupPath(path);
-		backup = path;
-	}
+	const chooseBackup = () => workspace.chooseBackupFile();
 
 	async function clear() {
 		const wasUnreadable = workspace.unreadable;
@@ -179,13 +175,34 @@
 
 	{#if isDesktop}
 		<section aria-label="Backup">
-			<p>Backup: {backup ?? 'off'}</p>
+			<p>Backup: {workspace.backupPath ?? 'off'}</p>
 			<button onclick={() => void act(chooseBackup)}>Choose backup…</button>
-			{#if backup}<button onclick={() => void act(async () => (await workspace.setBackupPath(null), (backup = null)))}>Turn off backup</button>{/if}
+			{#if workspace.backupPath}<button onclick={() => void act(() => workspace.setBackupPath(null))}>Turn off backup</button>{/if}
 			<p>Data folder: {dataFolder}</p>
+			<button onclick={() => (settingsOpen = true)}>Settings</button>
 		</section>
 	{/if}
 </main>
+
+<!-- (Settings → Data as in the apps, on its own here) -->
+{#if settingsOpen}
+	<Modal title="Settings" onclose={() => (settingsOpen = false)}>
+		<DataSection
+			{workspace}
+			busy={!workspace.ready}
+			loadFailed={workspace.unreadable}
+			syncing={false}
+			clears="all notes"
+			shortcuts={false}
+			onimport={() => (settingsOpen = false)}
+			onexport={() => (settingsOpen = false)}
+			onclear={() => {
+				settingsOpen = false;
+				void act(clear);
+			}}
+		/>
+	</Modal>
+{/if}
 
 <!-- (as in the apps: undoing an import is the banner's, not a button in Settings) -->
 <Notices><UndoImportNotice {workspace} /></Notices>

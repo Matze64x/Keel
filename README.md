@@ -365,7 +365,7 @@ The workspace (reactive: `ready`, `unreadable`, `revision`, `backupError`, `data
   `chooseImport()` (desktop), `applyImport(candidate)` (refused if the data changed since),
   `undoImport()`, `keepImport()` (no longer undoable, e.g. the banner dismissed), `exportFile()`
   (call right from the click).
-- `setBackupPath(path | null)`, `backupNow()`, `flushBackup()`.
+- `backupPath` (the backup file, null: none), `chooseBackupFile()` (the dialog, suggesting the current file or one in the Documents folder), `setBackupPath(path | null)`, `backupNow()`, `flushBackup()`.
 - `clear()`: no undo; forgets every peer's base (only while sync is off); the backup file keeps
   the last data. If the data was `unreadable`, the app reloads the page afterward.
 - Sync (`SyncStore`): `current()`, `transact(peer, change)`, `onChange(listener)`, `forgetPeer(peer)`.
@@ -663,17 +663,48 @@ its QR code had, the QR layout, the PC pairing code, the mDNS announcement); a f
 synced gets the app's default TCP port. CashGuard's stricter reading of `sync.json` isn't kept:
 Keel reads every app's files (all of them write every field).
 
-### `keel/settings`: the shared parts of Settings
+### `keel/settings`: the Settings dialog
 
 ```svelte
-<h3>App</h3>
-<AppSection {updates} />
+<SettingsDialog
+	bind:theme={settings.theme}
+	{workspace} {sync} {updates}
+	formatDate={(ms) => formatDay(ms)}
+	busy={!workspace.ready} loadFailed={workspace.unreadable}
+	clears="all habits and entries"
+	{onimport} {onexport} {onclear} {onclose}
+>
+	{#snippet appearance()}<label for="date-style">Date format</label> …{/snippet}
+	<DaysSection dayStart={…} weekStart={…} dayStarts={DAY_STARTS} disabled={busy} note="…" onchange={(changes) => workspace.edit(…)} />
+	<SettingsSection title="Piano">…</SettingsSection>
+</SettingsDialog>
 ```
 
-- `<AppSection updates>`: Settings → App, the same in every app: the version, the update controls
-  (Check for updates / Update / Download with their status, the Updates choice Automatic / Manual
-  with "On this device only.", none in a portable copy), Copy log (with its notice) and
-  `OpenSourceLicenses`. The app writes the heading. `updates.automatic` reads the app's setting.
+- `<SettingsDialog>`: the whole dialog, the same in every app and always in this order:
+  **Appearance** (`ThemeSetting`, then the app's `appearance` snippet), the app's own sections
+  (`children`), **Devices** (keel/sync's `Devices`), **Data**, **App**, then "Done". A line between
+  sections. A SettingsSection styles its direct children alike in every app: `label`, `.muted`
+  (`.muted.note` for "On this device only." and the like), `.error`, `p` without margins. A dialog
+  opened from Settings (e.g. Cartula's Editor colors) goes next to `<SettingsDialog>`, not inside it.
+  - `clears`: what Clear data deletes ("Deletes all habits and entries on this device. Other
+    devices keep theirs…").
+  - `shortcuts` (default true): the app has Mod+O / Mod+S, shown on Import and Export.
+  - `onimport`, `onexport`: the app closes the dialog and starts the file action right in the
+    click; `onclear`: called once the user confirmed "Clear data?" here; the app closes the dialog
+    and clears.
+- `<SettingsSection title>`: one of the app's sections (h3 + content).
+- `<DaysSection>`: Days for an app that counts days (new day starts at, week starts on; "For all
+  synced devices."). The change is the app's (`onchange(change: DaysChange)`, an edit of its data:
+  the app decides whether it can be undone); a failure shows in the section and the control goes
+  back to the setting.
+- `<DataSection>`: Settings → Data on its own (SettingsDialog includes it): Import, Export, "Clear
+  data…" (asked first; disabled while syncing, `syncing`), the last file, and on desktop the backup
+  file (Choose… / Change… / Turn off, with `workspace.chooseBackupFile()`) and the data folder.
+  Takes anything shaped like `DataWorkspace` (keel/workspace's `Workspace` is).
+- `<AppSection updates>`: Settings → App: the version, the update controls (Check for updates /
+  Update / Download with their status, the Updates choice Automatic / Manual with "On this device
+  only.", none in a portable copy), Copy log (with its notice) and `OpenSourceLicenses`.
+  `updates.automatic` reads the app's setting.
 
 ### `keel-licenses`: the third-party notices
 
@@ -761,11 +792,11 @@ the rest is this list, which each app follows.
   right. Dialogs whose choices apply at once have only "Done". Screens that edit text autosave.
 - **Deleting**: at once, with a notice "Deleted “X”." offering Undo (Mod+Z). A confirmation only for
   what can't be undone, i.e. "Clear data?" (Cancel, then "Clear data" as `.primary.danger`).
-- **Settings** (the gear, Mod+,): a full-screen Modal "Settings". Every section has an h3 heading,
+- **Settings** (the gear, Mod+,): keel/settings' `SettingsDialog`, a full-screen Modal "Settings". Every section has an h3 heading,
   in this order: **Appearance** (`ThemeSetting`, then other display settings of this device, e.g.
   the date format), the app's own sections (e.g. Days, Piano, Keyboard), **Devices**
   (keel/sync's Devices), **Data** (Import, Export, "Clear data…", in a `.button-row`; the backup on
-  desktop; undoing an import is the `UndoImportNotice` banner, not a button here), **App** (keel/settings' `AppSection`), then "Done". Notes say "On this
+  desktop; undoing an import is the `UndoImportNotice` banner, not a button here), **App** (`AppSection`), then "Done". Notes say "On this
   device only." or "For all synced devices." The sync switch is in the top bar, not here.
 - **Empty screens**: `EmptyState`: what's missing plus the button that adds the first one.
 - **Theme**: Automatic (default) / Light / Dark per device; colors by role as above.

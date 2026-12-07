@@ -1,7 +1,7 @@
 <!--
 	Settings → App, the same in every app: the version, the update controls (Check for updates /
 	Update / Download, and the Updates choice where the app updates itself), Copy log and the
-	open-source licenses. The app puts its `<h3>App</h3>` above it, last before Done.
+	open-source licenses. SettingsDialog shows it as its last section; on its own, the app writes the heading.
 
 	`updates`: the app's Updates (keel/updates); the log is keel/log's.
 -->

@@ -281,6 +281,50 @@ for (const layout of ['single', 'records'] as const) {
 	});
 }
 
+test('Settings → Data: the backup file is chosen, changed and turned off there; clearing asks first and names it', async ({ page }) => {
+	await installFakeTauri(page);
+	await page.goto('/?workspace=single');
+	await expect(page.getByLabel('New note')).toBeVisible();
+	await importFile(page);
+	await page.getByRole('button', { name: 'Settings' }).click();
+	const settings = page.getByRole('dialog', { name: 'Settings' });
+	const data = settings.getByRole('region', { name: 'Data' });
+	await expect(data).toContainText('Last file: notes.json');
+	// (no shortcuts in this app: no hint on the buttons)
+	await expect(data.getByRole('button', { name: 'Import' })).not.toHaveAttribute('title');
+
+	// suggested in the Documents folder; canceling changes nothing
+	await onFake(page, 'fake.dialogPath = null');
+	await data.getByRole('button', { name: 'Choose…' }).click();
+	await expect.poll(async () => (await fakeState(page)).defaultPaths).toEqual(['/home/user/Documents/keel-demo-backup.json']);
+	await expect(data.getByRole('button', { name: 'Choose…' })).toBeVisible();
+
+	await onFake(page, 'fake.dialogPath = arg', BACKUP);
+	await data.getByRole('button', { name: 'Choose…' }).click();
+	await expect(data.locator('code.path')).toHaveText(BACKUP);
+	await expect.poll(() => notesIn(page, BACKUP)).toBe(3);
+	// changing it suggests the current one
+	await onFake(page, 'fake.dialogPath = null');
+	await data.getByRole('button', { name: 'Change…' }).click();
+	await expect.poll(async () => (await fakeState(page)).defaultPaths.at(-1)).toBe(BACKUP);
+
+	await data.getByRole('button', { name: 'Clear data…' }).click();
+	const ask = page.getByRole('dialog', { name: 'Clear data?' });
+	await expect(ask).toHaveText(/Deletes all notes on this device\. Other devices keep theirs, and so does the backup file\./);
+	await ask.getByRole('button', { name: 'Cancel' }).click();
+	await expect(notes(page)).toHaveCount(3);
+
+	await data.getByRole('button', { name: 'Turn off' }).click();
+	await expect(data.getByRole('button', { name: 'Choose…' })).toBeVisible();
+	await expect(page.getByText('Backup: off')).toBeVisible();
+	await data.getByRole('button', { name: 'Clear data…' }).click();
+	await expect(ask).not.toContainText('backup file');
+	await ask.getByRole('button', { name: 'Clear data', exact: true }).click();
+	await expect(settings).toBeHidden();
+	await expect(notes(page)).toHaveCount(0);
+	expect(await notesIn(page, BACKUP)).toBe(3);
+});
+
 test.describe('dialogs', () => {
 	test.beforeEach(async ({ page }) => {
 		await installFakeTauri(page);
@@ -312,5 +356,7 @@ test.describe('dialogs', () => {
 
 	test('the app says where it keeps its data', async ({ page }) => {
 		await expect(page.getByText('Data folder: /home/me/Demo-data (portable)')).toBeVisible();
+		await page.getByRole('button', { name: 'Settings' }).click();
+		await expect(page.getByRole('dialog', { name: 'Settings' })).toContainText('Data folder (portable): /home/me/Demo-data');
 	});
 });

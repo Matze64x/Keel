@@ -64,6 +64,10 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	revision = $state(0);
 	/** Desktop app: why the last backup failed (null: it worked, or there is none) */
 	backupError = $state<string | null>(null);
+	/** Desktop app: the backup file (null: none), read from the app's setting (reactive if that is, as the apps' are) */
+	get backupPath(): string | null {
+		return this.#options.backupPath.get();
+	}
 
 	readonly data = $derived(this.#current.working);
 	readonly fileName = $derived(this.#current.fileName);
@@ -282,6 +286,16 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 		this.backupError = null;
 		clearTimeout(this.#backupTimer);
 		if (path) await this.backupNow();
+	}
+
+	/**
+	 * Lets the user choose the backup file (the current one, or one in the Documents folder, is
+	 * suggested) and sets it; canceling changes nothing. Throws if the dialog fails.
+	 */
+	async chooseBackupFile(): Promise<void> {
+		const files = this.#options.files;
+		const path = await files.chooseFileToSave('Back up to', this.backupPath ?? (await files.suggestedBackupPath()));
+		if (path) await this.setBackupPath(path);
 	}
 
 	/** Writes the backup file now (if there is one). A failure shows in `backupError`, and is retried on the next change. */

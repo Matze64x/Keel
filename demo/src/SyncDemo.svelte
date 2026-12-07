@@ -1,18 +1,25 @@
 <!--
-	`keel/sync` in the demo app (`?sync`): the header's switch, the notes, and Settings with the
-	Devices section, as in the apps. The e2e tests drive the sync through `window.__keelSync`.
+	`keel/sync` in the demo app (`?sync`): the header's switch, the notes, and Settings
+	(keel/settings' SettingsDialog with an app section, as in the apps). The e2e tests drive the sync through `window.__keelSync`.
 -->
 <script lang="ts">
-	import { errorMessage, Modal, Notices, notices } from 'keel/ui';
-	import { log } from 'keel/log';
-	import { Devices, SyncManager, SyncSwitch } from 'keel/sync';
+	import { errorMessage, Notices, notices, type ThemeChoice } from 'keel/ui';
+	import { DaysSection, SettingsDialog, SettingsSection } from 'keel/settings';
+	import { SyncManager, SyncSwitch } from 'keel/sync';
+	import { Updates } from 'keel/updates';
 	import { onMount } from 'svelte';
 	import { addNote, deleteNote } from './notes';
 	import { names, reportSync, sync, syncFormat, workspace } from './sync.svelte';
+	import { POLICY_KEY } from './policy-key';
 
 	let loadError = $state<string | null>(null);
 	let settingsOpen = $state(false);
 	let newNote = $state('');
+	// (Settings' own state, kept only while the page is open: the apps store theirs)
+	let theme = $state<ThemeChoice>('auto');
+	let showDates = $state(false);
+	let days = $state<{ dayStart: number; weekStart: 1 | 7 }>({ dayStart: 0, weekStart: 1 });
+	const updates = new Updates({ policyKey: POLICY_KEY, isAutomatic: () => true, setAutomatic: () => {} });
 
 	// the e2e tests connect devices' managers and reach the fake backends through this
 	Object.assign(window, { __keelSync: { workspace, SyncManager, notices, sync, format: syncFormat, names, reportSync } });
@@ -40,12 +47,6 @@
 			stop?.();
 		};
 	});
-
-	// as the apps' Settings do: copy() right in the click (Safari allows the clipboard only then), then a notice
-	async function copyLog() {
-		if (await log.copy()) notices.info('Log copied. Paste it into a message.');
-		else notices.error('Can’t copy the log here.');
-	}
 
 	function add(event: SubmitEvent) {
 		event.preventDefault();
@@ -76,15 +77,49 @@
 			</li>
 		{/each}
 	</ul>
-	<button type="button" disabled={sync.enabled} onclick={() => void workspace.clear()}>Clear data</button>
 </main>
 
 {#if settingsOpen}
-	<Modal title="Settings" onclose={() => (settingsOpen = false)}>
-		<Devices {sync} formatDate={(ms) => new Date(ms).toISOString().slice(0, 10)} />
-		<p><button type="button" onclick={() => void copyLog()}>Copy log</button></p>
-		<div class="buttons"><button type="button" class="primary" onclick={() => (settingsOpen = false)}>Done</button></div>
-	</Modal>
+	<SettingsDialog
+		bind:theme
+		{workspace}
+		{sync}
+		{updates}
+		formatDate={(ms) => new Date(ms).toISOString().slice(0, 10)}
+		busy={!workspace.ready}
+		loadFailed={workspace.unreadable}
+		clears="all notes"
+		onimport={() => {
+			settingsOpen = false;
+			notices.info('Import');
+		}}
+		onexport={() => {
+			settingsOpen = false;
+			void workspace.exportFile();
+		}}
+		onclear={() => {
+			settingsOpen = false;
+			void workspace.clear();
+		}}
+		onclose={() => (settingsOpen = false)}
+	>
+		{#snippet appearance()}
+			<label class="switch-row"><input type="checkbox" bind:checked={showDates} /> Show dates</label>
+			<p class="muted note">On this device only.</p>
+		{/snippet}
+		<DaysSection
+			{...days}
+			dayStarts={[0, 30, 60]}
+			note="For the demo."
+			onchange={async (changes) => {
+				if (changes.dayStart === 60) throw new Error('Not today');
+				days = { ...days, ...changes };
+			}}
+		/>
+		<SettingsSection title="Notes">
+			<p class="muted note">{workspace.data.notes.length} notes.</p>
+		</SettingsSection>
+	</SettingsDialog>
 {/if}
 
 <Notices />
