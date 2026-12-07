@@ -1,7 +1,7 @@
 <!--
 	Settings → Data, the same in every app: Import, Export and Clear data… (asked first; not while
-	syncing, which would bring the data back), the file last imported or exported, and in the desktop
-	app the backup file and where the app keeps its data. Undoing an import is UndoImportNotice's
+	syncing, which would bring the data back), and in the desktop app the backup file and where the
+	app keeps its data. Undoing an import is UndoImportNotice's
 	banner, not a button here.
 
 	The app does the file actions (`onimport`, `onexport`: they must start right in the click, as
@@ -60,7 +60,6 @@
 		<button type="button" class="danger" disabled={(busy && !loadFailed) || syncing} onclick={() => (confirmingClear = true)}>Clear data…</button>
 	</div>
 	{#if syncing}<p class="muted file">To clear the data, turn off sync first.</p>{/if}
-	{#if workspace.fileName}<p class="muted file">Last file: <span class="name">{workspace.fileName}</span></p>{/if}
 	{#if workspace.isDesktop}
 		<h4>Backup file</h4>
 		{#if workspace.backupPath}

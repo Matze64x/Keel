@@ -699,7 +699,7 @@ Keel reads every app's files (all of them write every field).
   with `{ undoable: false }`: choosing the previous value undoes it, user 2026-12-07); a failure
   shows in the section and the control goes back to the setting.
 - `<DataSection>`: Settings → Data on its own (SettingsDialog includes it): Import, Export, "Clear
-  data…" (asked first; disabled while syncing, `syncing`), the last file, and on desktop the backup
+  data…" (asked first; disabled while syncing, `syncing`), and on desktop the backup
   file (Choose… / Change… / Turn off, with `workspace.chooseBackupFile()`) and the data folder.
   Takes anything shaped like `DataWorkspace` (keel/workspace's `Workspace` is).
 - `<AppSection updates>`: Settings → App: the version, the update controls (Check for updates /

@@ -1,7 +1,6 @@
 /** What Settings → Data needs of the app's Workspace (keel/workspace's Workspace has it) */
 export interface DataWorkspace {
 	readonly isDesktop: boolean;
-	readonly fileName: string | null;
 	readonly backupPath: string | null;
 	readonly backupError: string | null;
 	chooseBackupFile(): Promise<void>;

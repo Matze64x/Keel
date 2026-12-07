@@ -289,7 +289,8 @@ test('Settings → Data: the backup file is chosen, changed and turned off there
 	await page.getByRole('button', { name: 'Settings' }).click();
 	const settings = page.getByRole('dialog', { name: 'Settings' });
 	const data = settings.getByRole('region', { name: 'Data' });
-	await expect(data).toContainText('Last file: notes.json');
+	// (no "Last file": the name is only suggested for the next export, user 2026-12-07)
+	await expect(data).not.toContainText('notes.json');
 	// (no shortcuts in this app: no hint on the buttons)
 	await expect(data.getByRole('button', { name: 'Import' })).not.toHaveAttribute('title');
 
