@@ -26,7 +26,7 @@
 		disabled?: boolean;
 		/** What the day start means in this app, e.g. "For the statistics: a puzzle solved before the new day starts counts for the day before." */
 		note?: string;
-		/** Makes the change (one of the two is given); a rejection shows here */
+		/** Makes the change (one of the two is given), not undoable (choosing the previous value undoes it); a rejection shows here */
 		onchange: (changes: DaysChange) => Promise<unknown>;
 	} = $props();
 

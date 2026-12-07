@@ -675,7 +675,7 @@ Keel reads every app's files (all of them write every field).
 	{onimport} {onexport} {onclear} {onclose}
 >
 	{#snippet appearance()}<label for="date-style">Date format</label> …{/snippet}
-	<DaysSection dayStart={…} weekStart={…} dayStarts={DAY_STARTS} disabled={busy} note="…" onchange={(changes) => workspace.edit(…)} />
+	<DaysSection dayStart={…} weekStart={…} dayStarts={DAY_STARTS} disabled={busy} note="…" onchange={(changes) => workspace.edit(…, { undoable: false })} />
 	<SettingsSection title="Piano">…</SettingsSection>
 </SettingsDialog>
 ```
@@ -695,9 +695,9 @@ Keel reads every app's files (all of them write every field).
     and clears.
 - `<SettingsSection title>`: one of the app's sections (h3 + content).
 - `<DaysSection>`: Days for an app that counts days (new day starts at, week starts on; "For all
-  synced devices."). The change is the app's (`onchange(change: DaysChange)`, an edit of its data:
-  the app decides whether it can be undone); a failure shows in the section and the control goes
-  back to the setting.
+  synced devices."). The change is the app's (`onchange(change: DaysChange)`, an edit of its data
+  with `{ undoable: false }`: choosing the previous value undoes it, user 2026-12-07); a failure
+  shows in the section and the control goes back to the setting.
 - `<DataSection>`: Settings → Data on its own (SettingsDialog includes it): Import, Export, "Clear
   data…" (asked first; disabled while syncing, `syncing`), the last file, and on desktop the backup
   file (Choose… / Change… / Turn off, with `workspace.chooseBackupFile()`) and the data folder.
