@@ -105,7 +105,6 @@
 	>
 		{#snippet appearance()}
 			<label class="switch-row"><input type="checkbox" bind:checked={showDates} /> Show dates</label>
-			<p class="muted note">On this device only.</p>
 		{/snippet}
 		<DaysSection
 			{...days}

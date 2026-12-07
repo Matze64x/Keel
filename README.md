@@ -681,7 +681,8 @@ Keel reads every app's files (all of them write every field).
 ```
 
 - `<SettingsDialog>`: the whole dialog, the same in every app and always in this order:
-  **Appearance** (`ThemeSetting`, then the app's `appearance` snippet), the app's own sections
+  **Appearance** (`ThemeSetting`, whose note already says "On this device only.", so the app's
+  `appearance` snippet below it needs none), the app's own sections
   (`children`), **Devices** (keel/sync's `Devices`), **Data**, **App**, then "Done". A line between
   sections. A SettingsSection styles its direct children alike in every app: `label`, `.muted`
   (`.muted.note` for "On this device only." and the like), `.error`, `p` without margins. A dialog
