@@ -115,7 +115,9 @@ The app shell, the same in every app (see [The apps' shared look and flows](#the
   the current one tinted), then `tools` (a snippet: the sync switch, the screen's buttons), "?" for
   the keyboard shortcuts (with `onhelp`; not on touch screens or below 40rem) and the Settings gear at the far
   right. Sticky, on `--surface`. Up to 40rem wide the tabs get a row of their own; `focus` hides it
-  (a screen that fills the phone). `height`: the bar's height, for screens that fit what's left.
+  (a screen that fills the phone), and on a phone held sideways (touch, at most 32rem high) the whole
+  bar: give such a screen a PageBar ‹ to go back. `height`: the bar's height (0 while hidden), for
+  screens that fit what's left.
 - `<PageBar title backLabel? onback>{extra}</PageBar>`: the top of a screen below a tab (a lesson,
   a habit's details, a note): ‹ back (labeled "Back", or `backLabel`) at the far left, the title,
   then the screen's own buttons.

@@ -61,6 +61,24 @@ test('the empty state adds the first one; a screen below a tab has ‹ back, and
 	await expect(page.getByRole('button', { name: 'Thing 1' })).toBeVisible();
 });
 
+test('a phone held sideways: a screen below a tab hides the whole bar (height 0), ‹ back brings it back; not on a desktop', async ({ page, isMobile }) => {
+	await page.setViewportSize({ width: 844, height: 390 });
+	const header = page.getByRole('banner');
+	await page.getByRole('button', { name: 'Add a thing' }).click();
+	await page.getByRole('button', { name: 'Thing 1' }).click();
+	await expect(page.getByRole('heading', { level: 2, name: 'Thing 1' })).toBeVisible();
+	if (isMobile) {
+		await expect(header).toBeHidden();
+		await expect(page.getByTestId('height')).toContainText('Header 0px');
+		await page.getByRole('button', { name: 'Back' }).click();
+		await expect(header).toBeVisible();
+		await expect(page.getByTestId('height')).not.toContainText('Header 0px');
+	} else {
+		// (a short desktop window keeps its bar and Settings)
+		await expect(header.getByRole('button', { name: 'Settings' })).toBeVisible();
+	}
+});
+
 test('on a wide screen the tabs sit in the bar, next to the name', async ({ page }) => {
 	await page.setViewportSize({ width: 1280, height: 800 });
 	const header = page.getByRole('banner');

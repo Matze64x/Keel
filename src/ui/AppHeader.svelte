@@ -3,7 +3,8 @@
 	sync switch, buttons of the screen), the keyboard shortcuts' "?" (with `onhelp`; not on touch
 	screens or below 40rem, where the ? key still opens them) and the Settings gear, at the far right. Sticky, on
 	--surface. On phones (up to 40rem) the tabs get a row of their own; `focus` hides that row (a
-	screen that fills the phone: a game, a lesson).
+	screen that fills the phone: a game, a lesson), and on a phone held sideways (a touch screen at
+	most 32rem high) the whole bar: the screen's own ‹ (PageBar) is the way back, and `height` reads 0.
 
 	`title` is the app's name, or a snippet in its place (e.g. a page bar for a screen of its own).
 	`height` (bindable) is the bar's height, for screens that size themselves to what's left.
@@ -180,6 +181,13 @@
 		}
 		.tab {
 			padding: 0.45rem 0.6rem;
+		}
+	}
+	/* (a phone held sideways: a focused screen gets all of its little height; not a short desktop
+	   window, which keeps its Settings) */
+	@media (hover: none) and (pointer: coarse) and (orientation: landscape) and (max-height: 32rem) {
+		header.focus {
+			display: none;
 		}
 	}
 </style>
