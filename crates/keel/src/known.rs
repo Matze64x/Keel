@@ -80,3 +80,37 @@ pub const CARTULA: Config = Config {
         thread_name: "cartula-sync",
     },
 };
+
+/// An app Keel knows, as its desktop app is installed: its name and Tauri identifier (its data
+/// folder is the system's data folder + the identifier, e.g. `~/.local/share/matze64x.discipline`)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KnownApp {
+    pub name: &'static str,
+    /// tauri.conf.json's `identifier` (literal: the data folder of every installed copy)
+    pub identifier: &'static str,
+    pub config: &'static Config,
+}
+
+/// Every app Keel knows, in the order Keel's desktop app lists them
+pub const APPS: &[KnownApp] = &[
+    KnownApp { name: "Discipline", identifier: "matze64x.discipline", config: &DISCIPLINE },
+    KnownApp { name: "CashGuard", identifier: "matze64x.cashguard", config: &CASHGUARD },
+    KnownApp { name: "Cogito", identifier: "matze64x.cogito", config: &COGITO },
+    KnownApp { name: "Clavile", identifier: "matze64x.clavile", config: &CLAVILE },
+    KnownApp { name: "Cartula", identifier: "matze64x.cartula", config: &CARTULA },
+];
+
+/// Keel's own desktop app (its sync: Keel ↔ Keel and phones getting their pairings; 2026-12)
+pub const KEEL: Config = Config {
+    desktop: crate::desktop::Config { portable_dir: "Keel-data" },
+    sync: crate::sync::Config {
+        default_port: 47600,
+        code_prefix: "KL1",
+        channel_label: "keel",
+        service_type: "_keel._tcp.local.",
+        mdns_host_prefix: "keel-",
+        tls_name: "keel",
+        pair_hash_prefix: "keel-pair-v2",
+        thread_name: "keel-sync",
+    },
+};

@@ -14,6 +14,7 @@
 
 pub mod data_dir;
 pub mod files;
+pub mod lock;
 pub mod log_buffer;
 
 pub use data_dir::DataDir;
@@ -89,6 +90,10 @@ pub fn setup(app: &mut App<Wry>, config: &crate::Config) -> Result<(), Box<dyn s
     let webview_dir = data_dir.as_ref().and_then(DataDir::webview);
     // (before the window exists, so its first commands find it)
     if let Some(dir) = data_dir {
+        // (held while the app runs: Keel's desktop app changes its files only while it's closed)
+        if let Some(lock) = lock::hold(&dir.path) {
+            app.manage(lock);
+        }
         app.manage(dir);
     }
     // the window is created here (`create: false` in tauri.conf.json): the portable version

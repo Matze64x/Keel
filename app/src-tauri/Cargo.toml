@@ -1,0 +1,32 @@
+[package]
+name = "keel-app"
+version = "0.1.0"
+description = "Keel's desktop app: the devices of every app on this PC"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+[lib]
+name = "keel_app_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.7.6", features = [] }
+
+[dependencies]
+tauri = { version = "2.12.7", features = [] }
+# (also for its permissions in capabilities/: tauri-build finds them only in direct dependencies)
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+# (always the Keel in this repository)
+keel = { path = "../../crates/keel", features = ["manager"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

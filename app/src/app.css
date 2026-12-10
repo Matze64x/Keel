@@ -1,0 +1,32 @@
+/* Keel's colors: the variables keel/ui/base.css and the components use */
+:root {
+	--bg: #f4f7f9;
+	--surface: #fff;
+	--text: #1a1a1a;
+	--muted: #666;
+	--border: #ddd;
+	--control-border: #7d8a95;
+	--accent: #2d5b7a;
+	--accent-text: #fff;
+	--accent-soft: #dbe7ef;
+	--focus: #2d5b7a;
+	--positive: #15803d;
+	--negative: #c81e1e;
+	--warning: #a16207;
+}
+
+:root[data-theme='dark'] {
+	--bg: #0a0c10;
+	--surface: #15171c;
+	--text: #ffffff;
+	--muted: #a1a8b3;
+	--border: #26282e;
+	--control-border: #60656f;
+	--accent: #6fa8d0;
+	--accent-text: #000000;
+	--accent-soft: rgb(111 168 208 / 0.2);
+	--focus: #6fa8d0;
+	--positive: #b8f53b;
+	--negative: #ff4d4d;
+	--warning: #ffd23f;
+}

@@ -11,6 +11,9 @@ pub mod desktop;
 pub mod sync;
 #[cfg(feature = "updater")]
 pub mod updater;
+/// For Keel's own desktop app: the installed apps and their sync state
+#[cfg(feature = "manager")]
+pub mod manager;
 
 /// The app's names, as on users' devices and on the wire: literal values, never derived.
 #[cfg(feature = "sync")]

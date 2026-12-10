@@ -687,6 +687,22 @@ its QR code had, the QR layout, the PC pairing code, the mDNS announcement); a f
 synced gets the app's default TCP port. CashGuard's stricter reading of `sync.json` isn't kept:
 Keel reads every app's files (all of them write every field).
 
+**The app's lock** (2026-12): while it runs, the app holds an operating-system lock on `keel.lock`
+in its data folder (`desktop::lock`, taken in `setup`; released when the process ends, also when
+it's killed). Keel's desktop app (below) changes an app's `sync.json` only while it can take that
+lock, i.e. the app is closed; an app starting meanwhile waits for it (up to 3 s, then it starts and
+takes the lock as soon as it's free). `sync.json` keeps fields a version doesn't know
+(`SyncState::other`), so an older reader never drops a newer one's.
+
+### Keel's desktop app (`app/`)
+
+Keel's own desktop app (Tauri, identifier `matze64x.keel`; Rust crate `app/src-tauri`, `keel-app`,
+on this repository's crate with feature `manager`): every app installed on this PC (its data folder
+`<system data folder>/<identifier>`; portable copies aren't found), this PC's name in it, its paired
+phones and PCs, and removing one while the app is closed. `npm run app:dev` / `app:build` (the
+page); `cargo build` in `app/src-tauri`. The apps' identifiers are in `keel::known::APPS`, Keel's own
+names in `keel::known::KEEL`.
+
 ### `keel/settings`: the Settings dialog
 
 ```svelte

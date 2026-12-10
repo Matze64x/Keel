@@ -56,6 +56,10 @@ pub struct SyncState {
     pub phones: Vec<Phone>,
     #[serde(default)]
     pub pcs: Vec<PairedPc>,
+    /// Fields a newer version wrote: kept as they are when this version saves (Keel's desktop app
+    /// changes every app's file, whatever Keel version the app is on)
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 pub fn random_text(len: usize) -> String {
@@ -134,6 +138,7 @@ impl SyncState {
             tcp_port: port,
             phones: Vec::new(),
             pcs: Vec::new(),
+            other: serde_json::Map::new(),
         }
     }
 

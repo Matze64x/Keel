@@ -23,6 +23,8 @@ sync = [
   "dep:tokio",
   "dep:mdns-sd",
 ]
+# Keel's own desktop app: the installed apps' sync state
+manager = ["sync"]
 # the desktop app updates itself from the app's GitHub releases (Tauri's updater: signed packages)
 updater = ["desktop", "dep:tauri-plugin-updater", "dep:serde", "dep:serde_json"]
 
