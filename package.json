@@ -40,9 +40,7 @@
     "test": "vitest run",
     "test:e2e": "sh src/test/test-e2e.sh KEEL_DEMO",
     "test:all": "npm run check && npm test && npm run test:e2e",
-    "demo": "vite --config demo/vite.config.ts",
-    "app:dev": "vite --config app/vite.config.ts",
-    "app:build": "vite build --config app/vite.config.ts"
+    "demo": "vite --config demo/vite.config.ts"
   },
   "peerDependencies": {
     "@playwright/test": "^1.65.1",

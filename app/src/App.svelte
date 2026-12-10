@@ -4,9 +4,11 @@
 	while it runs). Portable copies aren't listed.
 -->
 <script lang="ts">
+	import { AppSection } from 'keel/settings';
 	import { AppHeader, EmptyState, errorMessage, Modal, ThemeSetting } from 'keel/ui';
 	import { forget, listApps, type Device, type InstalledApp } from './apps';
 	import { settings } from './settings.svelte';
+	import { updates } from './updates.svelte';
 
 	let apps = $state<readonly InstalledApp[] | null>(null);
 	let loadError = $state<string | null>(null);
@@ -35,6 +37,12 @@
 	}
 
 	void load();
+
+	// new versions from Keel's releases (automatic, or "Update" below; nothing to save first)
+	$effect(() => {
+		const stop = updates.start(async () => {});
+		return () => void stop.then((f) => f());
+	});
 
 	async function remove(app: InstalledApp, kind: 'phone' | 'pc', device: Device) {
 		const key = `${app.identifier}/${kind}/${device.id}`;
@@ -67,6 +75,12 @@
 </AppHeader>
 
 <main>
+	{#if updates.available && !updates.manual && settings.updates === 'ask'}
+		<p class="update" role="status">
+			Version {updates.newVersion} available.
+			<button type="button" disabled={updates.busy} onclick={() => void updates.apply()}>{updates.updating ? 'Updating…' : 'Update'}</button>
+		</p>
+	{/if}
 	{#if loadError}
 		<p class="error" role="alert">{loadError}</p>
 	{:else if apps === null}
@@ -113,7 +127,10 @@
 
 {#if settingsOpen}
 	<Modal title="Settings" onclose={() => (settingsOpen = false)}>
-		<ThemeSetting bind:value={settings.theme} />
+		<div class="settings">
+			<ThemeSetting bind:value={settings.theme} />
+			<AppSection {updates} />
+		</div>
 	</Modal>
 {/if}
 
@@ -146,6 +163,15 @@
 	h3 {
 		margin: 0.4rem 0 0;
 		font-size: 1rem;
+	}
+	.settings {
+		display: grid;
+		gap: 1rem;
+	}
+	.update {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
 	}
 	.paired {
 		color: var(--muted);

@@ -39,6 +39,11 @@ on:
         required: false
         type: number
         default: 10
+      directory:
+        description: The app's folder in the repository (its package.json, src-tauri, scripts); Keel's own app is in app/
+        required: false
+        type: string
+        default: .
     secrets:
       TAURI_SIGNING_PRIVATE_KEY:
         required: true
@@ -55,6 +60,9 @@ jobs:
     # releases nothing)
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ${{ inputs.directory }}
     outputs:
       version: ${{ steps.version.outputs.version }}
       name: ${{ steps.version.outputs.name }}
@@ -67,6 +75,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
+          cache-dependency-path: ${{ inputs.directory }}/package-lock.json
       - run: npm ci --ignore-scripts
       # (fails at once what `tauri build` would refuse after minutes of building)
       - run: npx keel-release tauri-versions
@@ -103,6 +112,9 @@ jobs:
     if: needs.version.outputs.current == 'true'
     # the oldest supported Ubuntu: the program then also runs on older distributions (glibc)
     runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: ${{ inputs.directory }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -113,6 +125,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
+          cache-dependency-path: ${{ inputs.directory }}/package-lock.json
       # from https://v2.tauri.app/start/prerequisites/ (Debian/Ubuntu)
       - name: Install Tauri's system libraries
         run: >-
@@ -136,11 +149,12 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: release-linux
+          # (not run steps: not in the working directory)
           path: |
-            src-tauri/target/release/bundle/deb/*.deb
-            src-tauri/target/release/bundle/portable/*.tar.gz
-            src-tauri/target/release/bundle/installer/*-install.sh
-            src-tauri/target/release/bundle/installer/*-install.sh.sig
+            ${{ inputs.directory }}/src-tauri/target/release/bundle/deb/*.deb
+            ${{ inputs.directory }}/src-tauri/target/release/bundle/portable/*.tar.gz
+            ${{ inputs.directory }}/src-tauri/target/release/bundle/installer/*-install.sh
+            ${{ inputs.directory }}/src-tauri/target/release/bundle/installer/*-install.sh.sig
           if-no-files-found: error
           retention-days: 7
 
@@ -149,6 +163,9 @@ jobs:
     needs: version
     if: needs.version.outputs.current == 'true'
     runs-on: windows-2025
+    defaults:
+      run:
+        working-directory: ${{ inputs.directory }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -159,6 +176,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
+          cache-dependency-path: ${{ inputs.directory }}/package-lock.json
       - run: rustup update stable && rustup default stable
       - run: npm ci
       - run: npx keel-release prepare "$env:VERSION"
@@ -191,9 +209,9 @@ jobs:
         with:
           name: release-windows
           path: |
-            src-tauri/target/release/bundle/nsis/*-setup.exe
-            src-tauri/target/release/bundle/nsis/*-setup.exe.sig
-            src-tauri/target/release/bundle/portable/*.zip
+            ${{ inputs.directory }}/src-tauri/target/release/bundle/nsis/*-setup.exe
+            ${{ inputs.directory }}/src-tauri/target/release/bundle/nsis/*-setup.exe.sig
+            ${{ inputs.directory }}/src-tauri/target/release/bundle/portable/*.zip
           if-no-files-found: error
           retention-days: 7
 
@@ -202,6 +220,9 @@ jobs:
     needs: [version, linux, windows]
     if: needs.version.outputs.current == 'true'
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ${{ inputs.directory }}
     permissions:
       contents: write
     env:
@@ -217,13 +238,14 @@ jobs:
         with:
           node-version: 24
           cache: npm
+          cache-dependency-path: ${{ inputs.directory }}/package-lock.json
       - run: npm ci --ignore-scripts
       # (only this workflow's: the calling workflow's own, e.g. the web app's github-pages
       # artifact.tar, belong to the same run)
       - uses: actions/download-artifact@v8
         with:
           pattern: release-*
-          path: packages
+          path: ${{ inputs.directory }}/packages
           merge-multiple: true
       - name: Publish
         id: publish

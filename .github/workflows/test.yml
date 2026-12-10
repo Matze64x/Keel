@@ -1,6 +1,8 @@
 # Keel's own tests, on every push: type checks, unit tests, and the end-to-end tests against the
 # demo app (in Playwright's Docker image, as the apps run theirs); the Rust crate's tests and clippy
-# (on Linux, and on Windows).
+# (on Linux, and on Windows); Keel's desktop app (app/: its checks, Rust tests and clippy). After
+# all of them, a push to master releases Keel's desktop app (app-release.yml, as the apps release
+# theirs; the secrets TAURI_SIGNING_PRIVATE_KEY and its password, the apps' shared key).
 # Can also be started by hand.
 name: Test
 
@@ -10,6 +12,11 @@ on:
 
 permissions:
   contents: read
+
+# (one run at a time: a push while one runs waits; only the newest releases, see app-release.yml)
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   test:
@@ -65,3 +72,44 @@ jobs:
       - run: rustup update stable && rustup default stable
       - run: cargo test --features updater --locked
       - run: cargo clippy --all-features --all-targets --locked -- -D warnings
+
+  app:
+    name: Keel's desktop app (checks, Rust tests, clippy)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Install Tauri's system libraries
+        run: >-
+          sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file
+          libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - run: npm ci
+      - run: npm run check
+      - run: npm exec --no -- keel-licenses --check
+      - run: npx keel-release tauri-versions
+      # (the Rust build embeds the built page)
+      - run: npm run build
+      - run: cargo test --locked
+        working-directory: app/src-tauri
+      - run: cargo clippy --all-targets --locked -- -D warnings
+        working-directory: app/src-tauri
+
+  release:
+    name: Release Keel's desktop app
+    needs: [test, rust, rust-windows, app]
+    uses: ./.github/workflows/app-release.yml
+    with:
+      name: Keel
+      directory: app
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+    permissions:
+      contents: write

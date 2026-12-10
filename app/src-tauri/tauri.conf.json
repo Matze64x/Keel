@@ -5,8 +5,8 @@
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5190",
-    "beforeDevCommand": "npm run app:dev",
-    "beforeBuildCommand": "npm run app:build"
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
   },
   "app": {
     "windows": [
@@ -28,7 +28,23 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["deb"],
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"]
+    "targets": [
+      "deb"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVFODQyOUU3MUE4QTQ5RUEKUldUcVNZb2E1eW1FWGp0QytScEFFTE55SDlwWkhhRzQyV3F0REFSdHlucmk2THN4QjBrdFI5cVYK",
+      "endpoints": [
+        "https://github.com/Matze64x/Keel/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true
+    }
   }
 }

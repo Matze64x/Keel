@@ -22,7 +22,7 @@
 //   gets the standard text with its authors (MIT, BSD, ISC), else it's named with the others of its
 //   license. MPL-2.0 parts also name where their source is.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -283,6 +283,8 @@ function main(/** @type {string[]} */ args) {
 		}
 		return;
 	}
+	// (a new app may have no public/ yet)
+	mkdirSync(dirname(out), { recursive: true });
 	writeFileSync(out, text);
 	console.log(`Wrote ${out} (${Math.round(text.length / 1024)} KB).`);
 }

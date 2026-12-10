@@ -696,12 +696,18 @@ takes the lock as soon as it's free). `sync.json` keeps fields a version doesn't
 
 ### Keel's desktop app (`app/`)
 
-Keel's own desktop app (Tauri, identifier `matze64x.keel`; Rust crate `app/src-tauri`, `keel-app`,
-on this repository's crate with feature `manager`): every app installed on this PC (its data folder
-`<system data folder>/<identifier>`; portable copies aren't found), this PC's name in it, its paired
-phones and PCs, and removing one while the app is closed. `npm run app:dev` / `app:build` (the
-page); `cargo build` in `app/src-tauri`. The apps' identifiers are in `keel::known::APPS`, Keel's own
-names in `keel::known::KEEL`.
+Keel's own desktop app (Tauri, identifier `matze64x.keel`, program `keel`): every app installed on
+this PC (its data folder `<system data folder>/<identifier>`; portable copies aren't found), this
+PC's name in it, its paired phones and PCs, and removing one while the app is closed. The apps'
+identifiers are in `keel::known::APPS`, Keel's own names in `keel::known::KEEL`.
+
+It's an app on Keel like the others, in its own folder: `app/package.json` installs this repository
+as `keel` (`file:..`, as a copy: `install-links` in app/.npmrc, so it imports what an app gets; run
+`npm install` there again after changing Keel), `app/src-tauri` uses the crate by path (feature
+`manager`, `updater`), and `app/scripts/desktop.sh` builds, tests, installs and packs it as the
+apps' do. CI (test.yml) checks it and, after all tests, releases it on every push to master
+(`app-release.yml` with `directory: app`; this repository's secrets hold the apps' shared signing
+key). Installed copies update themselves from this repository's releases.
 
 ### `keel/settings`: the Settings dialog
 
