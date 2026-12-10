@@ -70,7 +70,8 @@ const ADDRESS_CHECK: Duration = Duration::from_secs(20);
 const PORT_TRIES: u16 = 10;
 
 /// The address used to reach other machines on the network (no packet is sent)
-fn lan_ip() -> Option<IpAddr> {
+/// This PC's address on the local network (None: not on one)
+pub fn lan_ip() -> Option<IpAddr> {
     let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
     socket.connect("192.0.2.1:9").ok()?;
     let ip = socket.local_addr().ok()?.ip();
@@ -209,7 +210,8 @@ struct PairedPayload {
     phone_name: String,
 }
 
-fn fingerprint_hex(cert: &DtlsCert) -> String {
+/// The certificate's fingerprint as phones see it in the DTLS handshake (hex)
+pub(crate) fn fingerprint_hex(cert: &DtlsCert) -> String {
     let mut probe = RtcConfig::new().set_dtls_cert(cert.clone()).build(Instant::now());
     state::hex(&probe.direct_api().local_dtls_fingerprint().bytes)
 }

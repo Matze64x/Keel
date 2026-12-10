@@ -9,7 +9,7 @@ import { log } from '../log';
 import { errorMessage } from '../ui/errors';
 import { SyncManager } from './manager.svelte';
 import { checkNames, type SyncNames, type SyncOptions } from './options';
-import type { PairingCode, PcAddress } from './pairing-code';
+import { isPcAddress, type PairingCode, type PcAddress } from './pairing-code';
 import { authMessage, connectToPc, LinkError, pairMessage, type PcLink } from './phone-link';
 import type { DeviceInfo } from './protocol';
 
@@ -74,6 +74,8 @@ export class PhoneSync<D extends object, S> {
 	canChange = $state(false);
 	/** Networking is on (off at every start: this device connects to nothing until then) */
 	enabled = $state(false);
+	/** What Keel (the desktop app managing the user's devices) changed last, for the Devices screen */
+	fromKeel = $state.raw<{ readonly from: string; readonly added: readonly string[]; readonly removed: readonly string[] } | null>(null);
 	#link: PcLink | null = null;
 	#running = false;
 	#wake: (() => void) | null = null;
@@ -306,10 +308,30 @@ export class PhoneSync<D extends object, S> {
 				this.problem = null;
 			},
 		});
-		link.onMessage = handlers.receive;
+		/** Keel answered in the app's place: it gives pairings, then closes (no sync) */
+		let keel = false;
+		link.onMessage = (text) => {
+			// (Keel's message starts so; the sync's messages never do: they start with "type":"hello", "state", …)
+			if (text.startsWith('{"type":"keel",')) {
+				keel = true;
+				void this.#fromKeel(link, pcId, text);
+				return;
+			}
+			handlers.receive(text);
+		};
 		const name = this.pairings.find((p) => p.pcId === pcId)?.name ?? pcId;
 		link.onClose = () => {
 			handlers.closed();
+			if (keel && this.#link === link) {
+				// (an ordinary end: the app itself may answer again soon)
+				log.info('sync', `Keel on ${name} closed the connection`);
+				this.#link = null;
+				this.connectedTo = null;
+				this.status = this.enabled ? 'connecting' : 'off';
+				this.#pause = RECONNECT_MS * 5;
+				this.#wake?.();
+				return;
+			}
 			const why = `Connection to ${name} closed (${link.closeReason ?? 'unknown reason'}; ${synced ? 'had synced' : 'never synced'})`;
 			if (this.#link === link) {
 				this.#link = null;
@@ -327,6 +349,41 @@ export class PhoneSync<D extends object, S> {
 				log.info('sync', why);
 			}
 		};
+	}
+
+	/**
+	 * Keel on a PC answered in its app's place and gives this device pairings: PCs to add (with their
+	 * address, key and a token they already accept) and to remove. Applied, saved, and answered with
+	 * the pairings there are now.
+	 */
+	async #fromKeel(link: PcLink, pcId: string, text: string): Promise<void> {
+		const hex = (v: unknown, n: number) => typeof v === 'string' && v.length === n && /^[0-9a-f]+$/.test(v);
+		try {
+			const m = JSON.parse(text) as { v?: unknown; from?: unknown; add?: unknown; remove?: unknown };
+			if (m.v !== 1) throw new Error(`Keel sent version ${String(m.v)}: update the app`);
+			// (checked as a scanned code is: the address goes into the connection's handshake; never the
+			// PC this connection is with, `pcId`)
+			const add = (Array.isArray(m.add) ? m.add : []).filter(
+				(p: Partial<Pairing>) => hex(p.pcId, 16) && p.pcId !== pcId && hex(p.token, 64) && typeof p.name === 'string' && isPcAddress(p),
+			) as Pairing[];
+			const remove = (Array.isArray(m.remove) ? m.remove : []).filter((id): id is string => typeof id === 'string' && id !== pcId && this.pairings.some((p) => p.pcId === id));
+			const from = typeof m.from === 'string' ? m.from.slice(0, 64) : 'a PC';
+			const added = add.map((p) => ({ pcId: p.pcId, name: p.name.slice(0, 64), ip: p.ip, port: p.port, ufrag: p.ufrag, pass: p.pass, fingerprint: p.fingerprint, token: p.token, pairedAt: Date.now() }));
+			const gone = new Set([...remove, ...added.map((p) => p.pcId)]);
+			this.pairings = [...this.pairings.filter((p) => !gone.has(p.pcId)), ...added];
+			await this.#save();
+			for (const pcId of remove) {
+				this.manager.forgetDevice(pcId);
+				await this.#options.workspace.forgetPeer(pcId);
+			}
+			// (asked only what this device has: nothing to show)
+			if (added.length || remove.length) this.fromKeel = { from, added: added.map((p) => p.name), removed: remove };
+			log.info('sync', `Keel on ${from} gave this device ${added.length} PC${added.length === 1 ? '' : 's'}${remove.length ? ` and removed ${remove.length}` : ''}`);
+			link.send(JSON.stringify({ type: 'keel-done', v: 1, pairings: this.pairings.map((p) => ({ pcId: p.pcId, name: p.name, fingerprint: p.fingerprint })) }));
+		} catch (e) {
+			log.warn('sync', `Keel’s pairings couldn’t be taken: ${errorMessage(e)}`);
+			link.send(JSON.stringify({ type: 'keel-done', v: 1, error: errorMessage(e) }));
+		}
 	}
 
 	async #update(pcId: string, changes: Partial<Pairing>): Promise<void> {

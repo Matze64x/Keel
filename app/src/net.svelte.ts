@@ -9,8 +9,11 @@
  *   inventory { name, address, apps }      this PC's apps, sent on connecting and after each change
  *   link { req, identifier, pc }            pair this PC's copy of the app with that PC's (its key)
  *   unlink { req, identifier, pcId }        unpair it
- *   done { req, ok, error? }                the answer to link/unlink
- * Phones that connect to Keel's port are closed (not yet used).
+ *   link-phone { req, identifier, phone }   accept this phone in that app (its token's hash)
+ *   unlink-phone { req, identifier, phoneId }
+ *   done { req, ok, error? }                the answer to the four above
+ * Phones that connect to Keel's own port are closed; phones are answered in an app's place instead
+ * (phones.svelte.ts).
  */
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -60,8 +63,16 @@ export interface PeerApp {
 	readonly deviceName: string | null;
 	readonly fingerprint: string | null;
 	readonly tcpPort: number | null;
+	/** What a phone needs to reach it (as in its QR code) */
+	readonly udpPort: number | null;
+	readonly iceUfrag: string | null;
+	readonly icePass: string | null;
 	/** The PCs it's paired with (their ids and keys) */
 	readonly pcs: readonly { readonly id: string; readonly fingerprint: string | null }[];
+	/** The phones it's paired with (their ids) */
+	readonly phones: readonly string[];
+	/** Its Keel can take a phone (`link-phone`): not one from before that */
+	readonly givesPhones?: boolean;
 }
 
 /** A connected Keel: its PC and apps */
@@ -71,6 +82,13 @@ export interface Peer {
 	/** Its IP address on the network (for its apps' addresses) */
 	readonly ip: string | null;
 	readonly apps: readonly PeerApp[];
+}
+
+/** A phone another PC's Keel gives this PC's copy of an app (the token's hash: the token goes to the phone only) */
+export interface OtherPhone {
+	readonly id: string;
+	readonly name: string;
+	readonly tokenHash: string;
 }
 
 /** An app's identity on a PC, to pair another copy with it */
@@ -85,6 +103,8 @@ type Message =
 	| { t: 'inventory'; v: number; name: string; ip: string | null; apps: PeerApp[] }
 	| { t: 'link'; v: number; req: string; identifier: string; pc: OtherPc }
 	| { t: 'unlink'; v: number; req: string; identifier: string; pcId: string }
+	| { t: 'link-phone'; v: number; req: string; identifier: string; phone: OtherPhone }
+	| { t: 'unlink-phone'; v: number; req: string; identifier: string; phoneId: string }
 	| { t: 'done'; v: number; req: string; ok: boolean; error?: string };
 
 export interface PcPairing {
@@ -99,6 +119,27 @@ type PairingEvent = { state: 'code'; code: string; peerId: string; peerName: str
 
 const ipOf = (address: string | null) => address?.replace(/:\d+$/, '') ?? null;
 
+/**
+ * Another Keel's app as received: a Keel from before phones were given PCs (2026-12-10) sends no
+ * `phones`, `udpPort` or ICE credentials (`givesPhones` false then: it can't take a phone).
+ */
+function normalized(app: Partial<PeerApp>): PeerApp {
+	return {
+		identifier: String(app.identifier),
+		state: app.state ?? 'unknown',
+		deviceId: app.deviceId ?? null,
+		deviceName: app.deviceName ?? null,
+		fingerprint: app.fingerprint ?? null,
+		tcpPort: app.tcpPort ?? null,
+		udpPort: app.udpPort ?? null,
+		iceUfrag: app.iceUfrag ?? null,
+		icePass: app.icePass ?? null,
+		pcs: Array.isArray(app.pcs) ? app.pcs : [],
+		phones: Array.isArray(app.phones) ? app.phones : [],
+		givesPhones: Array.isArray(app.phones),
+	};
+}
+
 /** What a Keel tells others about one of this PC's apps */
 export function peerApp(app: InstalledApp): PeerApp {
 	return {
@@ -108,7 +149,11 @@ export function peerApp(app: InstalledApp): PeerApp {
 		deviceName: app.deviceName,
 		fingerprint: app.fingerprint,
 		tcpPort: app.tcpPort,
+		udpPort: app.udpPort,
+		iceUfrag: app.iceUfrag,
+		icePass: app.icePass,
 		pcs: app.pcs.map((p) => ({ id: p.id, fingerprint: p.fingerprint })),
+		phones: app.phones.map((p) => p.id),
 	};
 }
 
@@ -320,7 +365,7 @@ export class KeelNet {
 		}
 		switch (m.t) {
 			case 'inventory':
-				this.peers = { ...this.peers, [c.peerId]: { id: c.peerId, name: m.name, ip: m.ip, apps: m.apps } };
+				this.peers = { ...this.peers, [c.peerId]: { id: c.peerId, name: m.name, ip: m.ip, apps: (Array.isArray(m.apps) ? m.apps : []).map(normalized) } };
 				return;
 			case 'done':
 				this.#waiting.get(m.req)?.resolve(m.ok ? { kind: 'ok' } : { kind: 'refused', error: m.error ?? 'That PC refused.' });
@@ -328,18 +373,29 @@ export class KeelNet {
 				return;
 			case 'link':
 			case 'unlink':
+			case 'link-phone':
+			case 'unlink-phone':
 				void this.#change(c, m);
 				return;
 		}
 	}
 
 	/** Another Keel's request to change one of this PC's apps */
-	async #change(c: { peerId: string; send: (m: Message) => void }, m: Message & { t: 'link' | 'unlink' }): Promise<void> {
+	async #change(c: { peerId: string; send: (m: Message) => void }, m: Message & { t: 'link' | 'unlink' | 'link-phone' | 'unlink-phone' }): Promise<void> {
 		const from = this.peers[c.peerId]?.name ?? c.peerId;
-		const what = m.t === 'link' ? `pair ${m.identifier} with ${m.pc.name} (${m.pc.id})` : `unpair ${m.identifier} from ${m.pcId}`;
+		const what =
+			m.t === 'link'
+				? `pair ${m.identifier} with ${m.pc.name} (${m.pc.id})`
+				: m.t === 'unlink'
+					? `unpair ${m.identifier} from ${m.pcId}`
+					: m.t === 'link-phone'
+						? `pair ${m.identifier} with the phone ${m.phone.name} (${m.phone.id})`
+						: `unpair ${m.identifier} from the phone ${m.phoneId}`;
 		try {
 			if (m.t === 'link') await this.#invoke('keel_link_pc', { identifier: m.identifier, pc: m.pc });
-			else await this.#invoke('keel_forget', { identifier: m.identifier, kind: 'pc', id: m.pcId });
+			else if (m.t === 'unlink') await this.#invoke('keel_forget', { identifier: m.identifier, kind: 'pc', id: m.pcId });
+			else if (m.t === 'link-phone') await this.#invoke('keel_link_phone', { identifier: m.identifier, phone: m.phone });
+			else await this.#invoke('keel_forget', { identifier: m.identifier, kind: 'phone', id: m.phoneId });
 			log.info('keel', `At the request of Keel on ${from}: ${what}`);
 			c.send({ t: 'done', v: VERSION, req: m.req, ok: true });
 		} catch (e) {
@@ -353,7 +409,14 @@ export class KeelNet {
 	 * Asks a connected Keel to change one of its PC's apps. Throws its refusal, or `NoAnswerError`
 	 * if the answer didn't come (the connection was lost, or 15 s passed): it may have done it.
 	 */
-	async request(peerId: string, message: { t: 'link'; identifier: string; pc: OtherPc } | { t: 'unlink'; identifier: string; pcId: string }): Promise<void> {
+	async request(
+		peerId: string,
+		message:
+			| { t: 'link'; identifier: string; pc: OtherPc }
+			| { t: 'unlink'; identifier: string; pcId: string }
+			| { t: 'link-phone'; identifier: string; phone: OtherPhone }
+			| { t: 'unlink-phone'; identifier: string; phoneId: string },
+	): Promise<void> {
 		const c = [...this.#connections.values()].find((x) => x.peerId === peerId);
 		if (!c) throw new Error('That PC isn’t connected any more.');
 		const req = `${Date.now()}-${++this.#requests}`;

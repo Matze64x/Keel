@@ -453,6 +453,15 @@ or a `PhoneSync` (`Sync<D, S>`); both have `manager` (`connections`, `problems`,
 `onPaired(listener)`. Clearing the
 workspace forgets the bases: allow it only while `sync.enabled` is false, as the apps do.
 
+**Keel gives a phone pairings** (2026-12): a phone connecting to its PC may be answered by Keel's
+desktop app instead of the app (the app is closed there; same port, key and token check). Its first
+message then is `{ "type": "keel", "v": 1, "from", "add": [pairing], "remove": [pcId] }` instead of
+`hello`: the phone adds those PCs (address, key and a token they accept already) and removes those,
+saves, and answers `{ "type": "keel-done", "v": 1, "pairings": [{ pcId, name, fingerprint }] }` (or
+`error`); Keel then closes, which counts as an ordinary end (no failure, a short pause). The Devices
+screen says what Keel changed (`phone.fromKeel`). An older phone ignores the message: it gets
+nothing and reconnects as when a sync failed.
+
 **The data set check** (2026-12): two devices' data that isn't related, e.g. two people's habits
 after pairing the wrong phone, is never merged without asking. Each side's data set
 (keel/workspace's `dataset`) goes with `hello` and each round; the merger merges only if both have
@@ -707,6 +716,14 @@ names, `keel::known::KEEL`). While two are connected, each app's card lists the 
 pairs that app's two copies (the other Keel adds this PC's copy first, then this one adds the
 other's; undone there if it fails here), **Unpair** removes both. Each Keel changes only its own
 PC's apps, and only while they're closed. Their messages: app/src/net.svelte.ts.
+
+**Phones get the other PCs from Keel:** on an app's card, a paired phone's **Give PCs…** lists the
+other PCs' copies of the app (connected Keels); the user ticks those the phone should sync with and
+opens the app on the phone. Keel answers the phone in this PC's app's place (on its port, with its
+key: `keel::manager::serve_phones`, holding the app's lock meanwhile), has each ticked PC's Keel add
+the phone with a new token's hash (`link-phone`), and sends the phone those PCs with the tokens
+(keel/sync's `keel` message, below); unticked ones are taken from the phone and the phone from them.
+app/src/phones.svelte.ts.
 
 It's an app on Keel like the others, in its own folder: `app/package.json` installs this repository
 as `keel` (`file:..`, as a copy: `install-links` in app/.npmrc, so it imports what an app gets; run

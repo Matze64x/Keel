@@ -283,6 +283,16 @@
 	{:else if phone}
 		{#if STATUS[phone.status]}<p class="muted" aria-live="polite">{STATUS[phone.status]}</p>{/if}
 		{#if phone.status !== 'connected' && phone.status !== 'other-tab' && phone.problem}<p class="muted small">{phone.problem}</p>{/if}
+		{#if phone.fromKeel}
+			<p class="ok" role="status">
+				Keel on {phone.fromKeel.from}{phone.fromKeel.added.length ? ` added ${phone.fromKeel.added.join(', ')}` : ''}{phone.fromKeel.added.length && phone.fromKeel.removed.length
+					? ' and'
+					: ''}{phone.fromKeel.removed.length ? ` removed ${phone.fromKeel.removed.length} PC${phone.fromKeel.removed.length === 1 ? '' : 's'}` : ''}{!phone.fromKeel.added.length &&
+				!phone.fromKeel.removed.length
+					? ' changed nothing'
+					: ''}.
+			</p>
+		{/if}
 
 		<h4>PCs</h4>
 		{#if phone.pairings.length === 0}

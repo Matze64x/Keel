@@ -5,7 +5,7 @@
  */
 export { FRAME_PAYLOAD, FrameError, Reassembler, splitFrames } from './framing';
 export { checkNames, type SyncNames, type SyncOptions, type SyncWorkspace } from './options';
-export { parsePairingCode, type PairingCode, type PcAddress } from './pairing-code';
+export { isPcAddress, parsePairingCode, type PairingCode, type PcAddress } from './pairing-code';
 export { answerFor, authMessage, connectToPc, LinkError, pairMessage, type FirstMessage, type PcLink, type Reply } from './phone-link';
 export {
 	hashText,

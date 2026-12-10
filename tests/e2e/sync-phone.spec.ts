@@ -40,6 +40,8 @@ class Pc {
 	/** The answer to the phone's first message */
 	reply: (first: { t: string; id: string; name: string }) => Record<string, unknown> = (first) => ({ t: 'ok', id: PC_ID, name: 'Desk', ...(first.t === 'pair' ? { token: TOKEN } : {}) });
 	errors: string[] = [];
+	/** Answer as Keel does with this message (instead of syncing) */
+	keel: Record<string, unknown> | null = null;
 	#out: Promise<unknown> = Promise.resolve();
 
 	constructor(readonly page: Page) {}
@@ -122,10 +124,17 @@ class Pc {
 		if (message === null) return;
 		c.messages.push(message);
 		if (c.session) return c.session.receive(JSON.parse(message) as SyncMessage);
+		// (Keel answered this connection: the phone's later messages are only recorded)
+		if (c.messages.length > 1 && this.keel) return;
 		const first = JSON.parse(message) as { t: string; id: string; name: string };
 		const reply = this.reply(first);
 		this.#send(conn, JSON.stringify(reply));
 		if (reply['t'] !== 'ok') return;
+		// Keel answering in the app's place: it gives pairings instead of syncing, then closes
+		if (this.keel) {
+			this.#send(conn, JSON.stringify(this.keel));
+			return;
+		}
 		c.session = new PeerSession({
 			self: { id: PC_ID, name: 'Desk', kind: 'pc' },
 			merger: true,
@@ -421,3 +430,47 @@ test('one tab syncs: another one says so and changes nothing', async ({ page, co
 	await page.close();
 	await expect(other.getByRole('switch', { name: 'Sync' })).toBeEnabled();
 });
+
+test('Keel answering in the PC app’s place gives the phone another PC; the phone answers with its pairings', async ({ page }) => {
+	const pc = new Pc(page);
+	await pc.install();
+	await open(page);
+	await page.getByRole('switch', { name: 'Sync' }).check();
+	const dialog = await typeCode(page, CODE);
+	await expect(own(dialog.getByRole('status'))).toHaveText('Paired with Desk.');
+	await dialog.getByRole('button', { name: 'Done' }).click();
+	await expect(syncState(page)).toHaveText('1 connected');
+
+	// next time Keel answers on the PC (the app there is closed)
+	const LAPTOP = { pcId: '00000000000000bb', name: 'Laptop', ip: '192.168.1.21', port: 47680, ufrag: 'lapufrag', pass: 'lappassword0123456789abc', fingerprint: '0d'.repeat(32), token: 'cd'.repeat(32) };
+	// (invalid ones are left out: a bad id, an address that isn't local, ICE text that would break the
+	// handshake, and the PC this connection is with)
+	pc.keel = {
+		type: 'keel',
+		v: 1,
+		from: 'Desk',
+		add: [
+			LAPTOP,
+			{ ...LAPTOP, pcId: 'bad' },
+			{ ...LAPTOP, pcId: '00000000000000cc', ip: '8.8.8.8' },
+			{ ...LAPTOP, pcId: '00000000000000dd', ufrag: 'x\r\na=candidate' },
+			{ ...LAPTOP, pcId: PC_ID, ip: '192.168.1.99' },
+		],
+		remove: ['00000000000000ee'],
+	};
+	await page.evaluate(() => (window as never as { __pcDrop: (c: number) => void }).__pcDrop(1));
+	await expect.poll(() => [...pc.connections.values()].at(-1)?.messages.some((m) => m.startsWith('{"type":"keel-done"'))).toBe(true);
+	const done = JSON.parse([...pc.connections.values()].at(-1)!.messages.find((m) => m.startsWith('{"type":"keel-done"'))!) as { pairings: { pcId: string }[] };
+	expect(done.pairings.map((p) => p.pcId)).toEqual([PC_ID, LAPTOP.pcId]);
+
+	// stored as a pairing of its own (the invalid one left out), and the Devices screen says so
+	const saved = (await stored(page)) as { pairings: { pcId: string; token: string; ip: string }[] };
+	expect(saved.pairings.map((p) => [p.pcId, p.ip, p.token])).toEqual([
+		[PC_ID, '192.168.1.20', TOKEN],
+		[LAPTOP.pcId, LAPTOP.ip, LAPTOP.token],
+	]);
+	const settings = await openSettings(page);
+	await expect(own(settings.getByRole('status')).filter({ hasText: 'Keel on Desk' })).toHaveText('Keel on Desk added Laptop.');
+	await expect(settings.getByText('Laptop', { exact: true })).toBeVisible();
+});
+

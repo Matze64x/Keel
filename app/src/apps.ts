@@ -22,6 +22,10 @@ export interface InstalledApp {
 	readonly deviceId: string | null;
 	readonly fingerprint: string | null;
 	readonly tcpPort: number | null;
+	/** What a phone needs to reach that app here (as in its QR code) */
+	readonly udpPort: number | null;
+	readonly iceUfrag: string | null;
+	readonly icePass: string | null;
 	readonly phones: readonly Device[];
 	readonly pcs: readonly Device[];
 }
@@ -32,3 +36,6 @@ export const forget = (identifier: string, kind: 'phone' | 'pc', id: string) => 
 
 /** Pairs a closed app with another PC's copy of it */
 export const linkPc = (identifier: string, pc: { id: string; name: string; fingerprint: string; lastAddress: string | null }) => invoke<void>('keel_link_pc', { identifier, pc });
+
+/** Adds a phone to a closed app (another PC's Keel gave it this PC's copy) */
+export const linkPhone = (identifier: string, phone: { id: string; name: string; tokenHash: string }) => invoke<void>('keel_link_phone', { identifier, phone });

@@ -28,6 +28,24 @@ function isLocalIpv4(ip: string): boolean {
 	return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
 }
 
+/** A PC's address as a pairing code has it (also when Keel gives one): on the local network, with valid ICE credentials and key */
+export function isPcAddress(a: { ip?: unknown; port?: unknown; ufrag?: unknown; pass?: unknown; fingerprint?: unknown }): boolean {
+	return (
+		typeof a.ip === 'string' &&
+		isLocalIpv4(a.ip) &&
+		typeof a.port === 'number' &&
+		Number.isInteger(a.port) &&
+		a.port >= 1 &&
+		a.port <= 65535 &&
+		typeof a.ufrag === 'string' &&
+		ICE_TEXT.test(a.ufrag) &&
+		typeof a.pass === 'string' &&
+		ICE_TEXT.test(a.pass) &&
+		typeof a.fingerprint === 'string' &&
+		/^[0-9a-f]{64}$/.test(a.fingerprint)
+	);
+}
+
 /**
  * The code's content, or null if it isn't a pairing code with this `prefix` (the app's, e.g. 'DS1'),
  * or points outside the local network.

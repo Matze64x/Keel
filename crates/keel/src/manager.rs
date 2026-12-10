@@ -4,8 +4,16 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::desktop::lock::{self, AppState};
+use std::net::{SocketAddr, UdpSocket};
+use std::sync::{Arc, Mutex, mpsc};
+
+use str0m::IceCreds;
+use str0m::config::DtlsCert;
+
+use crate::desktop::lock::{self, AppState, Locked};
+use crate::sync::endpoint::{Command, Endpoint, EndpointConfig, EndpointEvent};
 use crate::known::{APPS, KnownApp};
+use crate::sync::state::Phone;
 use crate::sync::state::{SyncState, state_path};
 
 /// An app installed on this PC (its data folder exists)
@@ -56,6 +64,18 @@ impl std::fmt::Display for ChangeError {
     }
 }
 
+/// Adds a phone to a closed app (another PC's Keel gives that phone this PC's copy of the app):
+/// it's accepted by its id and token, as if it had paired here.
+pub fn link_phone(app: &'static KnownApp, dir: &Path, id: &str, name: &str, token_hash: &str, paired_at: u64) -> Result<(), ChangeError> {
+    change(app, dir, |s| {
+        if s.phone(id).is_some_and(|p| p.token_hash == token_hash) {
+            return false;
+        }
+        s.pair_phone(Phone { id: id.into(), name: name.into(), token_hash: token_hash.into(), paired_at });
+        true
+    })
+}
+
 /// Changes a closed app's sync state: `change` returns whether it changed anything (then it's saved).
 /// Holds the app's lock meanwhile, so the app can't start halfway (it waits for it).
 pub fn change(app: &'static KnownApp, dir: &Path, change: impl FnOnce(&mut SyncState) -> bool) -> Result<(), ChangeError> {
@@ -79,6 +99,78 @@ pub fn change(app: &'static KnownApp, dir: &Path, change: impl FnOnce(&mut SyncS
         state.save(&state_path(dir)).map_err(|e| ChangeError::Failed(format!("Can't save {}'s sync settings: {e}", app.name)))?;
     }
     Ok(())
+}
+
+/// Keel answering phones in an app's place (on its port, with its key and its paired phones), while
+/// the app is closed: a paired phone that connects reaches Keel, which gives it pairings
+/// (keel/sync's `keel` message). Holds the app's lock until stopped (the app waits for it at start).
+pub struct PhoneServer {
+    commands: mpsc::Sender<Command>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    _locked: Locked,
+    /// Where phones reach it ("ip:port", the app's own)
+    pub address: SocketAddr,
+    /// The app's id, name and the fingerprint phones check (as in its QR code)
+    pub device_id: String,
+    pub name: String,
+    pub fingerprint: String,
+    pub ice_ufrag: String,
+    pub ice_pass: String,
+}
+
+impl PhoneServer {
+    pub fn send(&self, conn: u64, text: String) {
+        let _ = self.commands.send(Command::Send { conn, text });
+    }
+
+    pub fn close(&self, conn: u64) {
+        let _ = self.commands.send(Command::Close { conn });
+    }
+}
+
+impl Drop for PhoneServer {
+    fn drop(&mut self) {
+        let _ = self.commands.send(Command::Stop);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Starts answering phones in a closed app's place (see `PhoneServer`). Its events: connections,
+/// messages, closings (never pairings: no pairing code is given out here).
+pub fn serve_phones(app: &'static KnownApp, dir: &Path, events: Box<dyn Fn(EndpointEvent) + Send>) -> Result<PhoneServer, ChangeError> {
+    let locked = lock::lock_closed(dir).map_err(|state| match state {
+        AppState::Running => ChangeError::Running(app.name),
+        _ => ChangeError::Unknown(app.name),
+    })?;
+    let state = read(app, dir).map_err(ChangeError::Failed)?.ok_or(ChangeError::NotSynced(app.name))?;
+    let (Some(certificate), Some(private_key)) = (state.certificate_der(), state.private_key_der()) else {
+        return Err(ChangeError::Failed(format!("{}'s key is damaged.", app.name)));
+    };
+    let ip = crate::sync::lan_ip().ok_or_else(|| ChangeError::Failed("This PC isn't on a local network.".into()))?;
+    let socket = UdpSocket::bind(SocketAddr::new(ip, state.port)).map_err(|e| ChangeError::Failed(format!("Can't use {}'s port {}: {e}", app.name, state.port)))?;
+    let address = socket.local_addr().map_err(|e| ChangeError::Failed(e.to_string()))?;
+    let cert = DtlsCert { certificate, private_key };
+    let server_fingerprint = crate::sync::fingerprint_hex(&cert);
+    let (device_id, name, ice_ufrag, ice_pass) = (state.device_id.clone(), state.name.clone(), state.ice_ufrag.clone(), state.ice_pass.clone());
+    let config = EndpointConfig {
+        channel_label: app.config.sync.channel_label,
+        cert,
+        ice: IceCreds { ufrag: ice_ufrag.clone(), pass: ice_pass.clone() },
+        device_id: device_id.clone(),
+        state: Arc::new(Mutex::new(state)),
+        // (nothing is saved while Keel answers: a phone's new name waits for the app itself; saving
+        // this copy could write an old state over the app's file)
+        save: Box::new(|_| Ok(())),
+    };
+    let endpoint = Endpoint::new(socket, config, events).map_err(|e| ChangeError::Failed(format!("Can't answer phones: {e}")))?;
+    let (commands, receiver) = mpsc::channel();
+    let thread = std::thread::Builder::new()
+        .name("keel-phones".into())
+        .spawn(move || endpoint.run(receiver))
+        .map_err(|e| ChangeError::Failed(e.to_string()))?;
+    Ok(PhoneServer { commands, thread: Some(thread), _locked: locked, address, device_id, name, fingerprint: server_fingerprint, ice_ufrag, ice_pass })
 }
 
 #[cfg(test)]
@@ -128,5 +220,36 @@ mod tests {
         let cogito = root.path().join("matze64x.cogito");
         drop(lock::hold(&cogito));
         assert_eq!(change(saved[1].app, &cogito, |_| true), Err(ChangeError::NotSynced("Cogito")));
+    }
+
+    #[test]
+    fn answers_phones_in_a_closed_apps_place_and_holds_its_lock() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("matze64x.discipline");
+        let provider = str0m::crypto::from_feature_flags();
+        let cert = provider.dtls_provider.generate_certificate().unwrap();
+        let mut state = state();
+        state.certificate = crate::sync::state::hex(&cert.certificate);
+        state.private_key = crate::sync::state::hex(&cert.private_key);
+        // (any free port: the app's own would do as well)
+        state.port = 0;
+        state.save(&state_path(&dir)).unwrap();
+        let app = &APPS[0];
+        // never ran with the lock: not served
+        assert!(matches!(serve_phones(app, &dir, Box::new(|_| {})), Err(ChangeError::Unknown("Discipline"))));
+        drop(lock::hold(&dir));
+        let server = serve_phones(app, &dir, Box::new(|_| {})).unwrap();
+        // the phones' view of the key is the same as the PCs' (one fingerprint per app)
+        assert_eq!(server.fingerprint, crate::sync::state::fingerprint(&cert.certificate));
+        assert_eq!(server.device_id, "00000000000000aa");
+        assert_ne!(server.address.port(), 0);
+        // the app can't change meanwhile: it counts as running
+        assert_eq!(lock::state(&dir), AppState::Running);
+        drop(server);
+        assert_eq!(lock::state(&dir), AppState::Closed);
+        // a phone added for another PC's Keel
+        link_phone(app, &dir, "0123456789abcdef", "iPhone", "hash", 5).unwrap();
+        let s = read(app, &dir).unwrap().unwrap();
+        assert_eq!(s.phone("0123456789abcdef").unwrap().token_hash, "hash");
     }
 }

@@ -9,6 +9,7 @@
 	import { AppHeader, EmptyState, errorMessage, Modal, ThemeSetting } from 'keel/ui';
 	import { forget, linkPc, listApps, type Device, type InstalledApp } from './apps';
 	import { KeelNet, othersOf, pairApp, unpairApp, type LocalApps, type Other } from './net.svelte';
+	import GivePcs from './GivePcs.svelte';
 	import OtherPcs from './OtherPcs.svelte';
 	import { settings } from './settings.svelte';
 	import { updates } from './updates.svelte';
@@ -20,6 +21,8 @@
 	/** The device whose removal waits for a second click (`<app>/<kind>/<id>`) */
 	let confirming = $state<string | null>(null);
 	let settingsOpen = $state(false);
+	/** The phone being given other PCs (its app's dialog) */
+	let giving = $state<{ app: InstalledApp; phone: Device } | null>(null);
 	/** Apps being paired or unpaired with another PC right now (their buttons wait) */
 	let busy = $state<readonly string[]>([]);
 
@@ -180,6 +183,9 @@
 									{@const key = `${app.identifier}/${group.kind}/${device.id}`}
 									<li>
 										<span class="name">{device.name} <span class="paired">paired {pairedOn(device.pairedAt)}</span></span>
+										{#if group.kind === 'phone' && othersOf(app, net.peers).length > 0}
+											<button type="button" disabled={app.state !== 'closed'} onclick={() => (giving = { app, phone: device })}>Give PCs…</button>
+										{/if}
 										<button type="button" class:danger={confirming === key} disabled={app.state !== 'closed'} onclick={() => void remove(app, group.kind, device)}
 											>{confirming === key ? 'Remove for good' : 'Remove'}</button
 										>
@@ -223,6 +229,11 @@
 		{/each}
 	{/if}
 </main>
+
+{#if giving}
+	{@const current = apps?.find((a) => a.identifier === giving!.app.identifier) ?? giving.app}
+	<GivePcs app={current} phone={giving.phone} others={othersOf(current, net.peers)} {net} onclose={() => ((giving = null), void load())} />
+{/if}
 
 {#if settingsOpen}
 	<Modal title="Settings" onclose={() => (settingsOpen = false)}>
