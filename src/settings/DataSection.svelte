@@ -75,7 +75,7 @@
 <SettingsSection title="Data">
 	<form class="dataset" onsubmit={renameDataset}>
 		<label for="dataset-name">Data set</label>
-		<input id="dataset-name" type="text" autocomplete="off" maxlength="64" placeholder="Named when it first syncs" disabled={busy} bind:value={datasetName} />
+		<input id="dataset-name" type="text" autocomplete="off" maxlength="64" placeholder="Not named yet" disabled={busy} bind:value={datasetName} />
 		<button type="submit" disabled={busy || datasetName.trim() === '' || datasetName.trim() === (workspace.dataset?.name ?? '')}>Rename</button>
 	</form>
 	{#if datasetFailure}<p class="error" role="alert">{datasetFailure}</p>{/if}
