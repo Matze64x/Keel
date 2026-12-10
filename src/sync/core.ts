@@ -12,6 +12,7 @@ export {
 	PeerSession,
 	SYNC_PROTOCOL,
 	SyncError,
+	type Dataset,
 	type DeviceInfo,
 	type DeviceKind,
 	type PeerSessionOptions,

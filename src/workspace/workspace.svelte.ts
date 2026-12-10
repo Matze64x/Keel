@@ -16,8 +16,13 @@
 import { requestPersistentStorage, saveFile } from '../desktop/files';
 import { fileNameOf, isDesktop, onWindowClose, readFile, writeFile } from '../desktop/tauri';
 import { errorMessage } from '../ui/errors';
-import { RecordsStorage, SingleStorage, StaleWorkspaceError, type RecordChanges, type StoredBaseText, type StoredSnapshot } from './storage';
-import type { ChangeListener, DataFormat, ImportCandidate, RecordsLayout, StoredBase, SyncStore, WorkspaceOptions } from './types';
+import { readDataset, RecordsStorage, SingleStorage, StaleWorkspaceError, type RecordChanges, type StoredBaseText, type StoredSnapshot } from './storage';
+import type { ChangeListener, DataFormat, Dataset, ImportCandidate, RecordsLayout, StoredBase, SyncStore, WorkspaceOptions } from './types';
+
+/** A new data set's id: 128 random bits, hex */
+function newDatasetId(): string {
+	return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+}
 
 interface Snapshot<D> {
 	readonly working: D;
@@ -64,6 +69,14 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	revision = $state(0);
 	/** Desktop app: why the last backup failed (null: it worked, or there is none) */
 	backupError = $state<string | null>(null);
+	#dataset = $state.raw<Dataset | null>(null);
+	/**
+	 * Which data set the data is (null: none yet; sync makes one, named after the device, the first
+	 * time it connects: `ensureDataset`). Its name is the user's (`renameDataset`).
+	 */
+	get dataset(): Dataset | null {
+		return this.#dataset;
+	}
 	/** Desktop app: the backup file (null: none), read from the app's setting (reactive if that is, as the apps' are) */
 	get backupPath(): string | null {
 		return this.#options.backupPath.get();
@@ -92,6 +105,7 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	/** The bases loaded so far, by peer; null: none stored */
 	#bases = new Map<string, StoredBase<D> | null>();
 	#listeners = new Set<ChangeListener>();
+	#datasetListeners = new Set<ChangeListener>();
 	/** The stored revision this tab loaded or saved last (see `Storage.transact`) */
 	#savedRevision = 0;
 	/** Records layout: the working copy as stored (a save writes only the records that differ); null: not known */
@@ -166,6 +180,7 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	async load(): Promise<void> {
 		const stored = await this.#storage.load();
 		this.#savedRevision = stored?.revision ?? 0;
+		this.#dataset = readDataset(stored?.dataset);
 		this.#storedWorking = null;
 		this.#storedBeforeImport = undefined;
 		if (stored) {
@@ -417,7 +432,9 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 			const next: Snapshot<D> = { working: this.#format.cleared?.(readable) ?? this.#format.empty, fileName: null };
 			// (everything goes: what's stored may not even be readable)
 			this.#storedWorking = null;
-			this.#savedRevision = await this.#save(next, null, 'forget all');
+			// (a new start: the next sync joins the other device's data set, or makes a new one)
+			this.#savedRevision = await this.#save(next, null, 'forget all', null);
+			this.#dataset = null;
 			this.#storedWorking = next.working;
 			this.#storedBeforeImport = null;
 			this.#bases.clear();
@@ -455,15 +472,62 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 		return this.#current.working;
 	}
 
+	/** Saving now would replace stored data that isn't loaded (not yet, or unreadable) */
+	#checkLoaded(): void {
+		if (!this.ready || this.unreadable) throw new Error('The data isn’t loaded.');
+	}
+
+	/** Calls `listener` after the data set changed (renamed here: null; by a sync: its peer). Returns a function to stop. */
+	onDatasetChange(listener: ChangeListener): () => void {
+		this.#datasetListeners.add(listener);
+		return () => this.#datasetListeners.delete(listener);
+	}
+
+	/** `SyncStore`: no data worth keeping (the format's `isEmpty`) */
+	isEmpty(data: D): boolean {
+		return this.#format.isEmpty(data);
+	}
+
+	/** `SyncStore`: the data set, made (named `defaultName`, e.g. the device's name) and saved if there's none yet */
+	ensureDataset(defaultName: string): Promise<Dataset> {
+		return this.#serial(async () => {
+			if (this.#dataset) return this.#dataset;
+			this.#checkLoaded();
+			const dataset: Dataset = { id: newDatasetId(), name: defaultName.trim() || 'Data', renamedAt: 0 };
+			await this.#commit(this.#current, this.#beforeImport, undefined, null, dataset);
+			return dataset;
+		});
+	}
+
+	/**
+	 * Names the data set (made if there's none yet). The name travels with the next sync (the newer
+	 * name wins), so connected devices are told at once. Throws if the name is empty.
+	 */
+	renameDataset(name: string): Promise<void> {
+		const trimmed = name.trim();
+		if (trimmed === '') return Promise.reject(new Error('The name can’t be empty.'));
+		return this.#serial(async () => {
+			if (this.#dataset?.name === trimmed) return;
+			this.#checkLoaded();
+			const dataset: Dataset = { id: this.#dataset?.id ?? newDatasetId(), name: trimmed, renamedAt: Date.now() };
+			await this.#commit(this.#current, this.#beforeImport, undefined, null, dataset);
+			// (sync passes it on: a round carries the new name)
+			for (const listener of this.#datasetListeners) listener(null);
+		});
+	}
+
 	/** `SyncStore`: a sync's change of the working copy and the peer's base, saved in one transaction. */
-	transact<T>(peer: string, change: (working: D, base: StoredBase<D> | null) => { working: D; base: StoredBase<D> | null; value: T }): Promise<T> {
+	transact<T>(
+		peer: string,
+		change: (working: D, base: StoredBase<D> | null, dataset: Dataset | null) => { working: D; base: StoredBase<D> | null; value: T; dataset?: Dataset },
+	): Promise<T> {
 		return this.#serial(async () => {
 			const base = await this.#base(peer);
 			const before = this.#current.working;
-			const result = change(before, base);
+			const result = change(before, base, this.#dataset);
 			const workingChanged = result.working !== before;
 			const baseChanged = result.base !== base;
-			if (workingChanged || baseChanged) {
+			if (workingChanged || baseChanged || result.dataset) {
 				const previous = result.base?.previous;
 				const stored: StoredBaseText | null = result.base && {
 					text: this.#serialize(result.base.data),
@@ -471,8 +535,15 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 					previous: previous ? { text: this.#serialize(previous.data), hash: previous.hash } : null,
 				};
 				// a sync's change invalidates "undo import" like an edit does
-				await this.#commit({ ...this.#current, working: result.working }, workingChanged ? null : this.#beforeImport, baseChanged ? { peer, value: stored } : undefined, peer);
+				await this.#commit(
+					{ ...this.#current, working: result.working },
+					workingChanged ? null : this.#beforeImport,
+					baseChanged ? { peer, value: stored } : undefined,
+					peer,
+					result.dataset ?? this.#dataset,
+				);
 				this.#bases.set(peer, result.base);
+				if (result.dataset) for (const listener of this.#datasetListeners) listener(peer);
 			}
 			return result.value;
 		});
@@ -538,8 +609,15 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	 * Saves and then shows a new state. `beforeImport` is what "Undo import" restores; any change
 	 * other than an import or export (e.g. editing) must pass null, so undo can't discard it.
 	 */
-	async #commit(next: Snapshot<D>, beforeImport: Snapshot<D> | null, base?: { peer: string; value: StoredBaseText | null }, cause: string | null = null): Promise<void> {
-		this.#savedRevision = await this.#save(next, beforeImport, base);
+	async #commit(
+		next: Snapshot<D>,
+		beforeImport: Snapshot<D> | null,
+		base?: { peer: string; value: StoredBaseText | null },
+		cause: string | null = null,
+		dataset: Dataset | null = this.#dataset,
+	): Promise<void> {
+		this.#savedRevision = await this.#save(next, beforeImport, base, dataset);
+		this.#dataset = dataset;
 		this.#storedWorking = next.working;
 		this.#storedBeforeImport = beforeImport;
 		const changed = next.working !== this.#current.working;
@@ -551,12 +629,12 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 		}
 	}
 
-	/** Saves a state in the app's layout; returns the new revision. */
-	#save(next: Snapshot<D>, beforeImport: Snapshot<D> | null, base?: { peer: string; value: StoredBaseText | null } | 'forget all'): Promise<number> {
+	/** Saves a state in the app's layout (with the data set, which every save writes); returns the new revision. */
+	#save(next: Snapshot<D>, beforeImport: Snapshot<D> | null, base: { peer: string; value: StoredBaseText | null } | 'forget all' | undefined, dataset: Dataset | null): Promise<number> {
 		if (this.#storage instanceof SingleStorage) {
-			return this.#storage.save({ current: this.#toStored(next), beforeImport: beforeImport && this.#toStored(beforeImport) }, this.#savedRevision, base);
+			return this.#storage.save({ current: this.#toStored(next), beforeImport: beforeImport && this.#toStored(beforeImport), ...(dataset ? { dataset } : {}) }, this.#savedRevision, base);
 		}
-		return this.#storage.save(this.#changes(this.#records!, next, beforeImport), this.#savedRevision, base);
+		return this.#storage.save({ ...this.#changes(this.#records!, next, beforeImport), dataset }, this.#savedRevision, base);
 	}
 
 	/** Records layout: what a save of `next` has to write: the records that differ from the stored ones, and the rest */

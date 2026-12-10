@@ -90,7 +90,17 @@ test('two devices sync additions and deletions both ways, and keep their base ac
 	await add(phone.page, 'Added on the phone');
 	await connect(pc, phone);
 
-	// first sync: both sides combined, and the app's report
+	// both have data and never synced: their data sets aren't related, nothing is merged until the
+	// user chooses to combine them (on either device; here the phone)
+	const unrelated = (page: Page, peer: string) =>
+		page.evaluate((peer) => (window as never as { __managers: { unrelated: Record<string, { theirs: { name: string }; mine: { name: string } }> }[] }).__managers.at(-1)!.unrelated[peer] ?? null, peer);
+	await expect.poll(() => unrelated(pc.page, 'phone-1')).toEqual({ theirs: { id: expect.any(String), name: 'phone-1', renamedAt: 0 }, mine: { id: expect.any(String), name: 'pc-1', renamedAt: 0 } });
+	await expect.poll(() => unrelated(phone.page, 'pc-1')).not.toBe(null);
+	await expect(notes(pc.page)).toHaveCount(3);
+	await expect(notes(phone.page)).toHaveCount(1);
+	await phone.page.evaluate(() => (window as never as { __managers: { combine(id: string): void }[] }).__managers.at(-1)!.combine('pc-1'));
+
+	// combined: both sides have everything, and the app's report
 	await expect(notes(pc.page)).toHaveCount(4);
 	await expect(notes(phone.page)).toHaveCount(4);
 	await expect(phone.page.getByRole('status')).toContainText('Synced with pc-1. Notes: 3 added.');

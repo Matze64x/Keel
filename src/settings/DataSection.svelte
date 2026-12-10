@@ -1,5 +1,6 @@
 <!--
-	Settings → Data, the same in every app: Import, Export and Clear data… (asked first; not while
+	Settings → Data, the same in every app: the data set's name (shown when another device's data
+	set isn't related to this one), Import, Export and Clear data… (asked first; not while
 	syncing, which would bring the data back), and in the desktop app the backup file and where the
 	app keeps its data. Undoing an import is UndoImportNotice's
 	banner, not a button here.
@@ -44,6 +45,24 @@
 	/** Why choosing the backup file failed (shown here: a notice would be behind the dialog) */
 	let failure = $state<string | null>(null);
 
+	let datasetName = $state('');
+	/** The name last shown: when the data set's name changes (made, or a sync brought another), the field shows it */
+	let shownDataset = $state('');
+	$effect(() => {
+		const current = workspace.dataset?.name ?? '';
+		if (current !== shownDataset) datasetName = shownDataset = current;
+	});
+	let datasetFailure = $state<string | null>(null);
+
+	function renameDataset(event: SubmitEvent) {
+		event.preventDefault();
+		datasetFailure = null;
+		void attempt(
+			(text) => (datasetFailure = text),
+			() => workspace.renameDataset(datasetName),
+		);
+	}
+
 	function chooseBackup() {
 		failure = null;
 		void attempt(
@@ -54,6 +73,12 @@
 </script>
 
 <SettingsSection title="Data">
+	<form class="dataset" onsubmit={renameDataset}>
+		<label for="dataset-name">Data set</label>
+		<input id="dataset-name" type="text" autocomplete="off" maxlength="64" placeholder="Named when it first syncs" disabled={busy} bind:value={datasetName} />
+		<button type="submit" disabled={busy || datasetName.trim() === '' || datasetName.trim() === (workspace.dataset?.name ?? '')}>Rename</button>
+	</form>
+	{#if datasetFailure}<p class="error" role="alert">{datasetFailure}</p>{/if}
 	<div class="button-row">
 		<button type="button" disabled={busy} title={shortcuts ? displayKeys('Mod+o') : undefined} onclick={onimport}>Import</button>
 		<button type="button" disabled={busy} title={shortcuts ? displayKeys('Mod+s') : undefined} onclick={onexport}>Export</button>
@@ -106,6 +131,18 @@
 {/if}
 
 <style>
+	.dataset {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	.dataset input {
+		flex: 1;
+		min-width: 0;
+	}
+	.dataset label {
+		color: var(--muted);
+	}
 	h4 {
 		margin: 0.5rem 0 0;
 		font-size: 1rem;

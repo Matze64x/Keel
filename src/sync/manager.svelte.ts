@@ -7,7 +7,7 @@
 import { log } from '../log';
 import { errorMessage } from '../ui/errors';
 import { checkNames, type SyncOptions } from './options';
-import { PeerSession, type DeviceInfo } from './protocol';
+import { PeerSession, type Dataset, type DeviceInfo } from './protocol';
 
 /** An open, authenticated connection to another device, carrying text messages in order */
 export interface SyncConnection {
@@ -67,7 +67,15 @@ export class SyncManager<D extends object, S> {
 	problems = $state.raw<Readonly<Record<string, string>>>({});
 	/** When a round with each device last finished (ms since 1970), by device id */
 	lastSynced = $state.raw<Readonly<Record<string, number>>>({});
+	/**
+	 * Devices whose data set isn't related to this one's, by device id: nothing is synced with them
+	 * until the user chooses to combine (`combine`) or removes the device. Also in `problems`.
+	 */
+	unrelated = $state.raw<Readonly<Record<string, { readonly theirs: Dataset; readonly mine: Dataset }>>>({});
+	/** Devices the user chose to combine data sets with (this run) */
+	readonly #combining = new Set<string>();
 	#stopListening: () => void;
+	#stopListeningToDataset: () => void;
 
 	/**
 	 * `self`: this device (read at each new connection, so a renamed device introduces itself by its
@@ -80,6 +88,11 @@ export class SyncManager<D extends object, S> {
 		this.#stopListening = options.workspace.onChange((cause) => {
 			for (const a of this.#attached) if (a.connection.peerId !== cause) a.session.localChanged();
 		});
+		// (a new name, or the data set agreed with one device: the others are told with a round)
+		this.#stopListeningToDataset =
+			options.workspace.onDatasetChange?.((cause) => {
+				for (const a of this.#attached) if (a.connection.peerId !== cause) a.session.localChanged();
+			}) ?? (() => {});
 	}
 
 	/**
@@ -107,7 +120,17 @@ export class SyncManager<D extends object, S> {
 				appName: names.appName,
 				peerId: connection.peerId,
 				send: (message) => connection.send(JSON.stringify(message)),
+				allowCombine: () => this.#combining.has(connection.peerId),
+				onUnrelated: (theirs, mine) => {
+					const name = attached.state.peer?.name ?? attached.session.peer?.name ?? connection.peerId;
+					const message = `${name} has another ${names.appName} data set (“${theirs.name}”; this one is “${mine.name}”). Syncing would combine them.`;
+					if (this.problems[connection.peerId] === message) return;
+					log.warn('sync', `Not synced with ${name}: its data set isn’t related to this one (“${theirs.name}”, here “${mine.name}”)`);
+					this.unrelated = { ...this.unrelated, [connection.peerId]: { theirs, mine } };
+					this.#problem(connection.peerId, message);
+				},
 				onSynced: (report) => {
+					if (this.unrelated[connection.peerId]) this.#forgetUnrelated(connection.peerId);
 					const changes = format.total(report.changes);
 					if (rounds++ === 0 || changes > 0) log.info('sync', `Synced with ${report.peer.name}: ${changes === 0 ? 'nothing new here' : `${changes} change${changes === 1 ? '' : 's'} here`}`);
 					this.#update(attached, { peer: report.peer, lastSync: Date.now(), error: null });
@@ -166,16 +189,34 @@ export class SyncManager<D extends object, S> {
 	/** A problem the transport found (e.g. the other device refused this one) */
 	setProblem(peerId: string, message: string): void {
 		this.#problem(peerId, message);
+		this.#forgetUnrelated(peerId);
+	}
+
+	/**
+	 * The user chose to combine this device's data set with another device's (see `unrelated`): the
+	 * next round merges both, and both keep one data set.
+	 */
+	combine(peerId: string): void {
+		this.#combining.add(peerId);
+		for (const a of this.#attached) if (a.connection.peerId === peerId) a.session.combine();
+	}
+
+	#forgetUnrelated(peerId: string): void {
+		const { [peerId]: _, ...others } = this.unrelated;
+		this.unrelated = others;
 	}
 
 	/** Forgets a device's problem (e.g. it was paired anew) */
 	forgetProblem(peerId: string): void {
 		this.#problem(peerId, null);
+		this.#forgetUnrelated(peerId);
 	}
 
 	/** Forgets what's known about a device (it was unpaired) */
 	forgetDevice(peerId: string): void {
 		this.#problem(peerId, null);
+		this.#forgetUnrelated(peerId);
+		this.#combining.delete(peerId);
 		const { [peerId]: _, ...others } = this.lastSynced;
 		this.lastSynced = others;
 		saveLastSynced(this.#options.names.lastSyncedKey, others);
@@ -187,6 +228,7 @@ export class SyncManager<D extends object, S> {
 
 	stop(): void {
 		this.#stopListening();
+		this.#stopListeningToDataset();
 		for (const a of this.#attached) {
 			a.session.close();
 			a.connection.close();

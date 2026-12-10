@@ -93,6 +93,86 @@ describe.each(Object.keys(APPS) as App[])('%s', (app) => {
 	});
 });
 
+describe.each(Object.keys(APPS) as App[])('%s: the data set', (app) => {
+	const storage = APPS[app].storage;
+	const key = storage.layout === 'single' ? storage.key : storage.headKey;
+	const head = async () => (await dump())[key] as Record<string, unknown>;
+
+	it('stored with the workspace once there is one (a field older versions never wrote), and kept by every save', async () => {
+		await seed({ ...stored(app), ...others(app) });
+		const w = workspace(app);
+		await w.load();
+		expect(w.dataset).toBe(null);
+
+		const made = await w.ensureDataset('Desk PC');
+		expect(made).toEqual({ id: expect.stringMatching(/^[0-9a-f]{32}$/), name: 'Desk PC', renamedAt: 0 });
+		expect(await w.ensureDataset('other')).toEqual(made);
+		// only the new field (and the revision): the rest as the app stored it
+		const expected = stored(app)[key] as Record<string, unknown>;
+		expect(await head()).toEqual({ ...expected, revision: 6, dataset: made });
+
+		// an edit, a sync's change and a reload keep it
+		await w.edit('Edit', (d) => ({ ...d, title: 'Edited' }));
+		await w.transact('peer-1', (working, base) => ({ working: { ...working, title: 'Synced' }, base, value: null }));
+		const reloaded = workspace(app);
+		await reloaded.load();
+		expect(reloaded.dataset).toEqual(made);
+		expect(reloaded.data.title).toBe('Synced');
+
+		// a sync can change it in the same transaction
+		const theirs = { id: 'f'.repeat(32), name: 'Phone', renamedAt: 0 };
+		const told: (string | null)[] = [];
+		reloaded.onDatasetChange((peer) => told.push(peer));
+		let seen: unknown;
+		await reloaded.transact('peer-1', (working, base, dataset) => ((seen = dataset), { working, base, value: null, dataset: theirs }));
+		expect(seen).toEqual(made);
+		expect(reloaded.dataset).toEqual(theirs);
+		expect(told).toEqual(['peer-1']);
+		expect((await head())['dataset']).toEqual(theirs);
+	});
+
+	it('renaming saves the name with its time and tells sync (a change); clearing forgets the data set', async () => {
+		await seed({ ...stored(app), ...others(app) });
+		const w = workspace(app);
+		await w.load();
+		const changes: (string | null)[] = [];
+		const datasetChanges: (string | null)[] = [];
+		w.onChange((peer) => changes.push(peer));
+		w.onDatasetChange((peer) => datasetChanges.push(peer));
+		await w.renameDataset('  Personal ');
+		expect(w.dataset).toEqual({ id: expect.stringMatching(/^[0-9a-f]{32}$/), name: 'Personal', renamedAt: expect.any(Number) });
+		expect(w.dataset!.renamedAt).toBeGreaterThan(0);
+		// (sync is told, as for an edit; the data itself didn't change)
+		expect(datasetChanges).toEqual([null]);
+		expect(changes).toEqual([]);
+		await expect(w.renameDataset('  ')).rejects.toThrow('empty');
+		const id = w.dataset!.id;
+		await w.renameDataset('Work');
+		expect(w.dataset?.id).toBe(id);
+
+		await w.clear();
+		expect(w.dataset).toBe(null);
+		expect(await head()).not.toHaveProperty('dataset');
+	});
+
+	it('a damaged data set reads as none (a new one is made when needed)', async () => {
+		const values = stored(app);
+		values[key] = { ...(values[key] as object), dataset: { id: 7, name: 'x' } };
+		await seed({ ...values, ...others(app) });
+		const w = workspace(app);
+		await w.load();
+		expect(w.data).toEqual(NOW);
+		expect(w.dataset).toBe(null);
+	});
+
+	it('isn’t made before the data is loaded (saving then would replace it)', async () => {
+		await seed({ ...stored(app), ...others(app) });
+		const w = workspace(app);
+		await expect(w.ensureDataset('PC')).rejects.toThrow('loaded');
+		expect(await head()).not.toHaveProperty('dataset');
+	});
+});
+
 describe('records layout', () => {
 	it("a change writes only the records that changed (others keep their stored text)", async () => {
 		const s = APPS.Clavile.storage;

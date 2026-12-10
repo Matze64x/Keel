@@ -1,8 +1,8 @@
 /** What `keel/workspace` needs to know about the app's data, its storage and its desktop side. */
 import type { DesktopFiles } from '../desktop/tauri';
-import type { Issue, ParseResult, StoredBase, SyncStore } from './data';
+import type { Dataset, Issue, ParseResult, StoredBase, SyncStore } from './data';
 
-export type { Issue, ParseResult, StoredBase, SyncStore };
+export type { Dataset, Issue, ParseResult, StoredBase, SyncStore };
 
 /**
  * The app's data, as the workspace needs it. The data is immutable: a change makes new objects and

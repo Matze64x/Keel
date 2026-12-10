@@ -9,6 +9,7 @@ export type {
 	BackupPathSetting,
 	ChangeListener,
 	DataFormat,
+	Dataset,
 	ImportCandidate,
 	ImportSource,
 	Issue,

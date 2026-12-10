@@ -370,7 +370,14 @@ The workspace (reactive: `ready`, `unreadable`, `revision`, `backupError`, `data
 - `backupPath` (the backup file, null: none), `chooseBackupFile()` (the dialog, suggesting the current file or one in the Documents folder), `setBackupPath(path | null)`, `backupNow()`, `flushBackup()`.
 - `clear()`: no undo; forgets every peer's base (only while sync is off); the backup file keeps
   the last data. If the data was `unreadable`, the app reloads the page afterward.
-- Sync (`SyncStore`): `current()`, `transact(peer, change)`, `onChange(listener)`, `forgetPeer(peer)`.
+- Sync (`SyncStore`): `current()`, `transact(peer, change)`, `onChange(listener)`, `forgetPeer(peer)`,
+  `isEmpty(data)`, `ensureDataset(defaultName)`, `onDatasetChange(listener)`; `transact`'s change
+  also gets the stored data set.
+- The data set (2026-12, see keel/sync's data set check): `dataset` (`{ id, name, renamedAt }`, null
+  until sync first needs one: it's then named after the device), `renameDataset(name)` (the newer
+  name wins on every device; Settings → Data has the field). Stored as `dataset` in the workspace's
+  value (the single key, or the records layout's head); missing in what older versions stored.
+  `clear()` forgets it (the next sync joins the other device's data set).
 
 Messages (thrown, in English): "The data stored in this browser can't be read (…)."
 (`UnreadableDataError`), "Another tab changed the data at the same time. Please try again."
@@ -445,6 +452,21 @@ or a `PhoneSync` (`Sync<D, S>`); both have `manager` (`connections`, `problems`,
 `setPairingAllowed`), `startPairing()`/`stopPairing()` (the QR code), `forgetPc(id)`, `problem`,
 `onPaired(listener)`. Clearing the
 workspace forgets the bases: allow it only while `sync.enabled` is false, as the apps do.
+
+**The data set check** (2026-12): two devices' data that isn't related, e.g. two people's habits
+after pairing the wrong phone, is never merged without asking. Each side's data set
+(keel/workspace's `dataset`) goes with `hello` and each round; the merger merges only if both have
+the same data set, or they synced before (a base), or either side has no data (`isEmpty`: it joins
+the other's data set). Otherwise nothing changes on either side, and Settings → Devices says so
+under that device: "Her iPhone has another Demo data set (“Hers”; this one is “Personal”). Syncing
+would combine them." with **Combine data sets** (asked twice: it can't be undone;
+`manager.combine(id)`, kept for that device until the app restarts; also `manager.unrelated`) next to
+Remove. After combining (or any merge), both have one data set: the one with data if the other had
+none, else the smaller id, so devices linked through others end up with one (`agreeOn`); the newer
+name wins. A rename (here or brought by a sync) is passed on to the other connected devices. A device on an older version (no data set
+in its messages) syncs without the check, as before; so does a test's `SyncStore` without
+`ensureDataset`. Two devices that synced before the check existed agree on the merger's data set
+without asking.
 
 Also exported, for tests and the desktop's own tools: `PeerSession`, `SyncManager`, `isMerger`,
 `hashText`, `SYNC_PROTOCOL`, `splitFrames`/`Reassembler`/`FRAME_PAYLOAD`, `parsePairingCode(text,
@@ -700,7 +722,9 @@ Keel reads every app's files (all of them write every field).
   synced devices."). The change is the app's (`onchange(change: DaysChange)`, an edit of its data
   with `{ undoable: false }`: choosing the previous value undoes it, user 2026-12-07); a failure
   shows in the section and the control goes back to the setting.
-- `<DataSection>`: Settings → Data on its own (SettingsDialog includes it): Import, Export, "Clear
+- `<DataSection>`: Settings → Data on its own (SettingsDialog includes it): the data set's name
+  (field "Data set", button Rename: shown to other devices when their data set isn't related),
+  Import, Export, "Clear
   data…" (asked first; disabled while syncing, `syncing`), and on desktop the backup
   file (Choose… / Change… / Turn off, with `workspace.chooseBackupFile()`) and the data folder.
   Takes anything shaped like `DataWorkspace` (keel/workspace's `Workspace` is).

@@ -57,6 +57,7 @@
 	/** Changing devices is only possible in the tab that syncs (phones and browsers) */
 	const canChange = $derived(desktop !== null || (phone?.canChange ?? false));
 	const problems = $derived(sync.manager.problems);
+	const unrelated = $derived(sync.manager.unrelated);
 	let message = $state<string | null>(null);
 	let failure = $state<string | null>(null);
 	/** The device whose removal waits for a second click */
@@ -182,6 +183,23 @@
 	});
 </script>
 
+{#snippet problem(id: string)}
+	{#if problems[id]}<p class="error small problem">{problems[id]}</p>{/if}
+	{#if unrelated[id]}
+		<!-- (asked twice, like Remove: it can't be undone, and the combined data goes to every device) -->
+		<button
+			type="button"
+			class="combine"
+			class:danger={confirming === `combine:${id}`}
+			onclick={() => {
+				if (confirming !== `combine:${id}`) return void (confirming = `combine:${id}`);
+				confirming = null;
+				sync.manager.combine(id);
+			}}>{confirming === `combine:${id}` ? 'Combine for good' : 'Combine data sets'}</button
+		>
+	{/if}
+{/snippet}
+
 <section class="devices" aria-labelledby="devices-heading">
 	<h3 id="devices-heading">Devices</h3>
 	{#if !enabled}<p class="muted">Turn on sync at the top to pair.</p>{/if}
@@ -202,7 +220,7 @@
 						<span class="name">{p.name}</span>
 						<span class="state" class:on={connected.has(p.id)}>{stateOf(p.id)}</span>
 						<button type="button" class:danger={confirming === p.id} onclick={() => remove(p.id)}>{confirming === p.id ? 'Remove for good' : 'Remove'}</button>
-						{#if problems[p.id]}<p class="error small problem">{problems[p.id]}</p>{/if}
+						{@render problem(p.id)}
 					</li>
 				{/each}
 			</ul>
@@ -231,7 +249,7 @@
 						<span class="name">{p.name}</span>
 						<span class="state" class:on={connected.has(p.id)}>{stateOf(p.id)}</span>
 						<button type="button" class:danger={confirming === p.id} onclick={() => remove(p.id, (id) => desktop.forgetPc(id))}>{confirming === p.id ? 'Remove for good' : 'Remove'}</button>
-						{#if problems[p.id]}<p class="error small problem">{problems[p.id]}</p>{/if}
+						{@render problem(p.id)}
 					</li>
 				{/each}
 			</ul>
@@ -276,7 +294,7 @@
 						<span class="name">{p.name}</span>
 						<span class="state" class:on={connected.has(p.pcId)}>{stateOf(p.pcId)}</span>
 						<button type="button" class:danger={confirming === p.pcId} disabled={!canChange} onclick={() => remove(p.pcId)}>{confirming === p.pcId ? 'Remove for good' : 'Remove'}</button>
-						{#if problems[p.pcId]}<p class="error small problem">{problems[p.pcId]}</p>{/if}
+						{@render problem(p.pcId)}
 					</li>
 				{/each}
 			</ul>
@@ -347,6 +365,9 @@
 	}
 	.problem {
 		flex-basis: 100%;
+	}
+	.combine {
+		margin-inline-start: auto;
 	}
 	.name {
 		flex: 1;

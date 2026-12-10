@@ -223,7 +223,15 @@ test('pairing with a PC by its code, then syncing both ways; after a restart it 
 	expect(first!.answer).toBe(answerFor(parsePairingCode(CODE, 'KD1')!, OFFER));
 	const device = ((await stored(page)) as { device: { id: string; name: string } }).device;
 	expect(first!.messages[0]).toBe(JSON.stringify({ t: 'pair', secret: 'SecretSecret12345678', id: device.id, name: device.name }));
-	expect(first!.messages[1]).toBe(JSON.stringify({ type: 'hello', protocol: 1, format: FORMAT_VERSION, device: { id: device.id, name: device.name, kind: 'phone' } }));
+	// (the hello as always, and since 2026-12 the data set: an additive field older PCs ignore)
+	expect(first!.messages[1]).toMatch(/^\{"type":"hello","protocol":1,"format":/);
+	expect(JSON.parse(first!.messages[1]!)).toEqual({
+		type: 'hello',
+		protocol: 1,
+		format: FORMAT_VERSION,
+		device: { id: device.id, name: device.name, kind: 'phone' },
+		dataset: { id: expect.stringMatching(/^[0-9a-f]{32}$/), name: device.name, renamedAt: 0 },
+	});
 
 	// both sides combined, and reported
 	await expect(notes(page)).toHaveCount(3);

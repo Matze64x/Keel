@@ -9,6 +9,7 @@
  * the app's own (prefixed by it), and nothing is ever deleted outside the app's prefixes.
  */
 import { createStore, del, get, promisifyRequest, type UseStore } from '../kv';
+import type { Dataset } from './data';
 
 /** A snapshot as file text (assembled from its parts when loaded) */
 export interface StoredSnapshot {
@@ -24,6 +25,16 @@ export interface StoredWorkspace {
 	readonly revision?: number;
 	/** Records layout: read from the legacy single value; the first save writes everything */
 	readonly old?: true;
+	/** Which data set this is (missing: none yet; stored only once there is one, 2026-12) */
+	readonly dataset?: Dataset;
+}
+
+/** A stored data set as it was saved, or null if there's none (or it's damaged: a new one is made) */
+export function readDataset(value: unknown): Dataset | null {
+	if (!value || typeof value !== 'object') return null;
+	const { id, name, renamedAt } = value as Record<string, unknown>;
+	if (typeof id !== 'string' || id === '' || typeof name !== 'string' || typeof renamedAt !== 'number') return null;
+	return { id, name, renamedAt };
 }
 
 /** The data last agreed on with another device (see the app's `core/peer-sync.ts`), as file-format text */
@@ -139,7 +150,11 @@ export class SingleStorage extends Storage {
 	save(workspace: Omit<StoredWorkspace, 'revision' | 'old'>, revision: number, base?: BaseUpdate): Promise<number> {
 		return this.transact(
 			revision,
-			(s, next) => s.put({ current: workspace.current, beforeImport: workspace.beforeImport, revision: next } satisfies StoredWorkspace, this.key),
+			(s, next) =>
+				s.put(
+					{ current: workspace.current, beforeImport: workspace.beforeImport, revision: next, ...(workspace.dataset ? { dataset: workspace.dataset } : {}) } satisfies StoredWorkspace,
+					this.key,
+				),
 			base,
 		);
 	}
@@ -169,6 +184,8 @@ export interface RecordChanges {
 	readonly deleted: readonly string[];
 	/** Delete every stored record first (what's stored isn't known, e.g. it couldn't be read) */
 	readonly replaceAll?: boolean;
+	/** Which data set this is (stored in the head; none: not stored) */
+	readonly dataset?: Dataset | null;
 	/** The snapshot before the last import: new text, null to delete it, undefined to keep it */
 	readonly beforeImport?: StoredSnapshot | null;
 }
@@ -211,10 +228,12 @@ export class RecordsStorage extends Storage {
 		const text = head[k.headTextField];
 		// (a wrong `headTextField` in the app's options: not "unreadable data", which would offer to clear it)
 		if (typeof text !== 'string') throw new Error(`The stored workspace has no "${k.headTextField}": check the app's storage options.`);
+		const dataset = readDataset(head['dataset']);
 		return {
 			current: { working: this.#withRecords(text, lines), fileName: head['fileName'] as string | null },
 			beforeImport: beforeImport ?? null,
 			revision: head['revision'] as number,
+			...(dataset ? { dataset } : {}),
 		};
 	}
 
@@ -224,7 +243,7 @@ export class RecordsStorage extends Storage {
 		return this.transact(
 			revision,
 			(s, next) => {
-				s.put({ [k.headTextField]: changes.text, fileName: changes.fileName, revision: next }, k.headKey);
+				s.put({ [k.headTextField]: changes.text, fileName: changes.fileName, revision: next, ...(changes.dataset ? { dataset: changes.dataset } : {}) }, k.headKey);
 				// (requests in a transaction run in order: the deletions come before the writes)
 				if (changes.replaceAll) {
 					s.delete(prefixRange(k.recordPrefix));

@@ -2,7 +2,9 @@
  * keel/sync's types, free of the DOM (`keel/sync/types`): for an app's `core`, which is type-checked
  * without the DOM (e.g. its format object `satisfies SyncFormat<Data, ChangeSummary>`).
  */
-import type { ParseResult } from '../workspace/data';
+import type { Dataset, ParseResult } from '../workspace/data';
+
+export type { Dataset };
 
 export type DeviceKind = 'pc' | 'phone';
 
@@ -12,11 +14,19 @@ export interface DeviceInfo {
 	readonly kind: DeviceKind;
 }
 
+/**
+ * `dataset` (and `combine`, `unrelated`) came later (2026-12): an older version doesn't send them
+ * and ignores them, and then syncs without the data set check, as it always did.
+ */
 export type SyncMessage =
-	| { readonly type: 'hello'; readonly protocol: number; readonly format: number | string; readonly device: DeviceInfo }
-	| { readonly type: 'state'; readonly base: string | null; readonly data: string | null }
+	| { readonly type: 'hello'; readonly protocol: number; readonly format: number | string; readonly device: DeviceInfo; readonly dataset?: Dataset }
+	/** `combine`: the user chose to combine the two data sets (after `unrelated`) */
+	| { readonly type: 'state'; readonly base: string | null; readonly data: string | null; readonly dataset?: Dataset; readonly combine?: true }
 	| { readonly type: 'resend' }
-	| { readonly type: 'result'; readonly hash: string; readonly data: string | null }
+	/** `dataset`: the data set both sides have from now on */
+	| { readonly type: 'result'; readonly hash: string; readonly data: string | null; readonly dataset?: Dataset }
+	/** Merger: not merged, the data sets aren't related (`dataset`: the merger's); a `state` with `combine` merges them */
+	| { readonly type: 'unrelated'; readonly dataset: Dataset }
 	| { readonly type: 'changed' }
 	| { readonly type: 'error'; readonly message: string };
 

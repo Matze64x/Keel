@@ -7,7 +7,7 @@
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { addNote, EMPTY, FORMAT_VERSION, mergeNotes, parseNotes, serializeNotes, summarizeNotes, totalNoteChanges, type NoteChanges, type NotesData } from '../../demo/src/notes';
-import type { DeviceInfo, StoredBase, SyncFormat, SyncMessage } from 'keel/sync/core';
+import type { Dataset, DeviceInfo, StoredBase, SyncFormat, SyncMessage } from 'keel/sync/core';
 import { runnerImport } from 'vite';
 
 // (Node doesn't load TypeScript from node_modules: an app's test loads Keel's through Vite, so this one does too)
@@ -129,7 +129,10 @@ class Phone {
 	/** Messages to the PC go one after the other (separate page calls could overtake each other) */
 	#chain: Promise<unknown> = Promise.resolve();
 
-	constructor(page: Page, conn: number, self: DeviceInfo = { id: PHONE_ID, name: 'My iPhone', kind: 'phone' }) {
+	/** Its data set, if it's on a version with data sets (`withDataset`) */
+	dataset: Dataset | null = null;
+
+	constructor(page: Page, conn: number, self: DeviceInfo = { id: PHONE_ID, name: 'My iPhone', kind: 'phone' }, { withDataset = false } = {}) {
 		this.session = new PeerSession({
 			self,
 			merger: self.kind === 'pc',
@@ -142,8 +145,15 @@ class Phone {
 					const r = change(this.working, this.bases.get(peer) ?? null);
 					this.working = r.working;
 					if (r.base) this.bases.set(peer, r.base);
+					if (r.dataset) this.dataset = r.dataset;
 					return r.value;
 				},
+				...(withDataset
+					? {
+							ensureDataset: async (name: string) => (this.dataset ??= { id: 'phone-set', name, renamedAt: 0 }),
+							isEmpty: (d: NotesData) => d.notes.length === 0,
+						}
+					: {}),
 			},
 			// (a message still on its way when the test ends goes nowhere)
 			send: (message) => void (this.#chain = this.#chain.then(() => emit(page, 'sync-message', { conn, text: JSON.stringify(message) })).catch(() => undefined)),
@@ -341,6 +351,45 @@ test('networking is off at every start; the header switch turns it on and off', 
 	await syncSwitch(page).uncheck();
 	await expect.poll(async () => (await fake(page)).calls).toEqual(expect.arrayContaining(['enabled true', 'enabled false']));
 	await expect(syncState(page)).toHaveText('Sync off');
+});
+
+test('a phone with another data set: nothing merged, Settings says so with both names; Combine merges them', async ({ page }) => {
+	await importFixture(page);
+	// this PC's data set gets the user's name (in Settings → Data)
+	const settings = await openDevices(page);
+	const data = settings.getByRole('region', { name: 'Data', exact: true });
+	await expect(data.getByLabel('Data set')).toHaveValue('');
+	await data.getByLabel('Data set').fill('Personal');
+	await data.getByRole('button', { name: 'Rename' }).click();
+	await expect(data.getByRole('button', { name: 'Rename' })).toBeDisabled();
+	await expect(data.getByLabel('Data set')).toHaveValue('Personal');
+	await page.keyboard.press('Escape');
+
+	await page.evaluate((id) => (window as never as { fake: Fake }).fake.phones.push({ id, name: 'Her iPhone', pairedAt: 0 }), PHONE_ID);
+	await emit(page, 'sync-paired', { phoneId: PHONE_ID, phoneName: 'Her iPhone' });
+	await turnOn(page);
+	const phone = new Phone(page, 7, { id: PHONE_ID, name: 'Her iPhone', kind: 'phone' }, { withDataset: true });
+	phone.working = addNote(EMPTY, 'Hers', 1_900_000_000_000);
+	await page.exposeBinding('__toPhone', async (_source, _conn: number, text: string) => phone.session.receive(JSON.parse(text) as SyncMessage));
+	await emit(page, 'sync-connected', { conn: 7, peerId: PHONE_ID, peerName: 'Her iPhone', kind: 'phone' });
+	phone.session.start();
+
+	const devices = await openDevices(page);
+	await expect(devices).toContainText('Her iPhone has another Demo data set (“Her iPhone”; this one is “Personal”). Syncing would combine them.');
+	await expect(notes(page)).toHaveCount(3);
+	expect(phone.working.notes).toHaveLength(1);
+
+	// asked twice: it can't be undone
+	await devices.getByRole('button', { name: 'Combine data sets' }).click();
+	expect(phone.working.notes).toHaveLength(1);
+	await devices.getByRole('button', { name: 'Combine for good' }).click();
+	await expect.poll(() => phone.working.notes.length).toBe(4);
+	await expect(notes(page)).toHaveCount(4);
+	await expect(devices.getByRole('button', { name: 'Combine data sets' })).toHaveCount(0);
+	await expect(devices).not.toContainText('another Demo data set');
+	// one data set now, with the newer name (this PC's, chosen by the user)
+	expect(phone.dataset?.name).toBe('Personal');
+	expect(phone.errors).toEqual([]);
 });
 
 test('a failing device shows as a problem in the header, with the reason in Settings', async ({ page }) => {
