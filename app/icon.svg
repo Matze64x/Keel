@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><rect width="256" height="256" rx="56" fill="#000"/>
+  <!-- Keel's app icon (app/src-tauri/icons are made from it with ImageMagick: 256, 128 and 32 px; icon.ico holds 256, 48, 32 and 16 px as PNG) -->
+  <!-- the stack, a bridge, a flat hull and the waterline -->
+  <rect x="84" y="116" width="40" height="30" rx="4" fill="#0000FF"/>
+  <rect x="128" y="116" width="40" height="30" rx="4" fill="#00FF00"/>
+  <rect x="172" y="116" width="40" height="30" rx="4" fill="#FF0000"/>
+  <rect x="106" y="82" width="40" height="30" rx="4" fill="#FF00FF"/>
+  <rect x="150" y="82" width="40" height="30" rx="4" fill="#00FFFF"/>
+  <path d="M30 70 H66 V146 H30 Z" fill="#fff"/>
+  <path d="M20 150 H236 L216 190 H38 Z" fill="#fff"/>
+  <rect x="14" y="198" width="228" height="8" rx="4" fill="#fff" opacity="0.35"/>
+</svg>
