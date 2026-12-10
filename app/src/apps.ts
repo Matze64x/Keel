@@ -6,6 +6,8 @@ export interface Device {
 	readonly name: string;
 	/** ms since 1970 */
 	readonly pairedAt: number;
+	/** A PC's key (null: a phone) */
+	readonly fingerprint: string | null;
 }
 
 export interface InstalledApp {
@@ -16,6 +18,10 @@ export interface InstalledApp {
 	readonly error: string | null;
 	/** This PC's name in that app (null: it never synced) */
 	readonly deviceName: string | null;
+	/** This PC's identity in that app (null: it never synced) */
+	readonly deviceId: string | null;
+	readonly fingerprint: string | null;
+	readonly tcpPort: number | null;
 	readonly phones: readonly Device[];
 	readonly pcs: readonly Device[];
 }
@@ -23,3 +29,6 @@ export interface InstalledApp {
 export const listApps = () => invoke<InstalledApp[]>('keel_apps');
 
 export const forget = (identifier: string, kind: 'phone' | 'pc', id: string) => invoke<void>('keel_forget', { identifier, kind, id });
+
+/** Pairs a closed app with another PC's copy of it */
+export const linkPc = (identifier: string, pc: { id: string; name: string; fingerprint: string; lastAddress: string | null }) => invoke<void>('keel_link_pc', { identifier, pc });

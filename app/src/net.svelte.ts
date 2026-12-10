@@ -1,0 +1,441 @@
+/**
+ * Keel ↔ Keel: the Keels on the user's PCs pair with each other (a code both compare, as the apps'
+ * PCs do) and, while both are open with networking on, tell each other which apps they have and
+ * pair those apps' copies with each other: each Keel changes only its own PC's apps (while they're
+ * closed), at the other's request.
+ *
+ * The transport is the keel crate's (the same commands and events as the apps' desktop sync: TLS
+ * with pinned certificates, mDNS `_keel._tcp`); the messages are Keel's own (version 1):
+ *   inventory { name, address, apps }      this PC's apps, sent on connecting and after each change
+ *   link { req, identifier, pc }            pair this PC's copy of the app with that PC's (its key)
+ *   unlink { req, identifier, pcId }        unpair it
+ *   done { req, ok, error? }                the answer to link/unlink
+ * Phones that connect to Keel's port are closed (not yet used).
+ */
+import { invoke as tauriInvoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { log } from 'keel/log';
+import { errorMessage } from 'keel/ui';
+import type { InstalledApp } from './apps';
+
+const VERSION = 1;
+/** How long an answer may take (changing an app's file takes a moment) */
+export const ANSWER_MS = 15_000;
+
+type Answer = { kind: 'ok' } | { kind: 'refused'; error: string } | { kind: 'lost' };
+
+/** The other Keel's answer didn't come: it may or may not have done it */
+export class NoAnswerError extends Error {
+	constructor() {
+		super('No answer from that PC: it may have changed its side.');
+	}
+}
+
+/** The desktop side: Tauri's (a test passes its own) */
+export interface Backend {
+	invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
+	listen<T>(event: string, handler: (e: { payload: T }) => void): Promise<() => void>;
+}
+
+const tauri: Backend = { invoke: tauriInvoke, listen };
+
+export interface NetInfo {
+	readonly deviceId: string;
+	readonly name: string;
+	readonly enabled: boolean;
+	/** "ip:port"; null: off, or not on a local network */
+	readonly address: string | null;
+}
+
+export interface KeelPc {
+	readonly id: string;
+	readonly name: string;
+}
+
+/** Another PC's copy of an app, as its Keel describes it */
+export interface PeerApp {
+	readonly identifier: string;
+	readonly state: InstalledApp['state'];
+	readonly deviceId: string | null;
+	readonly deviceName: string | null;
+	readonly fingerprint: string | null;
+	readonly tcpPort: number | null;
+	/** The PCs it's paired with (their ids and keys) */
+	readonly pcs: readonly { readonly id: string; readonly fingerprint: string | null }[];
+}
+
+/** A connected Keel: its PC and apps */
+export interface Peer {
+	readonly id: string;
+	readonly name: string;
+	/** Its IP address on the network (for its apps' addresses) */
+	readonly ip: string | null;
+	readonly apps: readonly PeerApp[];
+}
+
+/** An app's identity on a PC, to pair another copy with it */
+export interface OtherPc {
+	readonly id: string;
+	readonly name: string;
+	readonly fingerprint: string;
+	readonly lastAddress: string | null;
+}
+
+type Message =
+	| { t: 'inventory'; v: number; name: string; ip: string | null; apps: PeerApp[] }
+	| { t: 'link'; v: number; req: string; identifier: string; pc: OtherPc }
+	| { t: 'unlink'; v: number; req: string; identifier: string; pcId: string }
+	| { t: 'done'; v: number; req: string; ok: boolean; error?: string };
+
+export interface PcPairing {
+	readonly code: string;
+	readonly peerId: string;
+	readonly peerName: string;
+	readonly incoming: boolean;
+	readonly confirmed: boolean;
+}
+
+type PairingEvent = { state: 'code'; code: string; peerId: string; peerName: string; incoming: boolean } | { state: 'done'; peerId: string; peerName: string } | { state: 'failed'; reason: string };
+
+const ipOf = (address: string | null) => address?.replace(/:\d+$/, '') ?? null;
+
+/** What a Keel tells others about one of this PC's apps */
+export function peerApp(app: InstalledApp): PeerApp {
+	return {
+		identifier: app.identifier,
+		state: app.state,
+		deviceId: app.deviceId,
+		deviceName: app.deviceName,
+		fingerprint: app.fingerprint,
+		tcpPort: app.tcpPort,
+		pcs: app.pcs.map((p) => ({ id: p.id, fingerprint: p.fingerprint })),
+	};
+}
+
+export class KeelNet {
+	info = $state.raw<NetInfo | null>(null);
+	/** Paired Keels */
+	pcs = $state.raw<readonly KeelPc[]>([]);
+	/** Keels on the network (paired ones too) */
+	found = $state.raw<readonly KeelPc[]>([]);
+	/** Connected Keels, by id */
+	peers = $state.raw<Readonly<Record<string, Peer>>>({});
+	pairing = $state.raw<PcPairing | null>(null);
+	pairingResult = $state.raw<{ readonly ok: boolean; readonly message: string } | null>(null);
+	problem = $state<string | null>(null);
+	/** Connected Keels (also before their apps arrived) */
+	connected = $state.raw<readonly string[]>([]);
+	/** Connected Keels of another version (nothing is exchanged with them), by id: their version */
+	incompatible = $state.raw<Readonly<Record<string, number>>>({});
+
+	readonly #connections = new Map<number, { peerId: string; send: (m: Message) => void }>();
+	readonly #waiting = new Map<string, { peerId: string; resolve: (answer: Answer) => void }>();
+	#settings: Promise<unknown> = Promise.resolve();
+	#requests = 0;
+
+	/** This PC's apps now (read when telling other Keels) */
+	readonly #apps: () => readonly InstalledApp[];
+	/** Loads this PC's apps anew (after another Keel changed one) */
+	readonly #changed: () => Promise<void>;
+	readonly #backend: Backend;
+
+	constructor(apps: () => readonly InstalledApp[], changed: () => Promise<void>, backend: Backend = tauri) {
+		this.#apps = apps;
+		this.#changed = changed;
+		this.#backend = backend;
+	}
+
+	async #invoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
+		try {
+			return await this.#backend.invoke<T>(command, args);
+		} catch (e) {
+			throw new Error(errorMessage(e));
+		}
+	}
+
+	get enabled(): boolean {
+		return this.info?.enabled ?? false;
+	}
+
+	async start(): Promise<() => void> {
+		let waiting: (() => void)[] | null = [];
+		const inOrder = (handle: () => void) => (waiting ? waiting.push(handle) : handle());
+		const listen = this.#backend.listen;
+		const stops = await Promise.all([
+			listen<{ conn: number; peerId: string; peerName: string; kind: 'phone' | 'pc' }>('sync-connected', ({ payload }) =>
+				inOrder(() => this.#connected(payload.conn, payload.peerId, payload.peerName, payload.kind)),
+			),
+			listen<{ conn: number; text: string }>('sync-message', ({ payload }) => inOrder(() => this.#message(payload.conn, payload.text))),
+			listen<number>('sync-closed', ({ payload }) => inOrder(() => this.#closed(payload))),
+			listen<string | null>('sync-address', ({ payload }) => {
+				if (this.info && this.enabled) this.info = { ...this.info, address: payload };
+				this.sendInventory();
+			}),
+			listen<KeelPc[]>('sync-pcs-found', ({ payload }) => {
+				if (this.enabled) this.found = payload;
+			}),
+			listen<PairingEvent>('sync-pc-pairing', ({ payload }) => {
+				if (this.enabled) this.#pairingEvent(payload);
+			}),
+			listen<{ peerId: string; reason: string }>('sync-pc-refused', ({ payload }) => log.warn('keel', `A PC refused the connection: ${payload.reason}`)),
+		]);
+		try {
+			this.info = await this.#invoke<NetInfo>('sync_start');
+			for (const handle of waiting.splice(0)) handle();
+			waiting = null;
+			await this.refreshPcs();
+		} catch (e) {
+			this.problem = errorMessage(e);
+		}
+		return () => stops.forEach((stop) => stop());
+	}
+
+	async setEnabled(enabled: boolean): Promise<void> {
+		const switched = this.#settings.then(() => this.#invoke<NetInfo>('sync_set_enabled', { enabled }));
+		this.#settings = switched.catch(() => undefined);
+		this.info = await switched;
+		if (!enabled) {
+			this.pairing = null;
+			this.peers = {};
+		}
+		await this.refreshPcs();
+	}
+
+	async refreshPcs(): Promise<void> {
+		const { paired, found } = await this.#invoke<{ paired: KeelPc[]; found: KeelPc[] }>('sync_pcs');
+		this.pcs = paired;
+		this.found = found;
+	}
+
+	/** Other Keels may start pairing only while this is on (the pairing panel is open) */
+	setPairingAllowed(allowed: boolean): void {
+		this.#settings = this.#settings.then(() => this.#invoke('sync_pc_pairing_allowed', { allowed })).catch(() => undefined);
+	}
+
+	async pair(peerId: string): Promise<void> {
+		this.pairingResult = null;
+		await this.#invoke('sync_pc_pair', { peerId });
+	}
+
+	async confirmPairing(): Promise<void> {
+		const shown = this.pairing;
+		if (!shown) return;
+		await this.#invoke('sync_pc_pair_confirm', { code: shown.code });
+		if (this.pairing === shown) this.pairing = { ...shown, confirmed: true };
+	}
+
+	cancelPairing(): Promise<void> {
+		this.pairing = null;
+		return this.#invoke('sync_pc_pair_cancel');
+	}
+
+	async forget(peerId: string): Promise<void> {
+		await this.#invoke('sync_forget_pc', { peerId });
+		const { [peerId]: _, ...others } = this.peers;
+		this.peers = others;
+		await this.refreshPcs();
+	}
+
+	#pairingEvent(event: PairingEvent): void {
+		if (event.state === 'code') {
+			this.pairingResult = null;
+			this.pairing = { code: event.code, peerId: event.peerId, peerName: event.peerName, incoming: event.incoming, confirmed: false };
+			return;
+		}
+		const shown = this.pairing !== null;
+		this.pairing = null;
+		if (event.state === 'done') {
+			this.pairingResult = { ok: true, message: `Paired with ${event.peerName}.` };
+			void this.refreshPcs();
+		} else if (shown) {
+			this.pairingResult = event.reason ? { ok: false, message: event.reason } : null;
+		}
+	}
+
+	// ------------------------------------------------------------------ connections
+
+	#connected(conn: number, peerId: string, peerName: string, kind: 'phone' | 'pc'): void {
+		if (kind === 'phone') {
+			void this.#invoke('sync_close', { conn }).catch(() => undefined);
+			return;
+		}
+		for (const [other, c] of this.#connections) {
+			if (c.peerId !== peerId) continue;
+			this.#connections.delete(other);
+			void this.#invoke('sync_close', { conn: other }).catch(() => undefined);
+		}
+		let chain: Promise<unknown> = Promise.resolve();
+		const send = (m: Message) => void (chain = chain.then(() => this.#invoke('sync_send', { conn, text: JSON.stringify(m) })).catch(() => undefined));
+		this.#connections.set(conn, { peerId, send });
+		this.#publish();
+		log.info('keel', `Connected with Keel on ${peerName}`);
+		send(this.#inventory());
+	}
+
+	#closed(conn: number): void {
+		const c = this.#connections.get(conn);
+		this.#connections.delete(conn);
+		if (!c || [...this.#connections.values()].some((o) => o.peerId === c.peerId)) return;
+		const { [c.peerId]: _, ...others } = this.peers;
+		this.peers = others;
+		const { [c.peerId]: __, ...compatible } = this.incompatible;
+		this.incompatible = compatible;
+		this.#publish();
+		// (its answers can't come any more)
+		for (const [req, w] of this.#waiting) {
+			if (w.peerId !== c.peerId) continue;
+			this.#waiting.delete(req);
+			w.resolve({ kind: 'lost' });
+		}
+	}
+
+	#publish(): void {
+		this.connected = [...new Set([...this.#connections.values()].map((c) => c.peerId))];
+	}
+
+	#inventory(): Message {
+		return { t: 'inventory', v: VERSION, name: this.info?.name ?? 'PC', ip: ipOf(this.info?.address ?? null), apps: this.#apps().map(peerApp) };
+	}
+
+	/** Tells the connected Keels about this PC's apps (after they changed) */
+	sendInventory(): void {
+		if (!this.info) return;
+		const inventory = this.#inventory();
+		for (const c of this.#connections.values()) c.send(inventory);
+	}
+
+	#message(conn: number, text: string): void {
+		const c = this.#connections.get(conn);
+		if (!c) return;
+		let m: Message;
+		try {
+			m = JSON.parse(text) as Message;
+		} catch {
+			return;
+		}
+		if (m.v !== VERSION) {
+			if (this.incompatible[c.peerId] !== m.v) log.warn('keel', `Keel on that PC is another version (${m.v}, here ${VERSION}): update both`);
+			this.incompatible = { ...this.incompatible, [c.peerId]: m.v };
+			return;
+		}
+		switch (m.t) {
+			case 'inventory':
+				this.peers = { ...this.peers, [c.peerId]: { id: c.peerId, name: m.name, ip: m.ip, apps: m.apps } };
+				return;
+			case 'done':
+				this.#waiting.get(m.req)?.resolve(m.ok ? { kind: 'ok' } : { kind: 'refused', error: m.error ?? 'That PC refused.' });
+				this.#waiting.delete(m.req);
+				return;
+			case 'link':
+			case 'unlink':
+				void this.#change(c, m);
+				return;
+		}
+	}
+
+	/** Another Keel's request to change one of this PC's apps */
+	async #change(c: { peerId: string; send: (m: Message) => void }, m: Message & { t: 'link' | 'unlink' }): Promise<void> {
+		const from = this.peers[c.peerId]?.name ?? c.peerId;
+		const what = m.t === 'link' ? `pair ${m.identifier} with ${m.pc.name} (${m.pc.id})` : `unpair ${m.identifier} from ${m.pcId}`;
+		try {
+			if (m.t === 'link') await this.#invoke('keel_link_pc', { identifier: m.identifier, pc: m.pc });
+			else await this.#invoke('keel_forget', { identifier: m.identifier, kind: 'pc', id: m.pcId });
+			log.info('keel', `At the request of Keel on ${from}: ${what}`);
+			c.send({ t: 'done', v: VERSION, req: m.req, ok: true });
+		} catch (e) {
+			log.warn('keel', `Keel on ${from} asked to ${what}: ${errorMessage(e)}`);
+			c.send({ t: 'done', v: VERSION, req: m.req, ok: false, error: errorMessage(e) });
+		}
+		await this.#changed();
+	}
+
+	/**
+	 * Asks a connected Keel to change one of its PC's apps. Throws its refusal, or `NoAnswerError`
+	 * if the answer didn't come (the connection was lost, or 15 s passed): it may have done it.
+	 */
+	async request(peerId: string, message: { t: 'link'; identifier: string; pc: OtherPc } | { t: 'unlink'; identifier: string; pcId: string }): Promise<void> {
+		const c = [...this.#connections.values()].find((x) => x.peerId === peerId);
+		if (!c) throw new Error('That PC isn’t connected any more.');
+		const req = `${Date.now()}-${++this.#requests}`;
+		const answer = new Promise<Answer>((resolve) => {
+			this.#waiting.set(req, { peerId, resolve });
+			setTimeout(() => {
+				if (this.#waiting.delete(req)) resolve({ kind: 'lost' });
+			}, ANSWER_MS);
+		});
+		c.send({ ...message, v: VERSION, req } as Message);
+		const result = await answer;
+		if (result.kind === 'refused') throw new Error(result.error);
+		if (result.kind === 'lost') throw new NoAnswerError();
+	}
+}
+
+/** Another PC's copy of an app, and whether the two copies know each other */
+export interface Other {
+	readonly peer: Peer;
+	readonly theirs: PeerApp;
+	/** This PC's copy knows the other's */
+	readonly here: boolean;
+	/** The other's knows this one */
+	readonly there: boolean;
+}
+
+/** The connected Keels whose PC has the app (synced at least once there) */
+export function othersOf(app: InstalledApp, peers: Readonly<Record<string, Peer>>): Other[] {
+	return Object.values(peers).flatMap((peer) => {
+		const theirs = peer.apps.find((a) => a.identifier === app.identifier && a.deviceId !== null);
+		if (!theirs) return [];
+		const here = app.pcs.some((p) => p.id === theirs.deviceId && p.fingerprint === theirs.fingerprint);
+		const there = theirs.pcs.some((p) => p.id === app.deviceId && p.fingerprint === app.fingerprint);
+		return [{ peer, theirs, here, there }];
+	});
+}
+
+/** This PC's own changes to its apps (the desktop side's commands) */
+export interface LocalApps {
+	linkPc(identifier: string, pc: OtherPc): Promise<void>;
+	forgetPc(identifier: string, pcId: string): Promise<void>;
+}
+
+/**
+ * Pairs the app between this PC and the other: there first (its Keel), then here, so the other copy
+ * never dials one that doesn't know it yet; if here fails, it's undone there. Throws why it failed.
+ */
+export async function pairApp(net: KeelNet, local: LocalApps, app: InstalledApp, other: Other): Promise<void> {
+	const mine = asOtherPc(app, ipOf(net.info?.address ?? null));
+	const its = asOtherPc(other.theirs, other.peer.ip);
+	if (!mine || !its) throw new Error('One of the two hasn’t synced yet.');
+	let linkedThere = false;
+	if (!other.there) {
+		try {
+			await net.request(other.peer.id, { t: 'link', identifier: app.identifier, pc: mine });
+		} catch (e) {
+			// (it may have paired its side: undone if it can be, else "paired on one side only" shows it)
+			if (e instanceof NoAnswerError) await net.request(other.peer.id, { t: 'unlink', identifier: app.identifier, pcId: mine.id }).catch(() => undefined);
+			throw e;
+		}
+		linkedThere = true;
+	}
+	if (!other.here) {
+		try {
+			await local.linkPc(app.identifier, its);
+		} catch (e) {
+			if (linkedThere) await net.request(other.peer.id, { t: 'unlink', identifier: app.identifier, pcId: mine.id }).catch(() => undefined);
+			throw e;
+		}
+	}
+}
+
+/** Unpairs the app between this PC and the other, on both sides */
+export async function unpairApp(net: KeelNet, local: LocalApps, app: InstalledApp, other: Other): Promise<void> {
+	if (other.there && app.deviceId) await net.request(other.peer.id, { t: 'unlink', identifier: app.identifier, pcId: app.deviceId });
+	if (other.here && other.theirs.deviceId) await local.forgetPc(app.identifier, other.theirs.deviceId);
+}
+
+/** This PC's copy of an app as another PC's copy pairs with it */
+export function asOtherPc(app: { deviceId: string | null; deviceName: string | null; fingerprint: string | null; tcpPort: number | null }, ip: string | null): OtherPc | null {
+	if (!app.deviceId || !app.fingerprint) return null;
+	return { id: app.deviceId, name: app.deviceName ?? 'PC', fingerprint: app.fingerprint, lastAddress: ip && app.tcpPort ? `${ip}:${app.tcpPort}` : null };
+}
+
+export { ipOf };

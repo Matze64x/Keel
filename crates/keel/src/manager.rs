@@ -59,10 +59,20 @@ impl std::fmt::Display for ChangeError {
 /// Changes a closed app's sync state: `change` returns whether it changed anything (then it's saved).
 /// Holds the app's lock meanwhile, so the app can't start halfway (it waits for it).
 pub fn change(app: &'static KnownApp, dir: &Path, change: impl FnOnce(&mut SyncState) -> bool) -> Result<(), ChangeError> {
-    let _locked = lock::lock_closed(dir).map_err(|state| match state {
-        AppState::Running => ChangeError::Running(app.name),
-        _ => ChangeError::Unknown(app.name),
-    })?;
+    // (listing the apps takes the lock for a moment too: a busy lock is retried briefly before it
+    // counts as the app running)
+    let mut tries = 0;
+    let _locked = loop {
+        match lock::lock_closed(dir) {
+            Ok(locked) => break locked,
+            Err(AppState::Running) if tries < 10 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(AppState::Running) => return Err(ChangeError::Running(app.name)),
+            Err(_) => return Err(ChangeError::Unknown(app.name)),
+        }
+    };
     // (read again under the lock: the app may have changed it since it was listed)
     let mut state = read(app, dir).map_err(ChangeError::Failed)?.ok_or(ChangeError::NotSynced(app.name))?;
     if change(&mut state) {

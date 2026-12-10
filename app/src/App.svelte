@@ -1,12 +1,15 @@
 <!--
 	Keel's desktop app: every app installed on this PC with this PC's name in it and the phones and
 	PCs it's paired with. A device can be removed here while its app is closed (the app holds a lock
-	while it runs). Portable copies aren't listed.
+	while it runs). Portable copies aren't listed. With Keel connected on another PC (OtherPcs), an
+	app is paired between the two PCs here: each Keel changes its own PC's copy.
 -->
 <script lang="ts">
 	import { AppSection } from 'keel/settings';
 	import { AppHeader, EmptyState, errorMessage, Modal, ThemeSetting } from 'keel/ui';
-	import { forget, listApps, type Device, type InstalledApp } from './apps';
+	import { forget, linkPc, listApps, type Device, type InstalledApp } from './apps';
+	import { KeelNet, othersOf, pairApp, unpairApp, type LocalApps, type Other } from './net.svelte';
+	import OtherPcs from './OtherPcs.svelte';
 	import { settings } from './settings.svelte';
 	import { updates } from './updates.svelte';
 
@@ -17,6 +20,18 @@
 	/** The device whose removal waits for a second click (`<app>/<kind>/<id>`) */
 	let confirming = $state<string | null>(null);
 	let settingsOpen = $state(false);
+	/** Apps being paired or unpaired with another PC right now (their buttons wait) */
+	let busy = $state<readonly string[]>([]);
+
+	async function exclusive(app: InstalledApp, action: () => Promise<void>) {
+		if (busy.includes(app.identifier)) return;
+		busy = [...busy, app.identifier];
+		try {
+			await action();
+		} finally {
+			busy = busy.filter((id) => id !== app.identifier);
+		}
+	}
 
 	/** The latest load: an earlier one finishing later doesn't overwrite it */
 	let loads = 0;
@@ -31,12 +46,66 @@
 			if (n !== loads) return;
 			apps = loaded;
 			loadError = null;
+			net.sendInventory();
 		} catch (e) {
 			if (n === loads) loadError = errorMessage(e);
 		}
 	}
 
+	const net = new KeelNet(
+		() => apps ?? [],
+		() => load(),
+	);
+
 	void load();
+
+	$effect(() => {
+		const stop = net.start();
+		return () => void stop.then((f) => f());
+	});
+
+	const local: LocalApps = { linkPc, forgetPc: (identifier, pcId) => forget(identifier, 'pc', pcId) };
+
+	function pairWith(app: InstalledApp, other: Other) {
+		return exclusive(app, () => pairing(app, other));
+	}
+
+	async function pairing(app: InstalledApp, other: Other) {
+		const { [app.identifier]: _, ...rest } = failures;
+		failures = rest;
+		let failure: string | null = null;
+		try {
+			await pairApp(net, local, app, other);
+		} catch (e) {
+			failure = errorMessage(e);
+		}
+		await load();
+		if (failure) failures = { ...failures, [app.identifier]: failure };
+	}
+
+	async function unpairFrom(app: InstalledApp, other: Other) {
+		const key = `${app.identifier}/unpair/${other.peer.id}`;
+		if (confirming !== key) return void (confirming = key);
+		confirming = null;
+		await exclusive(app, async () => {
+			let failure: string | null = null;
+			try {
+				await unpairApp(net, local, app, other);
+			} catch (e) {
+				failure = errorMessage(e);
+			}
+			await load();
+			if (failure) failures = { ...failures, [app.identifier]: failure };
+		});
+	}
+
+	/** Why an app can't be paired with another PC's copy right now ('' if it can) */
+	function notReady(app: InstalledApp, other: Other): string {
+		const where = (state: InstalledApp['state'], pc: string) => (state === 'unknown' ? `update ${app.name} on ${pc} and open it once` : `close ${app.name} on ${pc}`);
+		if (app.state !== 'closed') return where(app.state, 'this PC');
+		if (other.theirs.state !== 'closed') return where(other.theirs.state, other.peer.name);
+		return '';
+	}
 
 	// new versions from Keel's releases (automatic, or "Update" below; nothing to save first)
 	$effect(() => {
@@ -81,6 +150,7 @@
 			<button type="button" disabled={updates.busy} onclick={() => void updates.apply()}>{updates.updating ? 'Updating…' : 'Update'}</button>
 		</p>
 	{/if}
+	<OtherPcs {net} />
 	{#if loadError}
 		<p class="error" role="alert">{loadError}</p>
 	{:else if apps === null}
@@ -118,6 +188,35 @@
 							</ul>
 						{/if}
 					{/each}
+					{@const linked = othersOf(app, net.peers)}
+					{#if linked.length > 0}
+						<h3>With Keel on</h3>
+						<ul aria-label="{app.name}: other PCs with Keel">
+							{#each linked as other (other.peer.id)}
+								{@const key = `${app.identifier}/unpair/${other.peer.id}`}
+								{@const why = notReady(app, other)}
+								{@const ready = why === '' && !busy.includes(app.identifier)}
+								<li>
+									<span class="name"
+										>{other.peer.name}
+										<span class="paired"
+											>{other.here && other.there ? 'paired' : other.here || other.there ? 'paired on one side only' : 'not paired'}{why
+												? ` · ${why} to change it`
+												: ''}</span
+										></span
+									>
+									{#if !(other.here && other.there)}
+										<button type="button" disabled={!ready} onclick={() => void pairWith(app, other)}>Pair</button>
+									{/if}
+									{#if other.here || other.there}
+										<button type="button" class:danger={confirming === key} disabled={!ready} onclick={() => void unpairFrom(app, other)}
+											>{confirming === key ? 'Unpair for good' : 'Unpair'}</button
+										>
+									{/if}
+								</li>
+							{/each}
+						</ul>
+					{/if}
 				{/if}
 				{#if failures[app.identifier]}<p class="error" role="alert">{failures[app.identifier]}</p>{/if}
 			</section>

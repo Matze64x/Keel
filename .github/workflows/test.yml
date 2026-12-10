@@ -74,7 +74,7 @@ jobs:
       - run: cargo clippy --all-features --all-targets --locked -- -D warnings
 
   app:
-    name: Keel's desktop app (checks, Rust tests, clippy)
+    name: Keel's desktop app (checks, unit tests, Rust tests, clippy)
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -92,6 +92,7 @@ jobs:
           libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
       - run: npm ci
       - run: npm run check
+      - run: npm test
       - run: npm exec --no -- keel-licenses --check
       - run: npx keel-release tauri-versions
       # (the Rust build embeds the built page)

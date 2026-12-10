@@ -28,6 +28,8 @@ pub struct Device {
     name: String,
     /// ms since 1970
     paired_at: u64,
+    /// A PC's certificate fingerprint (the key it's recognized by); phones: null
+    fingerprint: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -41,6 +43,10 @@ pub struct AppView {
     error: Option<String>,
     /// This PC's name in that app (null: it never synced)
     device_name: Option<String>,
+    /// This PC's identity in that app, for other PCs' Keel (null: it never synced)
+    device_id: Option<String>,
+    fingerprint: Option<String>,
+    tcp_port: Option<u16>,
     phones: Vec<Device>,
     pcs: Vec<Device>,
 }
@@ -55,15 +61,23 @@ fn view(app: InstalledApp) -> AppView {
         Ok(sync) => (None, sync),
         Err(e) => (Some(e), None),
     };
-    let device = |id: &str, name: &str, at: u64| Device { id: id.into(), name: name.into(), paired_at: at.saturating_mul(1000) };
+    let device = |id: &str, name: &str, at: u64, fingerprint: Option<&str>| Device {
+        id: id.into(),
+        name: name.into(),
+        paired_at: at.saturating_mul(1000),
+        fingerprint: fingerprint.map(str::to_string),
+    };
     AppView {
         name: app.app.name,
         identifier: app.app.identifier,
         state,
         error,
         device_name: sync.as_ref().map(|s| s.name.clone()),
-        phones: sync.as_ref().map(|s| s.phones.iter().map(|p| device(&p.id, &p.name, p.paired_at)).collect()).unwrap_or_default(),
-        pcs: sync.as_ref().map(|s| s.pcs.iter().map(|p| device(&p.id, &p.name, p.paired_at)).collect()).unwrap_or_default(),
+        device_id: sync.as_ref().map(|s| s.device_id.clone()),
+        fingerprint: sync.as_ref().and_then(|s| s.certificate_der()).map(|der| keel::sync::state::fingerprint(&der)),
+        tcp_port: sync.as_ref().map(|s| s.tcp_port),
+        phones: sync.as_ref().map(|s| s.phones.iter().map(|p| device(&p.id, &p.name, p.paired_at, None)).collect()).unwrap_or_default(),
+        pcs: sync.as_ref().map(|s| s.pcs.iter().map(|p| device(&p.id, &p.name, p.paired_at, Some(&p.fingerprint))).collect()).unwrap_or_default(),
     }
 }
 
@@ -89,10 +103,50 @@ fn keel_forget(app: AppHandle, identifier: String, kind: String, id: String) -> 
     .map_err(|e| e.to_string())
 }
 
+/// Another PC's app, as its Keel described it, to pair with this PC's copy of the app
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OtherPc {
+    id: String,
+    name: String,
+    fingerprint: String,
+    /// "ip:port" (its app's TCP port)
+    last_address: Option<String>,
+}
+
+/// Pairs a closed app with another PC's copy of it (as the 6-digit pairing would): it accepts that
+/// PC's key from now on and dials it. The other PC's Keel does the same on its side.
+#[tauri::command(async)]
+fn keel_link_pc(app: AppHandle, identifier: String, pc: OtherPc) -> Result<(), String> {
+    // (from another PC's Keel: checked as the apps check what another PC sends when pairing)
+    let hex = |text: &str, len: usize| text.len() == len && text.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+    if !hex(&pc.id, 16) || !hex(&pc.fingerprint, 64) {
+        return Err("That PC's identity isn't valid.".into());
+    }
+    let name: String = pc.name.chars().filter(|c| !c.is_control()).take(64).collect::<String>().trim().to_string();
+    let name = if name.is_empty() { "PC".to_string() } else { name };
+    let root = data_root(&app)?;
+    let known = keel::known::APPS.iter().find(|a| a.identifier == identifier).ok_or("Unknown app.")?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    manager::change(known, &root.join(known.identifier), |s| {
+        if let Some(known) = s.pcs.iter_mut().find(|p| p.id == pc.id && p.fingerprint == pc.fingerprint) {
+            // (paired already: only a newer address)
+            if pc.last_address.is_none() || known.last_address == pc.last_address {
+                return false;
+            }
+            known.last_address = pc.last_address;
+            return true;
+        }
+        s.pair_pc(keel::sync::state::PairedPc { id: pc.id, name, fingerprint: pc.fingerprint, paired_at: now, last_address: pc.last_address });
+        true
+    })
+    .map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     keel::desktop::builder(&KEEL)
-        .invoke_handler(keel::generate_handler![keel_apps, keel_forget])
+        .invoke_handler(keel::generate_handler![keel_apps, keel_forget, keel_link_pc])
         .run(tauri::generate_context!())
         .expect("error while running Keel");
 }

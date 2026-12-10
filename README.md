@@ -701,6 +701,13 @@ this PC (its data folder `<system data folder>/<identifier>`; portable copies ar
 PC's name in it, its paired phones and PCs, and removing one while the app is closed. The apps'
 identifiers are in `keel::known::APPS`, Keel's own names in `keel::known::KEEL`.
 
+**Keel ↔ Keel:** the Keels on the user's PCs pair with each other ("Other PCs": Connect, then
+"Pair a PC" on both, and compare the code, as the apps' PCs do; the keel crate's sync with Keel's
+names, `keel::known::KEEL`). While two are connected, each app's card lists the other PC: **Pair**
+pairs that app's two copies (the other Keel adds this PC's copy first, then this one adds the
+other's; undone there if it fails here), **Unpair** removes both. Each Keel changes only its own
+PC's apps, and only while they're closed. Their messages: app/src/net.svelte.ts.
+
 It's an app on Keel like the others, in its own folder: `app/package.json` installs this repository
 as `keel` (`file:..`, as a copy: `install-links` in app/.npmrc, so it imports what an app gets; run
 `npm install` there again after changing Keel), `app/src-tauri` uses the crate by path (feature
