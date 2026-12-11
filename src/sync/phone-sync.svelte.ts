@@ -355,14 +355,15 @@ export class PhoneSync<D extends object, S> {
 	/**
 	 * Keel on a PC answered in its app's place and changes this device: PCs to add (with their
 	 * address, key and a token they already accept) and to remove, and (since 2026-12-11) a new
-	 * device `name` and data set name (`dataset`: the same id, a newer `renamedAt`). Applied, saved,
+	 * device `name` and data set name (`dataset`: the same id, a newer `renamedAt`), and its Updates
+	 * choice (`updates`, with the `settings` option). Applied, saved,
 	 * and answered with the pairings there are now, this device and its data set. Keel stays
 	 * connected while its user changes things: each change is a message of its own.
 	 */
 	async #fromKeel(link: PcLink, pcId: string, text: string): Promise<void> {
 		const hex = (v: unknown, n: number) => typeof v === 'string' && v.length === n && /^[0-9a-f]+$/.test(v);
 		try {
-			const m = JSON.parse(text) as { v?: unknown; from?: unknown; add?: unknown; remove?: unknown; name?: unknown; dataset?: unknown };
+			const m = JSON.parse(text) as { v?: unknown; from?: unknown; add?: unknown; remove?: unknown; name?: unknown; dataset?: unknown; updates?: unknown };
 			if (m.v !== 1) throw new Error(`Keel sent version ${String(m.v)}: update the app`);
 			// (checked as a scanned code is: the address goes into the connection's handshake; never the
 			// PC this connection is with, `pcId`)
@@ -388,6 +389,11 @@ export class PhoneSync<D extends object, S> {
 			if (d && typeof d.id === 'string' && typeof d.name === 'string' && typeof d.renamedAt === 'number' && store.adoptDataset) {
 				if (await store.adoptDataset({ id: d.id, name: d.name, renamedAt: d.renamedAt })) log.info('sync', `Keel on ${from} renamed the data set “${d.name}”`);
 			}
+			const settings = this.#options.settings;
+			if ((m.updates === 'auto' || m.updates === 'ask') && settings && m.updates !== settings.updates) {
+				await settings.setUpdates(m.updates);
+				log.info('sync', `Keel on ${from} set Updates to ${m.updates === 'auto' ? 'automatic' : 'after “Update”'}`);
+			}
 			// (asked only what this device has: nothing to show)
 			if (added.length || remove.length) this.fromKeel = { from, added: added.map((p) => p.name), removed: remove };
 			log.info('sync', `Keel on ${from} gave this device ${added.length} PC${added.length === 1 ? '' : 's'}${remove.length ? ` and removed ${remove.length}` : ''}`);
@@ -398,6 +404,7 @@ export class PhoneSync<D extends object, S> {
 					pairings: this.pairings.map((p) => ({ pcId: p.pcId, name: p.name, fingerprint: p.fingerprint })),
 					device: { id: this.device!.id, name: this.device!.name },
 					dataset: store.dataset ?? null,
+					...(settings ? { updates: settings.updates } : {}),
 				}),
 			);
 		} catch (e) {

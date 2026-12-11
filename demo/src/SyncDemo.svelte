@@ -9,7 +9,7 @@
 	import { Updates } from 'keel/updates';
 	import { onMount } from 'svelte';
 	import { addNote, deleteNote } from './notes';
-	import { names, reportSync, sync, syncFormat, workspace } from './sync.svelte';
+	import { keelSettings, names, reportSync, sync, syncFormat, updatesHolder, workspace } from './sync.svelte';
 	import { POLICY_KEY } from './policy-key';
 
 	let loadError = $state<string | null>(null);
@@ -19,7 +19,8 @@
 	let theme = $state<ThemeChoice>('auto');
 	let showDates = $state(false);
 	let days = $state<{ dayStart: number; weekStart: 1 | 7 }>({ dayStart: 0, weekStart: 1 });
-	const updates = new Updates({ policyKey: POLICY_KEY, isAutomatic: () => true, setAutomatic: () => {} });
+	const updates = new Updates({ policyKey: POLICY_KEY, isAutomatic: () => keelSettings.updates === 'auto', setAutomatic: (auto) => void keelSettings.setUpdates(auto ? 'auto' : 'ask') });
+	updatesHolder.setAutomatic = (auto) => updates.setAutomatic(auto);
 
 	// the e2e tests connect devices' managers and reach the fake backends through this
 	Object.assign(window, { __keelSync: { workspace, SyncManager, notices, sync, format: syncFormat, names, reportSync } });

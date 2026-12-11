@@ -85,12 +85,34 @@ pub fn linking_phone<'a>(id: &'a str, name: &'a str, token_hash: &'a str, paired
 /// Changes a closed app's sync state: `change` returns whether it changed anything (then it's saved).
 /// Holds the app's lock meanwhile, so the app can't start halfway (it waits for it).
 pub fn change(app: &'static KnownApp, dir: &Path, change: impl FnOnce(&mut SyncState) -> bool) -> Result<(), ChangeError> {
+    let _locked = lock_for_change(app, dir)?;
+    apply(app, dir, change).map(|_| ())
+}
+
+/// Changes a closed app's `keel-settings.json` (see `desktop::settings`; an empty object if there's
+/// none yet): `change` returns whether it changed anything (then it's saved). Under its lock, as
+/// `change`.
+pub fn change_settings(app: &'static KnownApp, dir: &Path, change: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) -> bool) -> Result<(), ChangeError> {
+    let _locked = lock_for_change(app, dir)?;
+    apply_settings(dir, change)
+}
+
+fn apply_settings(dir: &Path, change: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) -> bool) -> Result<(), ChangeError> {
+    let mut settings = crate::desktop::settings::read(dir).map_err(ChangeError::Failed)?.unwrap_or_default();
+    if change(&mut settings) {
+        crate::desktop::settings::write(dir, &settings).map_err(ChangeError::Failed)?;
+    }
+    Ok(())
+}
+
+/// Takes a closed app's lock for a change
+fn lock_for_change(app: &'static KnownApp, dir: &Path) -> Result<lock::Locked, ChangeError> {
     // (listing the apps takes the lock for a moment too: a busy lock is retried briefly before it
     // counts as the app running)
     let mut tries = 0;
-    let _locked = loop {
+    loop {
         match lock::lock_closed(dir) {
-            Ok(locked) => break locked,
+            Ok(locked) => return Ok(locked),
             Err(AppState::Running) if tries < 10 => {
                 tries += 1;
                 std::thread::sleep(std::time::Duration::from_millis(100));
@@ -98,8 +120,7 @@ pub fn change(app: &'static KnownApp, dir: &Path, change: impl FnOnce(&mut SyncS
             Err(AppState::Running) => return Err(ChangeError::Running(app.name)),
             Err(_) => return Err(ChangeError::Unknown(app.name)),
         }
-    };
-    apply(app, dir, change).map(|_| ())
+    }
 }
 
 /// Reads, changes and saves an app's sync state (the caller holds its lock). The state after it.
@@ -162,6 +183,15 @@ impl PhoneServer {
         let state = apply(self.app, &self.dir, change)?;
         *self.state.lock().unwrap() = state;
         Ok(())
+    }
+
+    /// Changes the app's `keel-settings.json` while answering in its place (as `change_settings`)
+    pub fn change_settings(&self, change: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) -> bool) -> Result<(), ChangeError> {
+        let locked = self.locked.lock().unwrap();
+        if locked.is_none() {
+            return Err(ChangeError::Running(self.app.name));
+        }
+        apply_settings(&self.dir, change)
     }
 
     /// Closes a phone's connections (it was removed: `change` first)
@@ -352,6 +382,13 @@ mod tests {
         assert!(matches!(serve_phones(app, &dir, Box::new(|_| {}), Box::new(|| {})), Err(ChangeError::Running("Discipline"))));
         drop(server);
         drop(held);
+        // Keel's settings of a closed app
+        change_settings(app, &dir, |s| {
+            s.insert("updates".into(), "ask".into());
+            true
+        })
+        .unwrap();
+        assert_eq!(crate::desktop::settings::read(&dir).unwrap().unwrap()["updates"], "ask");
         // a phone added for another PC's Keel
         link_phone(app, &dir, "0123456789abcdef", "iPhone", "hash", 5).unwrap();
         let s = read(app, &dir).unwrap().unwrap();

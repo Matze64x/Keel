@@ -10,3 +10,4 @@ export { default as DaysSection } from './DaysSection.svelte';
 export { default as SettingsDialog } from './SettingsDialog.svelte';
 export { default as SettingsSection } from './SettingsSection.svelte';
 export type { DataWorkspace, DaysChange } from './types';
+export { KeelSettings, type KeelSettingsOptions, type KeelSettingValues, type SettingsFile, type UpdatesChoice } from './keel-settings.svelte';

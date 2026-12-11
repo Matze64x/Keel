@@ -43,6 +43,8 @@ macro_rules! generate_handler {
                 $crate::desktop::files::file_exists,
                 $crate::desktop::files::data_location,
                 $crate::desktop::log_buffer::keel_log,
+                $crate::desktop::settings::keel_settings_read,
+                $crate::desktop::settings::keel_settings_write,
             ]
             [$($command),*]
         )

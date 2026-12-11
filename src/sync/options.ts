@@ -47,4 +47,12 @@ export interface SyncOptions<D extends object, S> {
 	readonly names: SyncNames;
 	/** Called after each round that changed something here (e.g. a notice "Synced with …") */
 	readonly report: (report: SyncReport<S>) => void;
+	/**
+	 * The app's Keel settings (keel/settings' `KeelSettings`): a phone's Updates choice is changed by
+	 * Keel's desktop app through sync. Without it, Keel can't change it (and says so).
+	 */
+	readonly settings?: {
+		readonly updates: 'auto' | 'ask';
+		setUpdates(updates: 'auto' | 'ask'): Promise<void>;
+	};
 }

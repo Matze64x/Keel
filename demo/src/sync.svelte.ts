@@ -2,6 +2,7 @@
  * The demo app's sync, as an app wires keel/sync: its workspace (hashing with sync's `hashText`, so
  * stored bases are recognized), its format with merge and change summary, and its names.
  */
+import { KeelSettings, type KeelSettingValues } from 'keel/settings';
 import { createSync, hashText, type SyncFormat, type SyncNames } from 'keel/sync';
 import { notices } from 'keel/ui';
 import { Workspace } from 'keel/workspace';
@@ -50,5 +51,19 @@ export function reportSync(report: { peer: { name: string }; changes: NoteChange
 	notices.info(`Synced with ${report.peer.name}. Notes: ${counts.join(', ')}.`);
 }
 
+/** Keel's settings, mirrored in the demo's own (localStorage), as an app keeps them in its settings */
+const OWN_KEY = 'keel-demo-sync-settings-v1';
+function readOwn(): KeelSettingValues {
+	try {
+		const raw = JSON.parse(localStorage.getItem(OWN_KEY) ?? '{}') as Partial<KeelSettingValues>;
+		return { updates: raw.updates === 'ask' ? 'ask' : 'auto', backupPath: typeof raw.backupPath === 'string' ? raw.backupPath : null };
+	} catch {
+		return { updates: 'auto', backupPath: null };
+	}
+}
+export const keelSettings = new KeelSettings({ own: { get: readOwn, set: (v) => localStorage.setItem(OWN_KEY, JSON.stringify(v)) } });
+
 export const workspace = new SyncNotesWorkspace();
-export const sync = createSync({ workspace, format: syncFormat, names, report: reportSync });
+/** (Keel's change of the phone's Updates choice goes through the page's Updates: SyncDemo sets it) */
+export const updatesHolder: { setAutomatic(auto: boolean): Promise<void> } = { setAutomatic: (auto) => keelSettings.setUpdates(auto ? 'auto' : 'ask') };
+export const sync = createSync({ workspace, format: syncFormat, names, report: reportSync, settings: keelSettings.forSync({ setAutomatic: (auto) => updatesHolder.setAutomatic(auto) }) });

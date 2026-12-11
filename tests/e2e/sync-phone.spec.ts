@@ -475,7 +475,7 @@ test('Keel answering in the PC app’s place gives the phone another PC; the pho
 	await settings.getByRole('button', { name: 'Done' }).click();
 });
 
-test('Keel renames the phone and its data set while connected; the phone answers with both', async ({ page }) => {
+test('Keel renames the phone and its data set and sets its Updates choice while connected; the phone answers with all three', async ({ page }) => {
 	const pc = new Pc(page);
 	await pc.install();
 	await open(page);
@@ -490,12 +490,15 @@ test('Keel renames the phone and its data set while connected; the phone answers
 	const dataset = (JSON.parse(hello()!) as { dataset?: { id: string; renamedAt: number } }).dataset;
 	expect(dataset).toBeTruthy();
 
-	pc.keel = { type: 'keel', v: 1, from: 'Desk', add: [], remove: [], name: 'Pocket', dataset: { id: dataset!.id, name: 'Home', renamedAt: dataset!.renamedAt + 1 } };
+	pc.keel = { type: 'keel', v: 1, from: 'Desk', add: [], remove: [], name: 'Pocket', dataset: { id: dataset!.id, name: 'Home', renamedAt: dataset!.renamedAt + 1 }, updates: 'ask' };
 	await page.evaluate(() => (window as never as { __pcDrop: (c: number) => void }).__pcDrop(1));
 	const reply = () => [...pc.connections.values()].at(-1)?.messages.find((m) => m.startsWith('{"type":"keel-done"'));
 	await expect.poll(reply).toBeTruthy();
-	const done = JSON.parse(reply()!) as { device: { name: string }; dataset: { id: string; name: string } };
+	const done = JSON.parse(reply()!) as { device: { name: string }; dataset: { id: string; name: string }; updates: string };
 	expect(done.device.name).toBe('Pocket');
+	// (its Updates choice too, kept in the app's own settings)
+	expect(done.updates).toBe('ask');
+	expect(await page.evaluate(() => JSON.parse(localStorage.getItem('keel-demo-sync-settings-v1') ?? '{}').updates)).toBe('ask');
 	expect(done.dataset).toMatchObject({ id: dataset!.id, name: 'Home' });
 	const settings = await openSettings(page);
 	await expect(settings.getByLabel('Name')).toHaveValue('Pocket');
