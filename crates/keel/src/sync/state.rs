@@ -36,6 +36,10 @@ pub struct PairedPc {
     /// "ip:port" it was reached at last (besides finding it on the network)
     #[serde(default)]
     pub last_address: Option<String>,
+    /// When it refused to sync with this PC (Unix seconds): not asked again until the user says so.
+    /// Added 2026-12-11 (asking a PC that doesn't know this one yet).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused_at: Option<u64>,
 }
 
 /// keel/workspace's `Dataset` as mirrored in `sync.json`
@@ -80,6 +84,10 @@ pub struct SyncState {
     /// at its next start. Added 2026-12-11 (missing before).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dataset: Option<DatasetMirror>,
+    /// PCs and phones the user removed (their ids): one that asks to sync again is refused without
+    /// asking the user; pairing again takes it off. Added 2026-12-11.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<String>,
     /// Fields a newer version wrote: kept as they are when this version saves (Keel's desktop app
     /// changes every app's file, whatever Keel version the app is on)
     #[serde(flatten)]
@@ -163,6 +171,7 @@ impl SyncState {
             phones: Vec::new(),
             pcs: Vec::new(),
             dataset: None,
+            removed: Vec::new(),
             other: serde_json::Map::new(),
         }
     }
@@ -221,6 +230,7 @@ impl SyncState {
 
     /// Adds or replaces a paired phone.
     pub fn pair_phone(&mut self, phone: Phone) {
+        self.removed.retain(|r| *r != phone.id);
         self.phones.retain(|p| p.id != phone.id);
         self.phones.push(phone);
     }
@@ -228,7 +238,25 @@ impl SyncState {
     pub fn forget_phone(&mut self, id: &str) -> bool {
         let before = self.phones.len();
         self.phones.retain(|p| p.id != id);
-        self.phones.len() != before
+        let forgot = self.phones.len() != before;
+        if forgot {
+            self.remember_removed(id);
+        }
+        forgot
+    }
+
+    /// Whether the user removed this PC or phone (it's refused without asking)
+    pub fn was_removed(&self, id: &str) -> bool {
+        self.removed.iter().any(|r| r == id)
+    }
+
+    fn remember_removed(&mut self, id: &str) {
+        const KEPT: usize = 64;
+        self.removed.retain(|r| r != id);
+        self.removed.push(id.to_string());
+        if self.removed.len() > KEPT {
+            self.removed.remove(0);
+        }
     }
 
     pub fn pc(&self, id: &str) -> Option<&PairedPc> {
@@ -237,6 +265,7 @@ impl SyncState {
 
     /// Adds or replaces a paired PC.
     pub fn pair_pc(&mut self, pc: PairedPc) {
+        self.removed.retain(|r| *r != pc.id);
         self.pcs.retain(|p| p.id != pc.id);
         self.pcs.push(pc);
     }
@@ -244,7 +273,11 @@ impl SyncState {
     pub fn forget_pc(&mut self, id: &str) -> bool {
         let before = self.pcs.len();
         self.pcs.retain(|p| p.id != id);
-        self.pcs.len() != before
+        let forgot = self.pcs.len() != before;
+        if forgot {
+            self.remember_removed(id);
+        }
+        forgot
     }
 }
 

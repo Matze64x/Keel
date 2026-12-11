@@ -14,6 +14,7 @@
  */
 import { log } from '../log';
 import { errorMessage } from '../ui/errors';
+import { notices } from '../ui/notice-list.svelte';
 import { SyncManager } from './manager.svelte';
 import { checkNames, type SyncNames, type SyncOptions } from './options';
 import type { Dataset } from './types';
@@ -41,7 +42,40 @@ export interface PairedPc {
 	readonly name: string;
 	/** Unix seconds */
 	readonly pairedAt: number;
+	/** It refused this PC: not asked again until "Ask again" (missing before 2026-12-11) */
+	readonly refused?: boolean;
 }
+
+/**
+ * Asking: a PC that knows this one (it was handed this PC, e.g. by Keel's desktop app) asks to sync,
+ * or this PC asks one it was handed. Both screens show the code; the asked PC's user decides.
+ */
+export interface Asked {
+	/** A PC asks (over Keel's PC connection), or a phone (`conn`: its connection) */
+	readonly kind: 'pc' | 'phone';
+	readonly conn?: number;
+	readonly code: string;
+	readonly peerId: string;
+	readonly peerName: string;
+	/** A paired device has that name: the one asking may pose as it (compare carefully) */
+	readonly sameName: boolean;
+	/** A phone is paired under that id: accepting gives the asking one its pairing (its stored name) */
+	readonly replaces?: string | null;
+}
+
+/** This PC asking a PC it was handed */
+export interface Asking {
+	readonly code: string;
+	readonly peerId: string;
+	readonly peerName: string;
+}
+
+type AskEvent =
+	| { state: 'asked'; code: string; peerId: string; peerName: string; sameName: boolean }
+	| { state: 'asking'; code: string; peerId: string; peerName: string }
+	| { state: 'accepted'; peerId: string; peerName: string }
+	| { state: 'refused'; peerId: string; peerName: string }
+	| { state: 'ended'; peerId: string; reason: string };
 
 /** A PC running the app on the network */
 export interface FoundPc {
@@ -91,6 +125,10 @@ export class DesktopSync<D extends object, S> {
 	/** PCs on the network (paired ones too) */
 	found = $state.raw<readonly FoundPc[]>([]);
 	pcPairing = $state.raw<PcPairing | null>(null);
+	/** Devices asking to sync with this PC (the sync switch shows the first: Accept / Refuse) */
+	askedList = $state.raw<readonly Asked[]>([]);
+	/** This PC asking a PC it was handed (the sync switch shows the code) */
+	asking = $state.raw<Asking | null>(null);
 	/** The PC a pairing was started with here, until both show the code */
 	pcPairingStarting = $state<string | null>(null);
 	/** How the last PC pairing ended (null while none ended, or once seen) */
@@ -148,6 +186,17 @@ export class DesktopSync<D extends object, S> {
 			}),
 			listen<PairingEvent>('sync-pc-pairing', ({ payload }) => {
 				if (this.enabled) this.#pairingEvent(payload);
+			}),
+			listen<AskEvent>('sync-pc-ask', ({ payload }) => {
+				if (this.enabled) this.#askEvent(payload);
+			}),
+			listen<{ conn: number; phoneId: string; phoneName: string; code: string; sameName: boolean; replaces?: string | null }>('sync-phone-ask', ({ payload }) => {
+				if (!this.enabled) return;
+				log.info('sync', `Phone ${payload.phoneName} asks to sync`);
+				this.#addAsked({ kind: 'phone', conn: payload.conn, code: payload.code, peerId: payload.phoneId, peerName: payload.phoneName, sameName: payload.sameName, replaces: payload.replaces ?? null });
+			}),
+			listen<number>('sync-phone-ask-ended', ({ payload }) => {
+				this.askedList = this.askedList.filter((a) => !(a.kind === 'phone' && a.conn === payload));
 			}),
 			listen<{ peerId: string; reason: string }>('sync-pc-refused', ({ payload }) => {
 				log.warn('sync', `A PC refused the connection: ${payload.reason}`);
@@ -239,6 +288,55 @@ export class DesktopSync<D extends object, S> {
 		}
 	}
 
+	#askEvent(event: AskEvent): void {
+		switch (event.state) {
+			case 'asked':
+				log.info('sync', `PC ${event.peerName} asks to sync`);
+				this.#addAsked({ kind: 'pc', code: event.code, peerId: event.peerId, peerName: event.peerName, sameName: event.sameName });
+				return;
+			case 'asking':
+				log.info('sync', `Asking PC ${event.peerName} to sync`);
+				this.asking = { code: event.code, peerId: event.peerId, peerName: event.peerName };
+				return;
+		}
+		this.askedList = this.askedList.filter((a) => !(a.kind === 'pc' && a.peerId === event.peerId));
+		if (this.asking?.peerId === event.peerId) this.asking = null;
+		if (event.state === 'accepted') {
+			notices.info(`Syncing with ${event.peerName} from now on.`);
+			void this.refreshPcs();
+		} else if (event.state === 'refused') {
+			notices.info(`${event.peerName} refused to sync with this PC.`);
+			void this.refreshPcs();
+		}
+	}
+
+	/** The device asking first (the one shown) */
+	get asked(): Asked | null {
+		return this.askedList[0] ?? null;
+	}
+
+	#addAsked(asked: Asked): void {
+		// (the same device again replaces its earlier ask)
+		this.askedList = [...this.askedList.filter((a) => !(a.kind === asked.kind && a.peerId === asked.peerId)), asked];
+	}
+
+	/** The user's answer to the device asking first (`asked`) */
+	async answerAsk(accept: boolean): Promise<void> {
+		const shown = this.asked;
+		if (!shown) return;
+		this.askedList = this.askedList.filter((a) => a !== shown);
+		log.info('sync', `${accept ? 'Accepted' : 'Refused'} ${shown.kind === 'phone' ? 'phone' : 'PC'} ${shown.peerName}`);
+		if (shown.kind === 'phone') await invoke('sync_phone_answer', { conn: shown.conn, code: shown.code, accept });
+		else await invoke('sync_pc_answer', { code: shown.code, accept });
+		void (shown.kind === 'phone' ? this.refreshPhones() : this.refreshPcs());
+	}
+
+	/** Asks a PC that refused this one again */
+	async askAgain(peerId: string): Promise<void> {
+		await invoke('sync_pc_ask_again', { peerId });
+		await this.refreshPcs();
+	}
+
 	/** Turns networking on (listening, announcing this PC, connecting to paired PCs) or off. */
 	async setEnabled(enabled: boolean): Promise<void> {
 		const switched = this.#settings.then(() => invoke<DesktopInfo>('sync_set_enabled', { enabled }));
@@ -254,6 +352,8 @@ export class DesktopSync<D extends object, S> {
 		if (!enabled) {
 			this.pcPairing = null;
 			this.pcPairingStarting = null;
+			this.askedList = [];
+			this.asking = null;
 		}
 		await this.refreshPcs();
 	}

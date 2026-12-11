@@ -247,7 +247,8 @@
 				{#each desktop.pcs as p (p.id)}
 					<li>
 						<span class="name">{p.name}</span>
-						<span class="state" class:on={connected.has(p.id)}>{stateOf(p.id)}</span>
+						<span class="state" class:on={connected.has(p.id)}>{p.refused ? 'Refused this PC' : stateOf(p.id)}</span>
+						{#if p.refused}<button type="button" disabled={!desktop.enabled} onclick={() => void act(() => desktop.askAgain(p.id))}>Ask again</button>{/if}
 						<button type="button" class:danger={confirming === p.id} onclick={() => remove(p.id, (id) => desktop.forgetPc(id))}>{confirming === p.id ? 'Remove for good' : 'Remove'}</button>
 						{@render problem(p.id)}
 					</li>
@@ -302,7 +303,8 @@
 				{#each phone.pairings as p (p.pcId)}
 					<li>
 						<span class="name">{p.name}</span>
-						<span class="state" class:on={connected.has(p.pcId)}>{stateOf(p.pcId)}</span>
+						<span class="state" class:on={connected.has(p.pcId)}>{p.refused ? 'Refused this device' : !p.token ? 'Not accepted yet' : stateOf(p.pcId)}</span>
+						{#if p.refused}<button type="button" disabled={!canChange} onclick={() => void act(() => phone.askAgain(p.pcId))}>Ask again</button>{/if}
 						<button type="button" class:danger={confirming === p.pcId} disabled={!canChange} onclick={() => remove(p.pcId)}>{confirming === p.pcId ? 'Remove for good' : 'Remove'}</button>
 						{@render problem(p.pcId)}
 					</li>

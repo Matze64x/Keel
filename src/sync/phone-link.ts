@@ -22,8 +22,31 @@ const DISCONNECTED_MS = 5_000;
 const HIGH_WATER = 1024 * 1024;
 const LOW_WATER = 256 * 1024;
 
-export type FirstMessage = { t: 'pair'; secret: string; id: string; name: string } | { t: 'auth'; id: string; token: string; name: string };
-export type Reply = { t: 'ok'; id: string; name: string; token?: string } | { t: 'denied'; reason: string };
+export type FirstMessage = { t: 'pair'; secret: string; id: string; name: string } | { t: 'auth'; id: string; token: string; name: string } | { t: 'ask'; id: string; name: string };
+/** `refusal` (to a phone that asked, since 2026-12-11): "refused" by the user, "removed" earlier, "busy" */
+export type Reply = { t: 'ok'; id: string; name: string; token?: string } | { t: 'denied'; reason: string; refusal?: string };
+
+/** How long the PC's user has to answer a phone asking (the PC waits 120 s) */
+const ASK_TIMEOUT_MS = 130_000;
+
+/**
+ * The first message of a phone that has a PC's address and key but no token (it was handed the PC,
+ * e.g. by Keel's desktop app): it asks to sync, and the PC's user accepts once both show the same
+ * code (since 2026-12-11)
+ */
+export function askMessage(id: string, name: string): FirstMessage {
+	return { t: 'ask', id, name };
+}
+
+const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+const sha256Hex = async (text: string) => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))));
+
+/** The code a phone asking and the PC both show (the PC's `endpoint::ask_code`) */
+export async function askCode(channelLabel: string, phoneId: string, pc: { pcId: string; fingerprint: string }, phoneNonce: string, pcNonce: string): Promise<string> {
+	const hash = await sha256Hex(`${channelLabel}-ask-v1|${phoneId}|${pc.pcId}|${pc.fingerprint}|${phoneNonce}|${pcNonce}`);
+	const n = parseInt(hash.slice(0, 8), 16) % 1_000_000;
+	return `${String(Math.floor(n / 1000)).padStart(3, '0')} ${String(n % 1000).padStart(3, '0')}`;
+}
 
 /** The first message when pairing: the one-time secret from the QR code (field order as it always was) */
 export function pairMessage(secret: string, id: string, name: string): FirstMessage {
@@ -50,6 +73,15 @@ export interface PcLink {
 }
 
 export class LinkError extends Error {}
+
+/** A refusal of a phone that asked: why (the PC's user refused it, or removed it earlier) */
+export class RefusedError extends LinkError {
+	readonly refusal: 'refused' | 'removed';
+	constructor(refusal: 'refused' | 'removed', message: string) {
+		super(message);
+		this.refusal = refusal;
+	}
+}
 
 /** The PC's side of the handshake (an SDP answer) made from its address, for the browser's offer. */
 export function answerFor(pc: PcAddress, offerSdp: string): string {
@@ -87,7 +119,14 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
  * refuses, or `abort` fired (then the attempt stops right away). `names`: the app's data channel
  * label, and its name for the messages.
  */
-export async function connectToPc(pc: PcAddress, first: FirstMessage, names: Pick<SyncNames, 'channelLabel' | 'appName'>, abort?: AbortSignal): Promise<PcLink> {
+export async function connectToPc(
+	pc: PcAddress,
+	first: FirstMessage,
+	names: Pick<SyncNames, 'channelLabel' | 'appName'>,
+	abort?: AbortSignal,
+	/** Asking (`askMessage`): the PC that's asked (its id) and where the code goes once both show it */
+	asking?: { readonly pcId: string; readonly onCode: (code: string) => void },
+): Promise<PcLink> {
 	if (abort?.aborted) throw new LinkError('Stopped.');
 	if (typeof RTCPeerConnection === 'undefined') throw new LinkError('This browser doesn’t support WebRTC.');
 	// no STUN/TURN servers: only the local network
@@ -196,16 +235,31 @@ export async function connectToPc(pc: PcAddress, first: FirstMessage, names: Pic
 		await peer.setRemoteDescription({ type: 'answer', sdp: answerFor(pc, offer.sdp ?? '') });
 		await withTimeout(opened, CONNECT_TIMEOUT_MS, `The PC can’t be reached. Is ${names.appName} running there, on the same network?`);
 
-		const reply = await withTimeout(
-			new Promise<Reply>((resolve, reject) => {
-				replyResolve = resolve;
-				replyReject = reject;
-				link.send(JSON.stringify(first));
-			}),
-			CONNECT_TIMEOUT_MS,
-			'The PC didn’t answer.',
-		);
+		const next = (message: unknown, ms: number) =>
+			withTimeout(
+				new Promise<Reply>((resolve, reject) => {
+					replyResolve = resolve;
+					replyReject = reject;
+					if (message !== null) link.send(JSON.stringify(message));
+				}),
+				ms,
+				'The PC didn’t answer.',
+			);
+		let reply = await next(first, CONNECT_TIMEOUT_MS);
+		if (first.t === 'ask' && asking && (reply as { t: string }).t === 'ask') {
+			// the PC committed to its number; ours goes now, then it reveals its own
+			const commit = (reply as unknown as { commit?: unknown }).commit;
+			if (typeof commit !== 'string' || (reply as unknown as { id?: unknown }).id !== asking.pcId) throw new LinkError('The PC answered strangely.');
+			const nonce = hex(crypto.getRandomValues(new Uint8Array(32)));
+			const reveal = (await next({ t: 'nonce', nonce }, CONNECT_TIMEOUT_MS)) as unknown as { t?: unknown; nonce?: unknown };
+			if (reveal.t !== 'reveal' || typeof reveal.nonce !== 'string' || (await sha256Hex(reveal.nonce)) !== commit) throw new LinkError('The PC answered strangely.');
+			asking.onCode(await askCode(names.channelLabel, first.id, { pcId: asking.pcId, fingerprint: pc.fingerprint.toLowerCase() }, nonce, reveal.nonce));
+			reply = await next(null, ASK_TIMEOUT_MS);
+		}
 		replyResolve = replyReject = null;
+		if (reply.t === 'denied' && (reply.refusal === 'refused' || reply.refusal === 'removed')) throw new RefusedError(reply.refusal, reply.reason);
+		// (a PC from before asking can't read the request: it says so in no way of its own)
+		if (first.t === 'ask' && reply.t === 'denied' && reply.refusal === undefined) throw new LinkError(`It can’t accept this device yet: update ${names.appName} there, or pair with its code.`);
 		if (reply.t !== 'ok') throw new LinkError(reply.t === 'denied' && typeof reply.reason === 'string' ? reply.reason : 'The PC refused the connection.');
 		if (typeof reply.id !== 'string' || typeof reply.name !== 'string') throw new LinkError('The PC answered strangely.');
 		authenticated = true;

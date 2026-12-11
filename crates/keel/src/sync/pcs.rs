@@ -71,6 +71,10 @@ const MAX_PENDING_PER_ADDRESS: usize = 2;
 const PAIRING_TIME: Duration = Duration::from_secs(120);
 /// The least time between two incoming pairing attempts
 const PAIRING_INTERVAL: Duration = Duration::from_secs(2);
+/// The least time between two PCs asking to sync (asking needs no open Settings dialog)
+const ASK_INTERVAL: Duration = if cfg!(test) { Duration::from_millis(500) } else { Duration::from_secs(30) };
+/// An address whose asking was refused, or that gave up asking, isn't heard again for this long
+const ASK_COOLDOWN: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(300) };
 /// Writing one message may take this long (a slow network); then the connection counts as lost
 const WRITE_TIMEOUT: Duration = Duration::from_secs(120);
 /// A connection that ends sooner than this counts as failed: the next dial waits longer each time
@@ -103,6 +107,29 @@ pub enum PairingEvent {
     Failed { reason: String },
 }
 
+/// A PC asking to sync with this one (it knows this PC, this one doesn't know it), or this PC asking
+/// another: both screens show the code; only the asked PC's user decides
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum AskEvent {
+    /// Another PC asks: Accept or Refuse (`sync_pc_answer`) once the code matches the one it shows
+    #[serde(rename_all = "camelCase")]
+    /// `sameName`: a paired PC has that name (the asking one may pose as it: compare carefully)
+    Asked { code: String, peer_id: String, peer_name: String, same_name: bool },
+    /// This PC asks another one, which shows the same code
+    #[serde(rename_all = "camelCase")]
+    Asking { code: String, peer_id: String, peer_name: String },
+    /// Accepted (here, or there): they sync from now on
+    #[serde(rename_all = "camelCase")]
+    Accepted { peer_id: String, peer_name: String },
+    /// The asked PC refused: not asked again until the user says so (`sync_pc_ask_again`)
+    #[serde(rename_all = "camelCase")]
+    Refused { peer_id: String, peer_name: String },
+    /// Ended without an answer (timed out, canceled, the connection ended)
+    #[serde(rename_all = "camelCase")]
+    Ended { peer_id: String, reason: String },
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum PcEvent {
     /// A paired PC is connected; messages can flow
@@ -114,6 +141,7 @@ pub enum PcEvent {
     Pairing(PairingEvent),
     /// A paired PC refused this one (e.g. it was removed there)
     Refused { peer_id: String, reason: String },
+    Ask(AskEvent),
 }
 
 pub type Events = Arc<dyn Fn(PcEvent) + Send + Sync>;
@@ -315,6 +343,8 @@ enum PairCommand {
     /// The user saw this code on both screens
     Confirm(String),
     Cancel,
+    /// The user refused the PC asking to sync with this code (asked PC only)
+    Refuse(String),
 }
 
 struct ActivePairing {
@@ -338,6 +368,10 @@ struct Shared {
     /// Incoming pairing is accepted (the Settings dialog is open)
     pairing_allowed: AtomicBool,
     last_incoming_pairing: Mutex<Option<Instant>>,
+    /// The last PC that asked to sync (asks are open at any time: rate-limited harder than pairing)
+    last_incoming_ask: Mutex<Option<Instant>>,
+    /// Addresses that asked and were refused, or gave up: not heard again until then
+    ask_cooldown: Mutex<HashMap<IpAddr, Instant>>,
     /// Per PC: don't dial before this time, and how many connections in a row ended early
     backoff: Mutex<HashMap<String, (Instant, u32)>>,
     /// Per PC: how the last dial ended (logged only when it changes: a PC that's off is dialed every 15 s)
@@ -400,6 +434,10 @@ impl Shared {
     }
 
     fn may_dial(&self, peer_id: &str) -> bool {
+        // (it refused this PC: not asked again until the user says so)
+        if self.state.lock().unwrap().pc(peer_id).is_some_and(|pc| pc.refused_at.is_some()) {
+            return false;
+        }
         self.backoff.lock().unwrap().get(peer_id).is_none_or(|(at, _)| Instant::now() >= *at)
     }
 
@@ -499,6 +537,8 @@ impl PcNet {
             pairing: Mutex::new(None),
             pairing_allowed: AtomicBool::new(false),
             last_incoming_pairing: Mutex::new(None),
+            last_incoming_ask: Mutex::new(None),
+            ask_cooldown: Mutex::new(HashMap::new()),
             backoff: Mutex::new(HashMap::new()),
             dial_outcomes: Mutex::new(HashMap::new()),
             next_attempt: AtomicU64::new(1),
@@ -584,6 +624,25 @@ impl PcNet {
         if let Some(p) = self.shared.pairing.lock().unwrap().as_ref() {
             let _ = p.commands.send(PairCommand::Confirm(code.to_string()));
         }
+    }
+
+    /// The user's answer to a PC asking to sync (`AskEvent::Asked` with this code)
+    pub fn answer(&self, code: &str, accept: bool) {
+        if let Some(p) = self.shared.pairing.lock().unwrap().as_ref() {
+            let _ = p.commands.send(if accept { PairCommand::Confirm(code.to_string()) } else { PairCommand::Refuse(code.to_string()) });
+        }
+    }
+
+    /// Asks a PC that refused this one again (the user said so)
+    pub fn ask_again(&self, peer_id: &str) -> io::Result<()> {
+        self.shared.update_state(|s| {
+            for p in s.pcs.iter_mut().filter(|p| p.id == peer_id) {
+                p.refused_at = None;
+            }
+        })?;
+        self.shared.backoff.lock().unwrap().remove(peer_id);
+        self.shared.wake_dialer.notify_one();
+        Ok(())
     }
 
     /// Whether other PCs may start pairing with this one (while the user has the Settings dialog open)
@@ -766,6 +825,32 @@ async fn incoming(shared: Arc<Shared>, tcp: TcpStream, source: IpAddr, pending: 
                 Some((fp, _)) if !constant_time_eq(fp, &peer_fp) => Some("key"),
                 Some(_) => None,
             };
+            // (removed here by the user: refused without asking, and it stops dialing)
+            if reason == Some("unpaired") && first.get("ask").and_then(Value::as_bool) == Some(true) && shared.state.lock().unwrap().was_removed(&id) {
+                log::info!("PC {name} ({id}) from {source} refused: removed here");
+                let _ = write_json(&mut tls, json!({ "t": "denied", "reason": "removed" })).await;
+                return;
+            }
+            // a PC that knows this one asks (it was handed this PC, e.g. by Keel's desktop app): the user decides
+            if reason == Some("unpaired") && first.get("ask").and_then(Value::as_bool) == Some(true) {
+                let address = first.get("port").and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok()).filter(|p| *p != 0).map(|p| SocketAddr::new(source, p).to_string());
+                let cooling = shared.ask_cooldown.lock().unwrap().get(&source).is_some_and(|until| Instant::now() < *until);
+                let claimed = if cooling || ask_too_soon(&shared) { None } else { claim_pairing(&shared) };
+                let Some((attempt, commands)) = claimed else {
+                    log::info!("PC {name} ({id}) from {source} asks to sync: refused for now (busy)");
+                    let _ = write_json(&mut tls, json!({ "t": "denied", "reason": "busy" })).await;
+                    return;
+                };
+                drop(pending);
+                log::info!("PC {name} ({id}) from {source} asks to sync");
+                let result = asked(&shared, tls, id.clone(), name, peer_fp, address, commands).await;
+                // (refused, or it gave up: that address isn't heard again for a while)
+                if result != Ok(true) {
+                    shared.ask_cooldown.lock().unwrap().insert(source, Instant::now() + ASK_COOLDOWN);
+                }
+                end_ask(&shared, attempt, &id, result);
+                return;
+            }
             if let Some(reason) = reason {
                 log::info!("PC {name} ({id}) from {source} refused: {}", if reason == "key" { "its key isn't the paired one" } else { "not paired" });
                 let _ = write_json(&mut tls, json!({ "t": "denied", "reason": reason })).await;
@@ -804,14 +889,7 @@ async fn incoming(shared: Arc<Shared>, tcp: TcpStream, source: IpAddr, pending: 
                 let _ = write_json(&mut tls, json!({ "t": "denied", "reason": "closed" })).await;
                 return;
             }
-            let too_soon = {
-                let mut last = shared.last_incoming_pairing.lock().unwrap();
-                let too_soon = last.is_some_and(|at| at.elapsed() < PAIRING_INTERVAL);
-                if !too_soon {
-                    *last = Some(Instant::now());
-                }
-                too_soon
-            };
+            let too_soon = too_soon(&shared);
             // (a PC paired under that id has its own key: one claiming it with another is refused)
             let impostor = shared.state.lock().unwrap().pc(&id).is_some_and(|pc| !constant_time_eq(&pc.fingerprint, &peer_fp));
             if impostor {
@@ -834,6 +912,26 @@ async fn incoming(shared: Arc<Shared>, tcp: TcpStream, source: IpAddr, pending: 
             let _ = write_json(&mut tls, json!({ "t": "denied", "reason": "invalid" })).await;
         }
     }
+}
+
+/// Another PC asking came too soon after the last one
+fn ask_too_soon(shared: &Shared) -> bool {
+    let mut last = shared.last_incoming_ask.lock().unwrap();
+    let too_soon = last.is_some_and(|at| at.elapsed() < ASK_INTERVAL);
+    if !too_soon {
+        *last = Some(Instant::now());
+    }
+    too_soon
+}
+
+/// Another incoming pairing (or asking) attempt came too soon after the last one
+fn too_soon(shared: &Shared) -> bool {
+    let mut last = shared.last_incoming_pairing.lock().unwrap();
+    let too_soon = last.is_some_and(|at| at.elapsed() < PAIRING_INTERVAL);
+    if !too_soon {
+        *last = Some(Instant::now());
+    }
+    too_soon
 }
 
 // ------------------------------------------------------------------------------------- dialing
@@ -910,7 +1008,8 @@ async fn dial(shared: Arc<Shared>, pc: PairedPc, dialing: Dialing) {
             failures.push(format!("{address}: another PC (its key isn't the paired one)"));
             continue;
         }
-        if write_json(&mut tls, json!({ "t": "sync", "id": shared.self_id, "name": shared.name(), "port": shared.port })).await.is_err() {
+        // (`ask`: a PC that doesn't know this one yet asks its user instead of refusing)
+        if write_json(&mut tls, json!({ "t": "sync", "id": shared.self_id, "name": shared.name(), "port": shared.port, "ask": true })).await.is_err() {
             failures.push(format!("{address}: the connection ended"));
             continue;
         }
@@ -939,9 +1038,20 @@ async fn dial(shared: Arc<Shared>, pc: PairedPc, dialing: Dialing) {
                 run_connection(shared, tls, pc.id, name, fp, true).await;
                 return;
             }
+            // it doesn't know this PC yet: its user decides
+            "ask" if text(&reply, "id") == pc.id => {
+                asking(shared, tls, pc, reply, fp, dialing).await;
+                return;
+            }
             // (it has a connection to this PC already)
             "denied" if text(&reply, "reason") == "duplicate" => {
                 shared.dial_outcome(&pc, format!("{address}: connected already (the other connection is kept)"));
+                shared.connection_ended(&pc.id, Duration::ZERO);
+                return;
+            }
+            // (it's busy asking or pairing: tried again later, nothing to show)
+            "denied" if text(&reply, "reason") == "busy" => {
+                shared.dial_outcome(&pc, format!("{address}: busy"));
                 shared.connection_ended(&pc.id, Duration::ZERO);
                 return;
             }
@@ -949,7 +1059,18 @@ async fn dial(shared: Arc<Shared>, pc: PairedPc, dialing: Dialing) {
                 shared.dial_outcome(&pc, format!("{address}: refused ({})", text(&reply, "reason")));
                 shared.connection_ended(&pc.id, Duration::ZERO);
                 let reason = match text(&reply, "reason").as_str() {
-                    "unpaired" | "key" => format!("{} removed this PC. Remove it here and pair again.", pc.name),
+                    // (a version that asks never answers "unpaired" to this PC's asking: it's older)
+                    "unpaired" => format!("{} doesn’t know this PC, and its version can’t ask: update the app there, or pair again.", pc.name),
+                    "key" => format!("{} removed this PC. Remove it here and pair again.", pc.name),
+                    // (not dialed again until the user asks again: `ask_again`)
+                    "removed" => {
+                        let _ = shared.update_state(|s| {
+                            for p in s.pcs.iter_mut().filter(|p| p.id == pc.id) {
+                                p.refused_at = Some(now_seconds());
+                            }
+                        });
+                        format!("{} removed this PC. Remove it here, or pair again.", pc.name)
+                    }
                     _ => format!("{} refused the connection.", pc.name),
                 };
                 shared.emit(PcEvent::Refused { peer_id: pc.id.clone(), reason });
@@ -960,6 +1081,163 @@ async fn dial(shared: Arc<Shared>, pc: PairedPc, dialing: Dialing) {
     }
     if !failures.is_empty() {
         shared.dial_outcome(&pc, format!("can't connect: {}", failures.join("; ")));
+    }
+}
+
+// ------------------------------------------------------------------------------------- asking
+
+/// This PC asks a PC it was handed (it knows that PC, that PC doesn't know it): both show a code
+/// (from both keys and two numbers, as pairing does), and the other PC's user accepts or refuses.
+async fn asking<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(shared: Arc<Shared>, mut stream: S, pc: PairedPc, reply: Value, peer_fp: String, dialing: Dialing) {
+    let commit = text(&reply, "commit");
+    let ended = |reason: String| PcEvent::Ask(AskEvent::Ended { peer_id: pc.id.clone(), reason });
+    if !is_nonce(&commit) {
+        return shared.emit(ended(format!("{} answered strangely.", pc.name)));
+    }
+    let lost = format!("The connection to {} ended.", pc.name);
+    let nonce = random_hex(32);
+    if write_json(&mut stream, json!({ "t": "nonce", "nonce": nonce })).await.is_err() {
+        return shared.emit(ended(lost));
+    }
+    let reveal = match read_json(&mut stream).await {
+        Ok(reveal) => reveal,
+        Err(_) => return shared.emit(ended(lost)),
+    };
+    let their_nonce = text(&reveal, "nonce");
+    if text(&reveal, "t") != "reveal" || !is_nonce(&their_nonce) || !constant_time_eq(&sha256_hex(&their_nonce), &commit) {
+        return shared.emit(ended(format!("{} answered strangely.", pc.name)));
+    }
+    let code = pairing_code(shared.names.pair_hash_prefix, (&shared.self_id, &shared.fingerprint), (&pc.id, &peer_fp), &nonce, &their_nonce);
+    log::info!("asking PC {} ({}) to sync", pc.name, pc.id);
+    shared.emit(PcEvent::Ask(AskEvent::Asking { code, peer_id: pc.id.clone(), peer_name: pc.name.clone() }));
+    let mut stop = shared.stop.clone();
+    // (read without the usual 10 s limit: the other PC's user has PAIRING_TIME to answer)
+    let wait_for_answer = async {
+        loop {
+            match read_frame(&mut stream, FIRST_MESSAGE_LIMIT).await {
+                Ok(Some(text)) => return serde_json::from_str::<Value>(&text).ok(),
+                Ok(None) => continue,
+                Err(_) => return None,
+            }
+        }
+    };
+    let answer = tokio::select! {
+        answer = timeout(PAIRING_TIME + Duration::from_secs(10), wait_for_answer) => answer.ok().flatten(),
+        _ = stop.changed() => None,
+    };
+    // (no longer dialing: the dialer may try again)
+    drop(dialing);
+    match answer.as_ref().map(|a| text(a, "t")).as_deref() {
+        Some("accepted") => {
+            log::info!("PC {} ({}) accepted this PC", pc.name, pc.id);
+            shared.emit(PcEvent::Ask(AskEvent::Accepted { peer_id: pc.id.clone(), peer_name: pc.name.clone() }));
+            // (it knows this PC now: dialed again at once)
+            shared.backoff.lock().unwrap().remove(&pc.id);
+            shared.wake_dialer.notify_one();
+        }
+        Some("refused") => {
+            log::info!("PC {} ({}) refused this PC: not asked again until the user says so", pc.name, pc.id);
+            let _ = shared.update_state(|s| {
+                for p in s.pcs.iter_mut().filter(|p| p.id == pc.id) {
+                    p.refused_at = Some(now_seconds());
+                }
+            });
+            shared.emit(PcEvent::Ask(AskEvent::Refused { peer_id: pc.id.clone(), peer_name: pc.name.clone() }));
+        }
+        _ => {
+            // (not answered: asked again later, not at once)
+            shared.dial_outcome(&pc, "asked to sync: no answer".into());
+            shared.connection_ended(&pc.id, Duration::ZERO);
+            shared.emit(ended(format!("{} didn’t answer.", pc.name)));
+        }
+    }
+}
+
+/// A PC that knows this one asks to sync: the code is shown, and the user accepts (it's stored as a
+/// paired PC) or refuses it. Ok(true): accepted.
+async fn asked<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+    shared: &Arc<Shared>,
+    mut stream: S,
+    peer_id: String,
+    peer_name: String,
+    peer_fp: String,
+    address: Option<String>,
+    mut commands: mpsc::UnboundedReceiver<PairCommand>,
+) -> Result<bool, String> {
+    let lost = |_: io::Error| format!("The connection to {peer_name} ended.");
+    // commit to our number first; reveal it only once the other PC sent its own
+    let nonce = random_hex(32);
+    write_json(&mut stream, json!({ "t": "ask", "id": shared.self_id, "name": shared.name(), "commit": sha256_hex(&nonce) })).await.map_err(lost)?;
+    let theirs = read_json(&mut stream).await.map_err(lost)?;
+    let their_nonce = text(&theirs, "nonce");
+    if text(&theirs, "t") != "nonce" || !is_nonce(&their_nonce) {
+        return Err(format!("{peer_name} answered strangely."));
+    }
+    write_json(&mut stream, json!({ "t": "reveal", "nonce": nonce })).await.map_err(lost)?;
+    let code = pairing_code(shared.names.pair_hash_prefix, (&peer_id, &peer_fp), (&shared.self_id, &shared.fingerprint), &their_nonce, &nonce);
+    let same_name = shared.state.lock().unwrap().pcs.iter().any(|p| p.name.eq_ignore_ascii_case(&peer_name));
+    shared.emit(PcEvent::Ask(AskEvent::Asked { code: code.clone(), peer_id: peer_id.clone(), peer_name: peer_name.clone(), same_name }));
+    let deadline = sleep(PAIRING_TIME);
+    tokio::pin!(deadline);
+    let mut stop = shared.stop.clone();
+    let (mut reader, mut writer) = tokio::io::split(stream);
+    let mut closed = [0u8; 1];
+    let result = loop {
+        tokio::select! {
+            command = commands.recv() => match command {
+                Some(PairCommand::Confirm(seen)) if seen != code => {}
+                Some(PairCommand::Confirm(_)) => {
+                    // (paired in the app meanwhile, or with another key under its id: not twice)
+                    let known = shared.state.lock().unwrap().pc(&peer_id).map(|pc| pc.fingerprint.clone());
+                    if known.as_ref().is_some_and(|fp| !constant_time_eq(fp, &peer_fp)) {
+                        break Err(format!("Another PC is paired under {peer_name}’s id."));
+                    }
+                    if known.is_none() {
+                        let pc = PairedPc { id: peer_id.clone(), name: peer_name.clone(), fingerprint: peer_fp.clone(), paired_at: now_seconds(), last_address: address.clone(), refused_at: None };
+                        if let Err(e) = shared.update_state(|s| s.pair_pc(pc)) {
+                            break Err(format!("Can't save: {e}"));
+                        }
+                    }
+                    let _ = write_json(&mut writer, json!({ "t": "accepted" })).await;
+                    break Ok(true);
+                }
+                Some(PairCommand::Refuse(seen)) if seen != code => {}
+                Some(PairCommand::Refuse(_)) => {
+                    let _ = write_json(&mut writer, json!({ "t": "refused" })).await;
+                    break Ok(false);
+                }
+                Some(PairCommand::Cancel) | None => break Err(String::new()),
+            },
+            // (it gave up, or the connection ended)
+            _ = reader.read(&mut closed) => break Err(format!("{peer_name} stopped asking.")),
+            _ = &mut deadline => break Err("Not answered in time.".into()),
+            _ = stop.changed() => break Err(String::new()),
+        }
+    };
+    let _ = timeout(Duration::from_secs(2), writer.shutdown()).await;
+    if result == Ok(true) {
+        shared.emit(PcEvent::Ask(AskEvent::Accepted { peer_id: peer_id.clone(), peer_name: peer_name.clone() }));
+    }
+    result
+}
+
+fn end_ask(shared: &Shared, attempt: u64, peer_id: &str, result: Result<bool, String>) {
+    {
+        let mut slot = shared.pairing.lock().unwrap();
+        if slot.as_ref().is_some_and(|p| p.attempt == attempt) {
+            *slot = None;
+        }
+    }
+    match result {
+        Ok(true) => log::info!("accepted PC {peer_id}"),
+        Ok(false) => {
+            log::info!("refused PC {peer_id}");
+            shared.emit(PcEvent::Ask(AskEvent::Ended { peer_id: peer_id.into(), reason: "refused".into() }));
+        }
+        Err(reason) => {
+            log::info!("PC {peer_id} asking ended: {}", if reason.is_empty() { "canceled" } else { &reason });
+            shared.emit(PcEvent::Ask(AskEvent::Ended { peer_id: peer_id.into(), reason }));
+        }
     }
 }
 
@@ -986,6 +1264,15 @@ fn register(shared: &Shared, peer_id: &str, fingerprint: &str, preferred: bool) 
     let conn = next_conn();
     let (tx, rx) = mpsc::unbounded_channel();
     conns.insert(conn, Conn { peer_id: peer_id.into(), preferred, tx });
+    drop(conns);
+    // (connected after all, e.g. it paired this PC itself: no longer refused)
+    if shared.state.lock().unwrap().pc(peer_id).is_some_and(|pc| pc.refused_at.is_some()) {
+        let _ = shared.update_state(|s| {
+            for p in s.pcs.iter_mut().filter(|p| p.id == peer_id) {
+                p.refused_at = None;
+            }
+        });
+    }
     Some((conn, rx))
 }
 
@@ -1160,7 +1447,7 @@ async fn confirm<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let (mut mine, mut theirs) = (false, false);
     let result = loop {
         if mine && theirs {
-            let pc = PairedPc { id: peer_id.clone(), name: peer_name.clone(), fingerprint: peer_fp.clone(), paired_at: now_seconds(), last_address: None };
+            let pc = PairedPc { id: peer_id.clone(), name: peer_name.clone(), fingerprint: peer_fp.clone(), paired_at: now_seconds(), last_address: None, refused_at: None };
             break match shared.update_state(|s| s.pair_pc(pc)) {
                 Ok(()) => Ok(()),
                 Err(e) => Err(format!("Can't save: {e}")),
@@ -1178,6 +1465,8 @@ async fn confirm<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                         }
                     }
                 }
+                // (a refusal belongs to an asking PC, never to a pairing)
+                Some(PairCommand::Refuse(_)) => {}
                 Some(PairCommand::Cancel) | None => {
                     let _ = write_json(&mut writer, json!({ "t": "cancel" })).await;
                     break Err(String::new());
@@ -1391,8 +1680,8 @@ mod tests {
         // an impostor claiming to be A, with its own key
         let impostor = Pc::start(&rt, "000000000000000a", "Alpha");
         let fp_a = a.net.shared.fingerprint.clone();
-        b.state.lock().unwrap().pair_pc(PairedPc { id: a.id.clone(), name: "Alpha".into(), fingerprint: fp_a, paired_at: 0, last_address: None });
-        impostor.state.lock().unwrap().pair_pc(PairedPc { id: b.id.clone(), name: "Beta".into(), fingerprint: b.net.shared.fingerprint.clone(), paired_at: 0, last_address: Some(b.net.local_addr().to_string()) });
+        b.state.lock().unwrap().pair_pc(PairedPc { id: a.id.clone(), name: "Alpha".into(), fingerprint: fp_a, paired_at: 0, last_address: None, refused_at: None });
+        impostor.state.lock().unwrap().pair_pc(PairedPc { id: b.id.clone(), name: "Beta".into(), fingerprint: b.net.shared.fingerprint.clone(), paired_at: 0, last_address: Some(b.net.local_addr().to_string()), refused_at: None });
         impostor.net.shared.wake_dialer.notify_one();
         let reason = impostor.wait(|e| match e { PcEvent::Refused { reason, .. } => Some(reason), _ => None });
         assert!(reason.contains("removed this PC"), "{reason}");
@@ -1406,8 +1695,8 @@ mod tests {
         let a = Pc::start(&rt, "000000000000000a", "Alpha");
         let b = Pc::start(&rt, "000000000000000b", "Beta");
         // A expects some other key at B's address
-        a.state.lock().unwrap().pair_pc(PairedPc { id: b.id.clone(), name: "Beta".into(), fingerprint: "00".repeat(32), paired_at: 0, last_address: Some(b.net.local_addr().to_string()) });
-        b.state.lock().unwrap().pair_pc(PairedPc { id: a.id.clone(), name: "Alpha".into(), fingerprint: a.net.shared.fingerprint.clone(), paired_at: 0, last_address: None });
+        a.state.lock().unwrap().pair_pc(PairedPc { id: b.id.clone(), name: "Beta".into(), fingerprint: "00".repeat(32), paired_at: 0, last_address: Some(b.net.local_addr().to_string()), refused_at: None });
+        b.state.lock().unwrap().pair_pc(PairedPc { id: a.id.clone(), name: "Alpha".into(), fingerprint: a.net.shared.fingerprint.clone(), paired_at: 0, last_address: None, refused_at: None });
         a.net.shared.wake_dialer.notify_one();
         std::thread::sleep(Duration::from_millis(1500));
         assert!(a.events.try_iter().all(|e| !matches!(e, PcEvent::Connected { .. })));
@@ -1420,8 +1709,8 @@ mod tests {
         let a = Pc::start(&rt, "000000000000000a", "Alpha");
         let b = Pc::start(&rt, "000000000000000b", "Beta");
         let (fp_a, fp_b) = (a.net.shared.fingerprint.clone(), b.net.shared.fingerprint.clone());
-        a.state.lock().unwrap().pair_pc(PairedPc { id: b.id.clone(), name: "Beta".into(), fingerprint: fp_b, paired_at: 0, last_address: None });
-        b.state.lock().unwrap().pair_pc(PairedPc { id: a.id.clone(), name: "Alpha".into(), fingerprint: fp_a, paired_at: 0, last_address: None });
+        a.state.lock().unwrap().pair_pc(PairedPc { id: b.id.clone(), name: "Beta".into(), fingerprint: fp_b, paired_at: 0, last_address: None, refused_at: None });
+        b.state.lock().unwrap().pair_pc(PairedPc { id: a.id.clone(), name: "Alpha".into(), fingerprint: fp_a, paired_at: 0, last_address: None, refused_at: None });
         // both find each other at once
         a.net.add_found(&b.id, "Beta", b.net.local_addr());
         b.net.add_found(&a.id, "Alpha", a.net.local_addr());
@@ -1450,6 +1739,72 @@ mod tests {
         assert_eq!(b.wait(|e| match e { PcEvent::Message { conn, text } if conn == conn_b => Some(text), _ => None }), "over the kept connection");
     }
 
+    /// Alpha was handed Beta (e.g. by Keel's desktop app); Beta doesn't know Alpha
+    fn handed_over(rt: &tokio::runtime::Runtime) -> (Pc, Pc) {
+        let a = Pc::start(rt, "000000000000000a", "Alpha");
+        let b = Pc::start(rt, "000000000000000b", "Beta");
+        let fp_b = b.net.shared.fingerprint.clone();
+        a.state.lock().unwrap().pair_pc(PairedPc { id: b.id.clone(), name: "Beta".into(), fingerprint: fp_b, paired_at: 0, last_address: Some(b.net.local_addr().to_string()), refused_at: None });
+        a.net.add_found(&b.id, "Beta", b.net.local_addr());
+        (a, b)
+    }
+
+    fn asked(pc: &Pc) -> String {
+        pc.wait(|e| match e {
+            PcEvent::Ask(AskEvent::Asked { code, peer_id, .. }) if peer_id == "000000000000000a" => Some(code),
+            _ => None,
+        })
+    }
+
+    fn asking(pc: &Pc) -> String {
+        pc.wait(|e| match e {
+            PcEvent::Ask(AskEvent::Asking { code, .. }) => Some(code),
+            PcEvent::Ask(AskEvent::Ended { reason, .. }) => panic!("asking ended: {reason}"),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn a_pc_handed_another_asks_it_both_show_the_code_and_once_accepted_they_sync() {
+        let rt = runtime();
+        let (a, b) = handed_over(&rt);
+        let code = asked(&b);
+        assert_eq!(asking(&a), code);
+        // the user takes their time (longer than a handshake may take): still waiting on both sides
+        std::thread::sleep(Duration::from_secs(12));
+        assert!(!a.events.try_iter().any(|e| matches!(e, PcEvent::Ask(AskEvent::Ended { .. }) | PcEvent::Refused { .. })));
+        // (another code is the wrong one: nothing happens; nor does refusing another code)
+        b.net.answer("0000000", true);
+        b.net.answer("0000000", false);
+        assert!(b.state.lock().unwrap().pc(&a.id).is_none());
+        b.net.answer(&code, true);
+        a.wait(|e| matches!(e, PcEvent::Ask(AskEvent::Accepted { .. })).then_some(()));
+        let stored = b.state.lock().unwrap().pc(&a.id).cloned().unwrap();
+        assert_eq!(stored.fingerprint, a.net.shared.fingerprint);
+        assert_eq!(stored.name, "Alpha");
+        assert_eq!(a.connected().1, b.id);
+        assert_eq!(b.connected().1, a.id);
+    }
+
+    #[test]
+    fn a_refusal_is_remembered_until_the_user_asks_again() {
+        let rt = runtime();
+        let (a, b) = handed_over(&rt);
+        let code = asked(&b);
+        asking(&a);
+        b.net.answer(&code, false);
+        a.wait(|e| matches!(e, PcEvent::Ask(AskEvent::Refused { .. })).then_some(()));
+        assert!(b.state.lock().unwrap().pc(&a.id).is_none());
+        assert!(a.state.lock().unwrap().pc(&b.id).unwrap().refused_at.is_some());
+        // not asked again by itself
+        a.net.shared.wake_dialer.notify_one();
+        std::thread::sleep(Duration::from_secs(2));
+        assert!(!b.events.try_iter().any(|e| matches!(e, PcEvent::Ask(AskEvent::Asked { .. }))));
+        a.net.ask_again(&b.id).unwrap();
+        assert!(a.state.lock().unwrap().pc(&b.id).unwrap().refused_at.is_none());
+        asked(&b);
+    }
+
     #[test]
     fn of_two_connections_to_a_pc_the_one_dialed_by_the_lower_id_is_kept() {
         let rt = runtime();
@@ -1458,7 +1813,7 @@ mod tests {
         let (b, fp) = ("000000000000000b", "ff".repeat(32));
         // only a paired PC with that key
         assert!(register(shared, b, &fp, true).is_none());
-        a.state.lock().unwrap().pair_pc(PairedPc { id: b.into(), name: "Beta".into(), fingerprint: fp.clone(), paired_at: 0, last_address: None });
+        a.state.lock().unwrap().pair_pc(PairedPc { id: b.into(), name: "Beta".into(), fingerprint: fp.clone(), paired_at: 0, last_address: None, refused_at: None });
         assert!(register(shared, b, &"ee".repeat(32), true).is_none());
         let (_, mut first) = register(shared, b, &fp, false).unwrap();
         let (_, mut preferred) = register(shared, b, &fp, true).unwrap();
@@ -1624,7 +1979,7 @@ mod tests {
         let a = Pc::start(&rt, "000000000000000a", "Alpha");
         let b = Pc::start(&rt, "000000000000000b", "Beta");
         // B knows "A" by another key
-        b.state.lock().unwrap().pair_pc(PairedPc { id: a.id.clone(), name: "Alpha".into(), fingerprint: "00".repeat(32), paired_at: 0, last_address: None });
+        b.state.lock().unwrap().pair_pc(PairedPc { id: a.id.clone(), name: "Alpha".into(), fingerprint: "00".repeat(32), paired_at: 0, last_address: None, refused_at: None });
         a.net.add_found(&b.id, "Beta", b.net.local_addr());
         a.net.pair(&b.id).unwrap();
         let reason = a.wait(|e| match e { PcEvent::Pairing(PairingEvent::Failed { reason }) => Some(reason), PcEvent::Pairing(PairingEvent::Code { .. }) => panic!("a code was shown"), _ => None });

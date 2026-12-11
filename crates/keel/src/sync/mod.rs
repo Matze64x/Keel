@@ -168,10 +168,24 @@ pub struct PairingCode {
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
+struct PhoneAskPayload {
+    conn: u64,
+    phone_id: String,
+    phone_name: String,
+    code: String,
+    same_name: bool,
+    /// The name of a phone paired under that id (accepting replaces its pairing)
+    replaces: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
 pub struct PcInfo {
     id: String,
     name: String,
     paired_at: u64,
+    /// It refused this PC (not asked again until the user says so; since 2026-12-11)
+    refused: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -268,6 +282,7 @@ fn start_endpoint(app: &AppHandle, inner: &mut Inner) -> Option<SocketAddr> {
         device_id: inner.state.lock().unwrap().device_id.clone(),
         state: Arc::clone(&inner.state),
         save: Box::new(move |s: &SyncState| s.save(&path)),
+        answers_asks: true,
     };
     let events_app = app.clone();
     let events = Box::new(move |event: EndpointEvent| {
@@ -276,6 +291,8 @@ fn start_endpoint(app: &AppHandle, inner: &mut Inner) -> Option<SocketAddr> {
             EndpointEvent::Message { conn, text } => events_app.emit("sync-message", MessagePayload { conn, text }),
             EndpointEvent::Closed { conn } => events_app.emit("sync-closed", conn),
             EndpointEvent::Paired { phone_id, phone_name } => events_app.emit("sync-paired", PairedPayload { phone_id, phone_name }),
+            EndpointEvent::Asked { conn, phone_id, phone_name, code, same_name, replaces } => events_app.emit("sync-phone-ask", PhoneAskPayload { conn, phone_id, phone_name, code, same_name, replaces }),
+            EndpointEvent::AskEnded { conn } => events_app.emit("sync-phone-ask-ended", conn),
         };
     });
     let endpoint = match Endpoint::new(socket, config, events) {
@@ -308,6 +325,7 @@ fn start_pcs(app: &AppHandle, inner: &mut Inner, ip: IpAddr) -> Option<PcNet> {
             PcEvent::Found(found) => app.emit("sync-pcs-found", found),
             PcEvent::Pairing(pairing) => app.emit("sync-pc-pairing", pairing),
             PcEvent::Refused { peer_id, reason } => app.emit("sync-pc-refused", RefusedPayload { peer_id, reason }),
+            PcEvent::Ask(ask) => app.emit("sync-pc-ask", ask),
         };
     });
     let path = inner.path.clone();
@@ -570,10 +588,34 @@ pub fn sync_close(service: State<'_, SyncService>, conn: u64) -> Result<(), Stri
 #[tauri::command(async)]
 pub fn sync_pcs(service: State<'_, SyncService>) -> Result<PcsInfo, String> {
     with_inner(&service, |inner| {
-        let paired = inner.state.lock().unwrap().pcs.iter().map(|p| PcInfo { id: p.id.clone(), name: p.name.clone(), paired_at: p.paired_at }).collect();
+        let paired = inner.state.lock().unwrap().pcs.iter().map(|p| PcInfo { id: p.id.clone(), name: p.name.clone(), paired_at: p.paired_at, refused: p.refused_at.is_some() }).collect();
         let found = pcs_of(inner).map(PcNet::found).unwrap_or_default();
         Ok(PcsInfo { paired, found })
     })
+}
+
+/// The user's answer to a PC asking to sync (`sync-pc-ask` with state `asked` and this code)
+#[tauri::command(async)]
+pub fn sync_pc_answer(service: State<'_, SyncService>, code: String, accept: bool) -> Result<(), String> {
+    with_inner(&service, |inner| {
+        pcs_of(inner)?.answer(&code, accept);
+        Ok(())
+    })
+}
+
+/// The user's answer to a phone asking to sync (`sync-phone-ask` with this connection and code)
+#[tauri::command(async)]
+pub fn sync_phone_answer(service: State<'_, SyncService>, conn: u64, code: String, accept: bool) -> Result<(), String> {
+    with_inner(&service, |inner| {
+        send(inner, Command::Answer { conn, code, accept });
+        Ok(())
+    })
+}
+
+/// Asks a PC that refused this one again
+#[tauri::command(async)]
+pub fn sync_pc_ask_again(service: State<'_, SyncService>, peer_id: String) -> Result<(), String> {
+    with_inner(&service, |inner| pcs_of(inner)?.ask_again(&peer_id).map_err(|e| format!("Can't save: {e}")))
 }
 
 /// Starts pairing with a PC on the network; both screens then show a code (`sync-pc-pairing`).

@@ -247,9 +247,11 @@ pub fn serve_phones(app: &'static KnownApp, dir: &Path, events: Box<dyn Fn(Endpo
         // (nothing is saved while Keel answers: a phone's new name waits for the app itself; saving
         // this copy could write an old state over the app's file)
         save: Box::new(|_| Ok(())),
+        // (a phone asking to sync asks the app itself: nobody here would answer)
+        answers_asks: false,
     };
-    let endpoint = Endpoint::new(socket, config, events).map_err(|e| ChangeError::Failed(format!("Can't answer phones: {e}")))?;
     let (commands, receiver) = mpsc::channel();
+    let endpoint = Endpoint::new(socket, config, events).map_err(|e| ChangeError::Failed(format!("Can't answer phones: {e}")))?;
     let thread = std::thread::Builder::new()
         .name("keel-phones".into())
         .spawn(move || endpoint.run(receiver))

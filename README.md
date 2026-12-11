@@ -465,6 +465,22 @@ message per change) and its closing counts as an ordinary end (no failure, a sho
 Devices screen says what Keel changed (`phone.fromKeel`). An older phone ignores the message: it
 gets nothing and reconnects as when a sync failed.
 
+**Asking with a code** (2026-12-11): a device that was handed another one (by Keel's desktop app)
+can sync with it before that one knows it. It asks, and the asked PC's user accepts once both
+screens show the same 6-digit code (from both ids, the PC's key and two numbers, each committed to
+before the other is known, as the PCs' pairing code):
+- PC → PC: the dialing PC sends `ask: true` with its `sync`; a PC that doesn't know it answers
+  `ask` (its committed number), then `reveal`, and later `accepted` or `refused`
+  (`sync-pc-ask` events, `sync_pc_answer`). A PC that refused this one is remembered
+  (`PairedPc.refused_at`) and not asked again until "Ask again" (`sync_pc_ask_again`).
+- Phone → PC: a pairing without a token asks (`{ t: 'ask', id, name }`, then `nonce`; the PC answers
+  `ask`, `reveal`, then `ok` with a token or `denied` with `refusal`; `sync-phone-ask` events,
+  `sync_phone_answer`). A refused pairing is marked `refused` on the phone ("Ask again" in Devices).
+- A PC or phone the user removed is refused without asking (`SyncState.removed`; pairing again
+  takes it off). Asks are rate-limited (one at a time, 30 s apart; an address that was refused, or
+  gave up, isn't heard for 5 minutes). The popup is in SyncSwitch (every app mounts it), and warns
+  when the name is one a paired device has.
+
 **The data set's mirror** (2026-12-11): a desktop app writes its data set into `sync.json`
 (`dataset`, command `sync_set_dataset`, at start, on a change and when sync is turned on) so Keel's
 desktop app can show it while the app is closed. Keel renames it there (a newer `renamedAt`), and the
@@ -743,7 +759,8 @@ copies aren't found); the apps' identifiers are in `keel::known::APPS`, Keel's o
   last, read-only. The settings: the device's name (one per device: copies that can't be changed
   then get it the next time they can), the data set's name, the PCs and phones it's paired with
   (Remove takes the pairing from both sides when both can be changed), "Add a PC pairing" (the
-  side that's dialed accepts first; a phone gets the PC with a new token that PC accepts), the
+  side that's dialed accepts first; a phone gets the PC with a new token that PC accepts; a PC that
+  can't be changed now is only handed over, as Keel last saw it, and asks with a code the first time), the
   Updates choice and a PC copy's backup file (its keel-settings.json, `KeelSettings`: the app takes
   it at its next start; "Back up all to a folder…" on this PC's row gives each app
   `<folder>/<app>-backup.json`).

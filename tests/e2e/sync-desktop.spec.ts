@@ -27,7 +27,7 @@ const LAPTOP_ID = '0000000000000011';
 
 interface Fake {
 	phones: { id: string; name: string; pairedAt: number }[];
-	pcs: { id: string; name: string; pairedAt: number }[];
+	pcs: { id: string; name: string; pairedAt: number; refused?: boolean }[];
 	found: { id: string; name: string }[];
 	calls: string[];
 	name: string;
@@ -43,7 +43,7 @@ async function installFakeTauri(page: Page) {
 			let nextId = 1;
 			const fake = {
 				phones: [] as { id: string; name: string; pairedAt: number }[],
-				pcs: [] as { id: string; name: string; pairedAt: number }[],
+				pcs: [] as { id: string; name: string; pairedAt: number; refused?: boolean }[],
 				found: [] as { id: string; name: string }[],
 				calls: [] as string[],
 				name: 'Desk',
@@ -69,6 +69,11 @@ async function installFakeTauri(page: Page) {
 				sync_pc_pair_confirm: ({ code }) => void fake.calls.push(`confirm ${code}`),
 				sync_pc_pairing_allowed: ({ allowed }) => void fake.calls.push(`allowed ${allowed}`),
 				sync_pc_pair_cancel: () => void fake.calls.push('cancel'),
+				sync_pc_answer: ({ code, accept }) => void fake.calls.push(`answer ${code} ${accept}`),
+				sync_pc_ask_again: ({ peerId }) => {
+					fake.calls.push(`ask again ${peerId}`);
+					fake.pcs = fake.pcs.map((p) => (p.id === peerId ? { ...p, refused: false } : p));
+				},
 				sync_forget_pc: ({ peerId }) => {
 					fake.calls.push(`forget pc ${peerId}`);
 					fake.pcs = fake.pcs.filter((p) => p.id !== peerId);
@@ -277,6 +282,48 @@ test('pairing with another PC: both compare the code, then it is listed', async 
 	await expect.poll(async () => (await fake(page)).calls).toContain(`forget pc ${LAPTOP_ID}`);
 	// on the network still, so it can be paired again
 	await expect(onNetwork).toContainText('Laptop');
+});
+
+test('a PC that knows this one asks to sync: the popup shows its code anywhere; Refuse and Accept answer with that code', async ({ page }) => {
+	await turnOn(page);
+	await emit(page, 'sync-pc-ask', { state: 'asked', code: '123 4567', peerId: LAPTOP_ID, peerName: 'Laptop' });
+	let popup = page.getByRole('dialog', { name: 'Sync with Laptop?' });
+	await expect(popup).toContainText('Laptop wants to sync Demo with this PC.');
+	await expect(popup.getByLabel('Code')).toHaveText('123 4567');
+	await popup.getByRole('button', { name: 'Refuse' }).click();
+	await expect(popup).toBeHidden();
+	await expect.poll(async () => (await fake(page)).calls).toContain('answer 123 4567 false');
+
+	await emit(page, 'sync-pc-ask', { state: 'asked', code: '765 4321', peerId: LAPTOP_ID, peerName: 'Laptop' });
+	popup = page.getByRole('dialog', { name: 'Sync with Laptop?' });
+	await popup.getByRole('button', { name: 'Accept' }).click();
+	await expect.poll(async () => (await fake(page)).calls).toContain('answer 765 4321 true');
+	await emit(page, 'sync-pc-ask', { state: 'accepted', peerId: LAPTOP_ID, peerName: 'Laptop' });
+	await expect(page.getByText('Syncing with Laptop from now on.')).toBeVisible();
+
+	// (closed without an answer: hidden, nothing sent)
+	await emit(page, 'sync-pc-ask', { state: 'asked', code: '111 2222', peerId: LAPTOP_ID, peerName: 'Laptop' });
+	popup = page.getByRole('dialog', { name: 'Sync with Laptop?' });
+	await popup.getByRole('button', { name: 'Close' }).click();
+	await expect(popup).toBeHidden();
+	expect((await fake(page)).calls.filter((c) => c.startsWith('answer 111'))).toEqual([]);
+});
+
+test('this PC asks a PC it was handed: the code shows; a refusal is listed with Ask again', async ({ page }) => {
+	await page.evaluate((id) => (window as never as { fake: Fake }).fake.pcs.push({ id, name: 'Laptop', pairedAt: 0 }), LAPTOP_ID);
+	await turnOn(page);
+	await emit(page, 'sync-pc-ask', { state: 'asking', code: '222 3333', peerId: LAPTOP_ID, peerName: 'Laptop' });
+	const popup = page.getByRole('dialog', { name: 'Asking Laptop' });
+	await expect(popup.getByLabel('Code')).toHaveText('222 3333');
+	await page.evaluate((id) => ((window as never as { fake: Fake }).fake.pcs = [{ id, name: 'Laptop', pairedAt: 0, refused: true }]), LAPTOP_ID);
+	await emit(page, 'sync-pc-ask', { state: 'refused', peerId: LAPTOP_ID, peerName: 'Laptop' });
+	await expect(popup).toBeHidden();
+	await expect(page.getByText('Laptop refused to sync with this PC.')).toBeVisible();
+	const dialog = await openDevices(page);
+	await expect(dialog).toContainText('Refused this PC');
+	await dialog.getByRole('button', { name: 'Ask again' }).click();
+	await expect.poll(async () => (await fake(page)).calls).toContain(`ask again ${LAPTOP_ID}`);
+	await expect(dialog.getByRole('button', { name: 'Ask again' })).toBeHidden();
 });
 
 test('other PCs can pair only while Settings is open; their code shows there, and canceling tells them', async ({ page }) => {

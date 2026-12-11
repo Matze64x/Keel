@@ -60,7 +60,7 @@ pub fn run(config: Config) {
 
     let ice = IceCreds { ufrag: state.ice_ufrag.clone(), pass: state.ice_pass.clone() };
     let device_id = state.device_id.clone();
-    let config = EndpointConfig { channel_label: config.channel_label, cert, ice, device_id, state: Arc::new(Mutex::new(state)), save: Box::new(move |s| s.save(&path)) };
+    let config = EndpointConfig { channel_label: config.channel_label, cert, ice, device_id, state: Arc::new(Mutex::new(state)), save: Box::new(move |s| s.save(&path)), answers_asks: true };
     let out = Mutex::new(std::io::stdout());
     let events = Box::new(move |event: EndpointEvent| {
         let line = match event {
@@ -68,6 +68,8 @@ pub fn run(config: Config) {
             EndpointEvent::Message { conn, text } => json!({ "event": "message", "conn": conn, "text": text }),
             EndpointEvent::Closed { conn } => json!({ "event": "closed", "conn": conn }),
             EndpointEvent::Paired { phone_id, phone_name } => json!({ "event": "paired", "phoneId": phone_id, "phoneName": phone_name }),
+            EndpointEvent::Asked { conn, phone_id, phone_name, code, same_name, replaces } => json!({ "event": "asked", "conn": conn, "phoneId": phone_id, "phoneName": phone_name, "code": code, "sameName": same_name, "replaces": replaces }),
+            EndpointEvent::AskEnded { conn } => json!({ "event": "ask-ended", "conn": conn }),
         };
         let mut out = out.lock().unwrap();
         writeln!(out, "{line}").unwrap();
@@ -85,6 +87,7 @@ pub fn run(config: Config) {
                 Some("send") => Command::Send { conn, text: v["text"].as_str().unwrap_or_default().to_string() },
                 Some("close") => Command::Close { conn },
                 Some("pairing") => Command::Pairing(Some((secret.into(), Instant::now() + Duration::from_secs(600)))),
+                Some("answer") => Command::Answer { conn, code: v["code"].as_str().unwrap_or_default().to_string(), accept: v["accept"].as_bool().unwrap_or(false) },
                 _ => continue,
             };
             if commands.send(command).is_err() {

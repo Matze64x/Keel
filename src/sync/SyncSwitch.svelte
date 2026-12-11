@@ -1,9 +1,12 @@
 <!--
 	The header's sync switch: turns all networking on and off, and says how syncing goes
 	(off, on, how many devices are connected, or a problem; details on hover and in Settings).
+	On a PC it also shows a device asking to sync with this one (Accept / Refuse, once the code
+	matches the one the other device shows), and this PC asking another one.
 -->
 <script lang="ts" generics="D extends object, S">
 	import { errorMessage } from '../ui/errors';
+	import Modal from '../ui/Modal.svelte';
 	import { showError } from '../ui/notice-list.svelte';
 	import { DesktopSync } from './desktop-sync.svelte';
 	import type { PhoneSync } from './phone-sync.svelte';
@@ -37,6 +40,24 @@
 		}
 	});
 
+	/** A device asking this PC, this PC asking one, or this phone asking a PC */
+	const asked = $derived(desktop?.asked ?? null);
+	const asking = $derived(desktop ? desktop.asking && { code: desktop.asking.code, peerName: desktop.asking.peerName } : phone?.asking ? { code: phone.asking.code, peerName: phone.asking.pcName } : null);
+	let answering = $state(false);
+	/** The code the user closed without answering (shown again only for another one) */
+	let hidden = $state<string | null>(null);
+
+	async function answer(accept: boolean) {
+		answering = true;
+		try {
+			await desktop!.answerAsk(accept);
+		} catch (e) {
+			showError(`Couldn’t answer: ${errorMessage(e)}`);
+		} finally {
+			answering = false;
+		}
+	}
+
 	/** Switching is under way (the switch waits for it) */
 	let switching = $state(false);
 
@@ -68,7 +89,54 @@
 	<span class="text" aria-live="polite">{shown.text}</span>
 </label>
 
+{#if asked && hidden !== asked.code}
+	<Modal title="Sync with {asked.peerName}?" compact onclose={() => (hidden = asked.code)}>
+		<div class="ask">
+			<p>{asked.kind === 'phone' ? 'The phone' : 'The PC'} {asked.peerName} wants to sync {desktop!.names.appName} with this PC. Accept only if it shows this code:</p>
+			<p class="code" aria-label="Code">{asked.code}</p>
+			{#if asked.replaces}
+				<p class="warning">A phone is paired under this one’s id ({asked.replaces}): accepting replaces that pairing. Check the code carefully.</p>
+			{:else if asked.sameName}
+				<p class="warning">You have another device named {asked.peerName}: this may not be it. Check the code carefully.</p>
+			{/if}
+			<div class="buttons">
+				<button type="button" class="primary" disabled={answering} onclick={() => void answer(true)}>Accept</button>
+				<button type="button" disabled={answering} onclick={() => void answer(false)}>Refuse</button>
+			</div>
+		</div>
+	</Modal>
+{:else if asking && hidden !== asking.code}
+	<Modal title="Asking {asking.peerName}" compact onclose={() => (hidden = asking.code)}>
+		<div class="ask">
+			<p>{asking.peerName} doesn’t know this device yet. Accept there if it shows this code:</p>
+			<p class="code" aria-label="Code">{asking.code}</p>
+			<div class="buttons"><button type="button" onclick={() => (hidden = asking.code)}>Hide</button></div>
+		</div>
+	</Modal>
+{/if}
+
 <style>
+	.ask {
+		display: grid;
+		gap: 0.75rem;
+	}
+	.ask p {
+		margin: 0;
+	}
+	.code {
+		font-size: 1.6rem;
+		letter-spacing: 0.12em;
+		font-variant-numeric: tabular-nums;
+		text-align: center;
+	}
+	.warning {
+		color: var(--warning);
+	}
+	.buttons {
+		display: flex;
+		gap: 0.5rem;
+		justify-content: flex-end;
+	}
 	.sync {
 		display: flex;
 		align-items: center;

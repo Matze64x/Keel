@@ -68,6 +68,14 @@ pub enum EndpointEvent {
     Closed { conn: u64 },
     /// A new phone was paired (it's stored already)
     Paired { phone_id: String, phone_name: String },
+    /// A phone that was handed this PC (it has its address and key, no token) asks to sync: the
+    /// user accepts (`Command::Answer`) once the phone shows the same code. Since 2026-12-11.
+    /// `same_name`: a paired phone has that name (the asking one may pose as it: compare carefully)
+    /// `replaces`: the name of a phone paired under that id (accepting gives the asking one its
+    /// pairing; its name may be made up, the stored one isn't)
+    Asked { conn: u64, phone_id: String, phone_name: String, code: String, same_name: bool, replaces: Option<String> },
+    /// That phone stopped asking, or was answered (its popup closes)
+    AskEnded { conn: u64 },
 }
 
 #[derive(Debug)]
@@ -78,7 +86,37 @@ pub enum Command {
     Pairing(Option<(String, Instant)>),
     /// Forgets a phone: closes its connections (the state was updated already)
     Forget { phone_id: String },
+    /// The user's answer to a phone asking (`EndpointEvent::Asked` with this code)
+    Answer { conn: u64, code: String, accept: bool },
     Stop,
+}
+
+/// How long the user has to answer a phone asking to sync
+const ASK_TIME: Duration = Duration::from_secs(120);
+/// The least time between two phones asking (asking needs no open dialog)
+const ASK_INTERVAL: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(30) };
+/// An address whose asking was refused, or that gave up asking, isn't heard again for this long
+const ASK_COOLDOWN: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(300) };
+
+/// The code a phone asking to sync and the PC both show: from both ids, the PC's key and two
+/// numbers, each committed to before the other is known (as the PCs' pairing code)
+pub fn ask_code(channel_label: &str, phone_id: &str, pc: (&str, &str), phone_nonce: &str, pc_nonce: &str) -> String {
+    let (pc_id, pc_fingerprint) = pc;
+    let hash = sha256_hex(&format!("{channel_label}-ask-v1|{phone_id}|{pc_id}|{pc_fingerprint}|{phone_nonce}|{pc_nonce}"));
+    let n = u32::from_str_radix(&hash[..8], 16).expect("hex") % 1_000_000;
+    format!("{:03} {:03}", n / 1000, n % 1000)
+}
+
+fn is_nonce(nonce: &str) -> bool {
+    nonce.len() == 64 && nonce.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+/// A phone asking to sync, in its session
+enum Asking {
+    /// This PC committed to its number; the phone's comes next
+    Committed { phone_id: String, name: String, nonce: String },
+    /// Both showed the code (at `at`); the user decides
+    Shown { phone_id: String, name: String, code: String, at: Instant },
 }
 
 /// Saves the sync state (after a phone was paired or renamed)
@@ -93,6 +131,9 @@ pub struct EndpointConfig {
     /// Read when a phone connects (the name can change)
     pub state: Arc<Mutex<SyncState>>,
     pub save: SaveState,
+    /// A phone may ask to sync here (the app's window answers it); false where nobody would answer
+    /// (Keel's desktop app standing in for a closed app)
+    pub answers_asks: bool,
 }
 
 /// Only devices on the local network: private, link-local and loopback addresses
@@ -132,13 +173,20 @@ pub fn stun_usernames(packet: &[u8]) -> Option<(String, String)> {
 enum Hello {
     Pair { secret: String, id: String, name: String },
     Auth { id: String, token: String, name: String },
+    /// A phone that has this PC's address and key but no token asks to sync (since 2026-12-11)
+    Ask { id: String, name: String },
 }
 
 #[derive(Serialize)]
 #[serde(tag = "t", rename_all = "lowercase")]
 enum Reply<'a> {
     Ok { id: &'a str, name: &'a str, #[serde(skip_serializing_if = "Option::is_none")] token: Option<String> },
-    Denied { reason: &'a str },
+    /// `refusal`: why, for a phone that asked ("refused" by the user, "removed" earlier, "busy")
+    Denied { reason: &'a str, #[serde(skip_serializing_if = "Option::is_none")] refusal: Option<&'a str> },
+    /// To a phone asking: this PC's number, committed to (its hash)
+    Ask { id: &'a str, name: &'a str, commit: String },
+    /// Then the number itself, once the phone sent its own
+    Reveal { nonce: String },
 }
 
 fn valid_phone_id(id: &str) -> bool {
@@ -168,6 +216,8 @@ struct Session {
     why: Option<&'static str>,
     /// Where the phone's first packet came from (for the log)
     source: SocketAddr,
+    /// It asks to sync (not authenticated yet)
+    asking: Option<Asking>,
 }
 
 impl Session {
@@ -192,12 +242,16 @@ pub struct Endpoint {
     /// Per address: how its last connection that didn't get through ended (logged only when it
     /// changes: a refused phone tries again every 10 s); forgotten once one gets through
     failed: HashMap<IpAddr, String>,
+    /// Addresses that asked and were refused, or gave up: not heard again until then
+    ask_cooldown: HashMap<IpAddr, Instant>,
+    /// When a phone last asked
+    last_ask: Option<Instant>,
 }
 
 impl Endpoint {
     pub fn new(socket: UdpSocket, config: EndpointConfig, events: Box<dyn Fn(EndpointEvent) + Send>) -> std::io::Result<Self> {
         let local = socket.local_addr()?;
-        Ok(Endpoint { socket, local, config, sessions: Vec::new(), ended: VecDeque::new(), pairing: None, events, failed: HashMap::new() })
+        Ok(Endpoint { socket, local, config, sessions: Vec::new(), ended: VecDeque::new(), pairing: None, events, failed: HashMap::new(), ask_cooldown: HashMap::new(), last_ask: None })
     }
 
     /// Serves until `Command::Stop` or the command channel closes.
@@ -220,8 +274,11 @@ impl Endpoint {
                 if s.next_timeout <= now {
                     let _ = s.rtc.handle_input(Input::Timeout(now));
                 }
-                if s.phone.is_none() && now.duration_since(s.started) > AUTH_TIMEOUT {
-                    s.end("the phone didn't prove who it is in time");
+                match &s.asking {
+                    Some(Asking::Shown { at, .. }) if s.phone.is_none() && now.duration_since(*at) > ASK_TIME => s.end("the phone's asking wasn't answered in time"),
+                    Some(Asking::Shown { .. }) => {}
+                    _ if s.phone.is_none() && now.duration_since(s.started) > AUTH_TIMEOUT => s.end("the phone didn't prove who it is in time"),
+                    _ => {}
                 }
                 if s.close_at.is_some_and(|t| t <= now) {
                     s.end("refused");
@@ -268,6 +325,7 @@ impl Endpoint {
                 }
                 self.reap();
             }
+            Command::Answer { conn, code, accept } => self.answer(conn, &code, accept),
             Command::Stop => unreachable!("handled in run"),
         }
     }
@@ -352,6 +410,7 @@ impl Endpoint {
             dead: false,
             why: None,
             source,
+            asking: None,
         });
         self.sessions.len() - 1
     }
@@ -430,6 +489,8 @@ impl Endpoint {
         };
         if s.phone.is_some() {
             (self.events)(EndpointEvent::Message { conn: s.conn, text: message });
+        } else if s.asking.is_some() {
+            self.asking(i, &message);
         } else {
             self.hello(i, &message);
         }
@@ -442,9 +503,13 @@ impl Endpoint {
 
     /// Refuses the phone with `reason` (shown there); `why` is for the log
     fn deny(&mut self, i: usize, reason: &str, why: String) {
+        self.refuse(i, reason, None, why);
+    }
+
+    fn refuse(&mut self, i: usize, reason: &str, refusal: Option<&str>, why: String) {
         let s = &self.sessions[i];
         log_failure(&mut self.failed, s.source.ip(), format!("phone connection {} from {}: {why}: refused", s.conn, s.source), &why);
-        self.reply(i, &Reply::Denied { reason });
+        self.reply(i, &Reply::Denied { reason, refusal });
         self.sessions[i].close_at = Some(Instant::now() + LINGER);
     }
 
@@ -484,6 +549,42 @@ impl Endpoint {
                 (self.events)(EndpointEvent::Paired { phone_id: id.clone(), phone_name: name.clone() });
                 (id, name, Some(token))
             }
+            Hello::Ask { id, name } => {
+                let name = clean_name(&name);
+                if !valid_phone_id(&id) {
+                    drop(state);
+                    return self.deny(i, "Unexpected first message.", "a phone asked with an invalid id".into());
+                }
+                if !self.config.answers_asks {
+                    drop(state);
+                    return self.refuse(i, "Open the app on this PC to accept this device.", Some("busy"), format!("{name} ({id}) asks to sync (nobody here to answer)"));
+                }
+                if state.was_removed(&id) {
+                    drop(state);
+                    return self.refuse(i, "This PC removed this phone.", Some("removed"), format!("{name} ({id}) asks to sync (removed here)"));
+                }
+                let source = self.sessions[i].source.ip();
+                if self.ask_cooldown.get(&source).is_some_and(|until| Instant::now() < *until) {
+                    drop(state);
+                    return self.refuse(i, "This PC isn't taking requests from this device right now. Try again later.", Some("busy"), format!("{name} ({id}) asks to sync (refused or gave up a moment ago)"));
+                }
+                // (one at a time, and not right after another: a second one waits)
+                let too_soon = self.last_ask.is_some_and(|at| at.elapsed() < ASK_INTERVAL);
+                if too_soon || self.sessions.iter().enumerate().any(|(j, o)| j != i && !o.dead && o.asking.is_some()) {
+                    drop(state);
+                    return self.refuse(i, "Another device is asking this PC. Try again in a moment.", Some("busy"), format!("{name} ({id}) asks to sync (another one asks already)"));
+                }
+                let pc_name = state.name.clone();
+                drop(state);
+                let nonce = random_hex(32);
+                let device_id = self.config.device_id.clone();
+                self.reply(i, &Reply::Ask { id: &device_id, name: &pc_name, commit: sha256_hex(&nonce) });
+                self.last_ask = Some(Instant::now());
+                let s = &mut self.sessions[i];
+                log::info!("phone connection {} from {}: {name} ({id}) asks to sync", s.conn, s.source);
+                s.asking = Some(Asking::Committed { phone_id: id, name, nonce });
+                return;
+            }
             Hello::Auth { id, token, name } => {
                 let known = state.phone(&id).is_some_and(|p| constant_time_eq(&sha256_hex(&token), &p.token_hash));
                 if !known {
@@ -507,6 +608,11 @@ impl Endpoint {
         };
         let pc_name = state.name.clone();
         drop(state);
+        self.authenticated(i, phone_id, phone_name, pc_name, token);
+    }
+
+    /// The phone proved who it is (or was accepted): messages flow from now on
+    fn authenticated(&mut self, i: usize, phone_id: String, phone_name: String, pc_name: String, token: Option<String>) {
         // one connection per phone: an older one is replaced
         for (j, other) in self.sessions.iter_mut().enumerate() {
             if j != i && other.phone.as_deref() == Some(&phone_id) {
@@ -524,11 +630,67 @@ impl Endpoint {
         (self.events)(EndpointEvent::Connected { conn: s.conn, phone_id, phone_name });
     }
 
+    /// A message from a phone asking to sync: its number, after this PC committed to its own
+    fn asking(&mut self, i: usize, message: &str) {
+        let s = &mut self.sessions[i];
+        // (nothing more is expected once the code is shown, until the user answered)
+        if !matches!(s.asking, Some(Asking::Committed { .. })) {
+            return;
+        }
+        let Some(Asking::Committed { phone_id, name, nonce }) = s.asking.take() else { return };
+        let theirs: Option<String> = serde_json::from_str::<serde_json::Value>(message).ok().filter(|m| m["t"] == "nonce").and_then(|m| m["nonce"].as_str().map(str::to_string));
+        let Some(their_nonce) = theirs.filter(|n| is_nonce(n)) else {
+            self.ask_cooldown.insert(s.source.ip(), Instant::now() + ASK_COOLDOWN);
+            return self.deny(i, "Unexpected message.", format!("{name} ({phone_id}) asked strangely"));
+        };
+        let fingerprint = super::fingerprint_hex(&self.config.cert);
+        let code = ask_code(self.config.channel_label, &phone_id, (&self.config.device_id, &fingerprint), &their_nonce, &nonce);
+        self.reply(i, &Reply::Reveal { nonce });
+        let (same_name, replaces) = {
+            let state = self.config.state.lock().unwrap();
+            let replaces = state.phone(&phone_id).map(|p| p.name.clone());
+            (replaces.is_some() || state.phones.iter().any(|p| p.name.eq_ignore_ascii_case(&name)), replaces)
+        };
+        let s = &mut self.sessions[i];
+        s.asking = Some(Asking::Shown { phone_id: phone_id.clone(), name: name.clone(), code: code.clone(), at: Instant::now() });
+        (self.events)(EndpointEvent::Asked { conn: s.conn, phone_id, phone_name: name, code, same_name, replaces });
+    }
+
+    /// The user's answer to a phone asking: accepted (it gets a token, as if it had paired here) or refused
+    fn answer(&mut self, conn: u64, code: &str, accept: bool) {
+        let Some(i) = self.sessions.iter().position(|s| s.conn == conn && !s.dead && matches!(&s.asking, Some(Asking::Shown { code: c, .. }) if c == code)) else {
+            return;
+        };
+        let Some(Asking::Shown { phone_id, name, .. }) = self.sessions[i].asking.take() else { return };
+        (self.events)(EndpointEvent::AskEnded { conn });
+        if !accept {
+            self.ask_cooldown.insert(self.sessions[i].source.ip(), Instant::now() + ASK_COOLDOWN);
+            return self.refuse(i, "This PC refused to sync with this phone.", Some("refused"), format!("{name} ({phone_id}) asked to sync"));
+        }
+        let state = Arc::clone(&self.config.state);
+        let mut state = state.lock().unwrap();
+        let token = random_hex(32);
+        let paired_at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let mut next = state.clone();
+        next.pair_phone(Phone { id: phone_id.clone(), name: name.clone(), token_hash: sha256_hex(&token), paired_at });
+        if let Err(e) = (self.config.save)(&next) {
+            log::warn!("saving an accepted phone failed: {e}");
+            drop(state);
+            return self.deny(i, "The PC couldn't save it. Try again.", format!("{name} ({phone_id}) was accepted (saving failed)"));
+        }
+        *state = next;
+        let pc_name = state.name.clone();
+        drop(state);
+        (self.events)(EndpointEvent::Paired { phone_id: phone_id.clone(), phone_name: name.clone() });
+        self.authenticated(i, phone_id, name, pc_name, Some(token));
+    }
+
     /// Removes finished sessions, telling the window about authenticated ones.
     fn reap(&mut self) {
         let events = &self.events;
         let ended = &mut self.ended;
         let failed = &mut self.failed;
+        let cooldown = &mut self.ask_cooldown;
         let now = Instant::now();
         self.sessions.retain_mut(|s| {
             if !s.dead {
@@ -546,6 +708,13 @@ impl Endpoint {
             ended.push_back((std::mem::take(&mut s.remote_ufrag), now));
             if s.phone.is_some() {
                 events(EndpointEvent::Closed { conn: s.conn });
+            }
+            if s.asking.is_some() {
+                // (it gave up asking: not heard again for a while)
+                cooldown.insert(s.source.ip(), now + ASK_COOLDOWN);
+                if matches!(s.asking, Some(Asking::Shown { .. })) {
+                    events(EndpointEvent::AskEnded { conn: s.conn });
+                }
             }
             false
         });
@@ -638,7 +807,7 @@ mod tests {
             probe.direct_api().local_dtls_fingerprint().clone()
         };
         let (event_tx, events) = mpsc::channel();
-        let config = EndpointConfig { channel_label: "discipline", cert, ice: ice.clone(), device_id: "00000000000000aa".into(), state: Arc::clone(&state), save: Box::new(|_| Ok(())) };
+        let config = EndpointConfig { channel_label: "discipline", cert, ice: ice.clone(), device_id: "00000000000000aa".into(), state: Arc::clone(&state), save: Box::new(|_| Ok(())), answers_asks: true };
         let endpoint = Endpoint::new(socket, config, Box::new(move |e| { let _ = event_tx.send(e); })).unwrap();
         let (commands, receiver) = mpsc::channel();
         std::thread::spawn(move || endpoint.run(receiver));
@@ -738,6 +907,67 @@ mod tests {
         serde_json::from_str(&phone.inbox.remove(0)).unwrap()
     }
 
+    /// A phone handed this PC asks: the code exchange, then the user's answer (`accept`)
+    fn ask(server: &Server, phone: &mut Phone, accept: Option<bool>) -> serde_json::Value {
+        phone.send(r#"{"t":"ask","id":"0123456789abcdef","name":"Handed phone"}"#);
+        let asked = reply(phone);
+        assert_eq!(asked["t"], "ask");
+        assert_eq!(asked["id"], "00000000000000aa");
+        let commit = asked["commit"].as_str().unwrap().to_string();
+        let nonce = "ab".repeat(32);
+        phone.send(&format!(r#"{{"t":"nonce","nonce":"{nonce}"}}"#));
+        let reveal = reply(phone);
+        assert_eq!(reveal["t"], "reveal");
+        let theirs = reveal["nonce"].as_str().unwrap();
+        // the PC's number is the one it committed to before it knew the phone's
+        assert_eq!(sha256_hex(theirs), commit);
+        let fingerprint: String = server.fingerprint.bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let code = ask_code("discipline", "0123456789abcdef", ("00000000000000aa", &fingerprint), &nonce, theirs);
+        let Some(EndpointEvent::Asked { conn, phone_id, code: shown, same_name, replaces, .. }) = next_event(server, phone, 5) else { panic!("not asked") };
+        assert!(!same_name);
+        assert_eq!(replaces, None);
+        assert_eq!((phone_id.as_str(), shown.as_str()), ("0123456789abcdef", code.as_str()));
+        let Some(accept) = accept else { return serde_json::Value::Null };
+        // (more from the phone meanwhile changes nothing: the user's answer still counts)
+        phone.send(r#"{"t":"nonce","nonce":"junk"}"#);
+        // (another code is the wrong one: nothing happens)
+        server.commands.send(Command::Answer { conn, code: "000 000".into(), accept: true }).unwrap();
+        server.commands.send(Command::Answer { conn, code, accept }).unwrap();
+        reply(phone)
+    }
+
+    #[test]
+    fn a_phone_handed_this_pc_asks_and_is_accepted_with_a_token() {
+        let Some(server) = server() else { return eprintln!("no local network address: skipped") };
+        let mut phone = Phone::connect(&server, server.fingerprint.clone());
+        let ok = ask(&server, &mut phone, Some(true));
+        assert_eq!(ok["t"], "ok");
+        let token = ok["token"].as_str().unwrap().to_string();
+        // the popup closes, the phone is stored and connected
+        let events: Vec<EndpointEvent> = (0..3).filter_map(|_| next_event(&server, &mut phone, 5)).collect();
+        assert!(matches!(events[0], EndpointEvent::AskEnded { .. }), "{events:?}");
+        assert_eq!(events[1], EndpointEvent::Paired { phone_id: "0123456789abcdef".into(), phone_name: "Handed phone".into() });
+        assert!(matches!(&events[2], EndpointEvent::Connected { phone_id, .. } if phone_id == "0123456789abcdef"), "{events:?}");
+        assert_eq!(server.state.lock().unwrap().phone("0123456789abcdef").unwrap().token_hash, sha256_hex(&token));
+    }
+
+    #[test]
+    fn a_refused_phone_is_told_and_one_removed_here_is_refused_without_asking() {
+        let Some(server) = server() else { return eprintln!("no local network address: skipped") };
+        let mut phone = Phone::connect(&server, server.fingerprint.clone());
+        let denied = ask(&server, &mut phone, Some(false));
+        assert_eq!((denied["t"].as_str(), denied["refusal"].as_str()), (Some("denied"), Some("refused")));
+        assert!(server.state.lock().unwrap().phone("0123456789abcdef").is_none());
+
+        server.state.lock().unwrap().removed.push("0123456789abcdef".into());
+        // (refused: that address isn't heard for a moment)
+        std::thread::sleep(ASK_COOLDOWN + Duration::from_millis(200));
+        let mut again = Phone::connect(&server, server.fingerprint.clone());
+        again.send(r#"{"t":"ask","id":"0123456789abcdef","name":"Handed phone"}"#);
+        let denied = reply(&mut again);
+        assert_eq!(denied["refusal"], "removed");
+    }
+
     #[test]
     fn pairs_exchanges_large_messages_and_reconnects_with_the_token() {
         crate::desktop::log_buffer::capture();
@@ -835,7 +1065,7 @@ mod tests {
             "iceUfrag": "pcufrag1", "icePass": "pcpassword-0123456789ab", "port": 0, "tcpPort": 0, "phones": []
         })).unwrap()));
         let ice = IceCreds { ufrag: "pcufrag1".into(), pass: "pcpassword-0123456789ab".into() };
-        let config = EndpointConfig { channel_label: "discipline", cert, ice, device_id: "00000000000000aa".into(), state, save: Box::new(|_| Ok(())) };
+        let config = EndpointConfig { channel_label: "discipline", cert, ice, device_id: "00000000000000aa".into(), state, save: Box::new(|_| Ok(())), answers_asks: true };
         let mut endpoint = Endpoint::new(UdpSocket::bind("127.0.0.1:0").unwrap(), config, Box::new(|_| {})).unwrap();
         let now = Instant::now();
         // unauthenticated connections are capped

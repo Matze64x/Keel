@@ -9,6 +9,7 @@
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { addNote, EMPTY, FORMAT_VERSION, mergeNotes, parseNotes, serializeNotes, summarizeNotes, totalNoteChanges, type NoteChanges, type NotesData } from '../../demo/src/notes';
+import { createHash } from 'node:crypto';
 import type { StoredBase, SyncFormat, SyncMessage } from 'keel/sync/core';
 import { runnerImport } from 'vite';
 
@@ -42,6 +43,8 @@ class Pc {
 	errors: string[] = [];
 	/** Answer as Keel does with this message (instead of syncing) */
 	keel: Record<string, unknown> | null = null;
+	/** Plays a PC that's asked (every message of every connection goes here instead) */
+	asks: ((conn: number, message: Record<string, unknown>) => void) | null = null;
 	#out: Promise<unknown> = Promise.resolve();
 
 	constructor(readonly page: Page) {}
@@ -113,6 +116,11 @@ class Pc {
 		);
 	}
 
+	/** Sends this connection a message (a test playing the PC's side by hand) */
+	sendTo(conn: number, message: unknown) {
+		this.#send(conn, JSON.stringify(message));
+	}
+
 	#send(conn: number, text: string) {
 		for (const frame of splitFrames(text)) this.#out = this.#out.then(() => this.page.evaluate(([conn, frame]) => (window as never as { __pcDeliver: (c: number, f: string) => void }).__pcDeliver(conn, frame), [conn, frame] as const)).catch(() => undefined);
 	}
@@ -126,6 +134,8 @@ class Pc {
 		if (c.session) return c.session.receive(JSON.parse(message) as SyncMessage);
 		// (Keel answered this connection: the phone's later messages are only recorded)
 		if (c.messages.length > 1 && this.keel) return;
+		// (asking: the test plays the PC's side)
+		if (this.asks) return this.asks(conn, JSON.parse(message) as Record<string, unknown>);
 		const first = JSON.parse(message) as { t: string; id: string; name: string };
 		const reply = this.reply(first);
 		this.#send(conn, JSON.stringify(reply));
@@ -505,3 +515,72 @@ test('Keel renames the phone and its data set and sets its Updates choice while 
 	await expect(settings.getByLabel('Data set')).toHaveValue('Home');
 });
 
+
+/** The phone pairs with Desk, then Keel hands it Laptop (without a token: the phone has to ask) */
+async function handedLaptop(page: Page, pc: Pc) {
+	await pc.install();
+	await open(page);
+	await page.getByRole('switch', { name: 'Sync' }).check();
+	const dialog = await typeCode(page, CODE);
+	await expect(own(dialog.getByRole('status'))).toHaveText('Paired with Desk.');
+	await dialog.getByRole('button', { name: 'Done' }).click();
+	await expect(syncState(page)).toHaveText('1 connected');
+	const { token: _, ...laptop } = { pcId: '00000000000000bb', name: 'Laptop', ip: '192.168.1.21', port: 47680, ufrag: 'lapufrag', pass: 'lappassword0123456789abc', fingerprint: '0d'.repeat(32), token: '' };
+	pc.keel = { type: 'keel', v: 1, from: 'Desk', add: [laptop], remove: [] };
+	await page.evaluate(() => (window as never as { __pcDrop: (c: number) => void }).__pcDrop(1));
+	await expect.poll(() => [...pc.connections.values()].at(-1)?.messages.some((m) => m.startsWith('{"type":"keel-done"'))).toBe(true);
+	pc.keel = null;
+	return laptop;
+}
+
+/** A PC that's asked: Desk refuses the old token (as if the phone were removed there), Laptop plays the asking */
+function asked(pc: Pc, nonce: string) {
+	const seen: { conn: number; phoneNonce?: string } = { conn: 0 };
+	pc.asks = (conn, m) => {
+		if (m['t'] === 'auth') return pc.sendTo(conn, { t: 'denied', reason: 'This phone isn’t paired with this PC (any more). Pair it again.' });
+		if (m['t'] === 'ask') {
+			seen.conn = conn;
+			return pc.sendTo(conn, { t: 'ask', id: '00000000000000bb', name: 'Laptop', commit: createHash('sha256').update(nonce).digest('hex') });
+		}
+		if (m['t'] === 'nonce') {
+			seen.phoneNonce = m['nonce'] as string;
+			pc.sendTo(conn, { t: 'reveal', nonce });
+		}
+	};
+	return seen;
+}
+
+test('a phone handed a PC without a token asks it with a code; accepted, it keeps the token it got', async ({ page }) => {
+	const pc = new Pc(page);
+	await handedLaptop(page, pc);
+	const nonce = 'cd'.repeat(32);
+	const seen = asked(pc, nonce);
+	await page.evaluate(() => (window as never as { __pcDrop: (c: number) => void }).__pcDrop(2));
+	const popup = page.getByRole('dialog', { name: 'Asking Laptop' });
+	// (after Keel's connection the phone pauses 5 s before connecting again)
+	await expect(popup).toBeVisible({ timeout: 20_000 });
+	// the code both show: from the ids, the PC's key and both numbers
+	const phoneId = (JSON.parse([...pc.connections.get(seen.conn)!.messages][0]!) as { id: string }).id;
+	const hash = createHash('sha256').update(`keel-demo-ask-v1|${phoneId}|00000000000000bb|${'0d'.repeat(32)}|${seen.phoneNonce}|${nonce}`).digest('hex');
+	const n = parseInt(hash.slice(0, 8), 16) % 1_000_000;
+	await expect(popup.getByLabel('Code')).toHaveText(`${String(Math.floor(n / 1000)).padStart(3, '0')} ${String(n % 1000).padStart(3, '0')}`);
+	pc.sendTo(seen.conn, { t: 'ok', id: '00000000000000bb', name: 'Laptop', token: 'ef'.repeat(32) });
+	await expect(popup).toBeHidden();
+	await expect.poll(async () => ((await stored(page)) as { pairings: { pcId: string; token?: string }[] }).pairings.find((p) => p.pcId === '00000000000000bb')?.token).toBe('ef'.repeat(32));
+});
+
+test('a refused phone remembers it and asks again only after “Ask again”', async ({ page }) => {
+	const pc = new Pc(page);
+	await handedLaptop(page, pc);
+	const seen = asked(pc, 'cd'.repeat(32));
+	await page.evaluate(() => (window as never as { __pcDrop: (c: number) => void }).__pcDrop(2));
+	await expect(page.getByRole('dialog', { name: 'Asking Laptop' })).toBeVisible({ timeout: 20_000 });
+	pc.sendTo(seen.conn, { t: 'denied', reason: 'This PC refused to sync with this phone.', refusal: 'refused' });
+	await expect(page.getByRole('dialog', { name: 'Asking Laptop' })).toBeHidden();
+	await expect.poll(async () => ((await stored(page)) as { pairings: { pcId: string; refused?: boolean }[] }).pairings.find((p) => p.pcId === '00000000000000bb')?.refused).toBe(true);
+	const settings = await openSettings(page);
+	await expect(settings).toContainText('Refused this device');
+	const asksBefore = [...pc.connections.values()].filter((c) => c.messages[0]?.startsWith('{"t":"ask"')).length;
+	await settings.getByRole('button', { name: 'Ask again' }).click();
+	await expect.poll(() => [...pc.connections.values()].filter((c) => c.messages[0]?.startsWith('{"t":"ask"')).length, { timeout: 20_000 }).toBeGreaterThan(asksBefore);
+});

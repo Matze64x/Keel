@@ -10,7 +10,7 @@ import { errorMessage } from '../ui/errors';
 import { SyncManager } from './manager.svelte';
 import { checkNames, type SyncNames, type SyncOptions } from './options';
 import { isPcAddress, type PairingCode, type PcAddress } from './pairing-code';
-import { authMessage, connectToPc, LinkError, pairMessage, type PcLink } from './phone-link';
+import { askMessage, authMessage, connectToPc, LinkError, pairMessage, RefusedError, type PcLink } from './phone-link';
 import type { DeviceInfo } from './protocol';
 import type { Dataset } from './types';
 
@@ -18,11 +18,19 @@ export interface Pairing extends PcAddress {
 	readonly pcId: string;
 	/** The PC's name, as it said last */
 	readonly name: string;
-	/** Proves this device to the PC */
-	readonly token: string;
+	/**
+	 * Proves this device to the PC. Missing: this device was handed the PC (by Keel's desktop app)
+	 * and asks it to sync first; the PC's user accepts, and it gets its token then (since 2026-12-11).
+	 */
+	readonly token?: string;
 	/** ms since 1970 */
 	readonly pairedAt: number;
+	/** The PC refused this device when it asked: not asked again until "Ask again" */
+	readonly refused?: boolean;
 }
+
+/** After the PC's user didn't answer, it's asked again only after this long */
+const ASK_AGAIN_MS = 6 * 60_000;
 
 /** What's stored under the app's `storageKey` (on users' devices: never change it) */
 export interface StoredSync {
@@ -76,6 +84,10 @@ export class PhoneSync<D extends object, S> {
 	/** Networking is on (off at every start: this device connects to nothing until then) */
 	enabled = $state(false);
 	/** What Keel (the desktop app managing the user's devices) changed last, for the Devices screen */
+	/** Asking a PC to sync: the code it shows too (the sync switch shows it) */
+	asking = $state.raw<{ readonly pcId: string; readonly pcName: string; readonly code: string } | null>(null);
+	/** When each PC last didn't answer this device's asking */
+	readonly #unanswered = new Map<string, number>();
 	fromKeel = $state.raw<{ readonly from: string; readonly added: readonly string[]; readonly removed: readonly string[] } | null>(null);
 	#link: PcLink | null = null;
 	#running = false;
@@ -262,6 +274,8 @@ export class PhoneSync<D extends object, S> {
 		this.status = 'connecting';
 		for (const pairing of this.pairings) {
 			if (!this.#running || !this.enabled || this.#link) return;
+			// (refused: not again until "Ask again"; not answered: not again for a while)
+			if (pairing.refused || (!pairing.token && Date.now() - (this.#unanswered.get(pairing.pcId) ?? -Infinity) < ASK_AGAIN_MS)) continue;
 			let link: PcLink | null = null;
 			const started = Date.now();
 			const failed = this.#failures.get(pairing.pcId);
@@ -271,8 +285,27 @@ export class PhoneSync<D extends object, S> {
 				this.#attemptLogged = true;
 			}
 			try {
-				link = await connectToPc(pairing, authMessage(this.device!.id, pairing.token, this.device!.name), this.names, this.#attempts.signal);
+				const asks = !pairing.token;
+				const first = pairing.token ? authMessage(this.device!.id, pairing.token, this.device!.name) : askMessage(this.device!.id, this.device!.name);
+				const onCode = (code: string) => {
+					log.info('sync', `Asking ${describePc(pairing)} to sync`);
+					this.asking = { pcId: pairing.pcId, pcName: pairing.name, code };
+				};
+				try {
+					link = await connectToPc(pairing, first, this.names, this.#attempts.signal, asks ? { pcId: pairing.pcId, onCode } : undefined);
+				} finally {
+					// (no answer, or it can't answer: not asked again for a while)
+					if (asks && !link) this.#unanswered.set(pairing.pcId, Date.now());
+					if (this.asking?.pcId === pairing.pcId) this.asking = null;
+				}
 				if (link.reply.id !== pairing.pcId) throw new LinkError('A different PC answered.');
+				if (asks) {
+					const token = link.reply.token;
+					if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) throw new LinkError('The PC answered strangely.');
+					await this.#update(pairing.pcId, { token });
+					this.#unanswered.delete(pairing.pcId);
+					log.info('sync', `${describePc(pairing)} accepted this device`);
+				}
 				// (not again while each connection ends before it synced, as the last one did)
 				if (!failed?.startsWith('unsynced:')) log.info('sync', `Connected to ${describePc(pairing)} in ${Date.now() - started} ms`);
 				// (stopped, or paired meanwhile)
@@ -282,6 +315,12 @@ export class PhoneSync<D extends object, S> {
 				return;
 			} catch (e) {
 				link?.close();
+				if (e instanceof RefusedError) {
+					await this.#update(pairing.pcId, { refused: true });
+					this.problem = e.refusal === 'removed' ? `${pairing.name} removed this device.` : `${pairing.name} refused to sync with this device.`;
+					log.info('sync', `${describePc(pairing)} ${e.refusal === 'removed' ? 'removed this device earlier' : 'refused this device'}: not asked again until "Ask again"`);
+					continue;
+				}
 				if (!this.enabled) {
 					log.info('sync', `Stopped connecting to ${describePc(pairing)} (sync turned off)`);
 					return;
@@ -368,11 +407,18 @@ export class PhoneSync<D extends object, S> {
 			// (checked as a scanned code is: the address goes into the connection's handshake; never the
 			// PC this connection is with, `pcId`)
 			const add = (Array.isArray(m.add) ? m.add : []).filter(
-				(p: Partial<Pairing>) => hex(p.pcId, 16) && p.pcId !== pcId && hex(p.token, 64) && typeof p.name === 'string' && isPcAddress(p),
+				// (no token: this device asks that PC first)
+				(p: Partial<Pairing>) => hex(p.pcId, 16) && p.pcId !== pcId && (p.token === undefined || p.token === null || hex(p.token, 64)) && typeof p.name === 'string' && isPcAddress(p),
 			) as Pairing[];
 			const remove = (Array.isArray(m.remove) ? m.remove : []).filter((id): id is string => typeof id === 'string' && id !== pcId && this.pairings.some((p) => p.pcId === id));
 			const from = typeof m.from === 'string' ? m.from.slice(0, 64) : 'a PC';
-			const added = add.map((p) => ({ pcId: p.pcId, name: p.name.slice(0, 64), ip: p.ip, port: p.port, ufrag: p.ufrag, pass: p.pass, fingerprint: p.fingerprint, token: p.token, pairedAt: Date.now() }));
+			const added = add.map((p) => ({ pcId: p.pcId, name: p.name.slice(0, 64), ip: p.ip, port: p.port, ufrag: p.ufrag, pass: p.pass, fingerprint: p.fingerprint, ...(p.token ? { token: p.token } : {}), pairedAt: Date.now() }));
+			// (a PC this device has already, with the same key: its token stays)
+			const kept = added.map((p) => {
+				const old = this.pairings.find((o) => o.pcId === p.pcId);
+				return !p.token && old?.token && old.fingerprint === p.fingerprint ? { ...p, token: old.token } : p;
+			});
+			added.splice(0, added.length, ...kept);
 			const gone = new Set([...remove, ...added.map((p) => p.pcId)]);
 			this.pairings = [...this.pairings.filter((p) => !gone.has(p.pcId)), ...added];
 			await this.#save();
@@ -469,6 +515,15 @@ export class PhoneSync<D extends object, S> {
 		if (this.connectedTo === pcId) this.#link?.close();
 		this.manager.forgetDevice(pcId);
 		await this.#options.workspace.forgetPeer(pcId);
+	}
+
+	/** Asks a PC that refused this device again (the user said so) */
+	async askAgain(pcId: string): Promise<void> {
+		this.#mayChange();
+		this.#unanswered.delete(pcId);
+		this.pairings = this.pairings.map((p) => (p.pcId === pcId ? (({ refused: _, ...rest }) => rest)(p) : p));
+		await this.#save();
+		this.#wake?.();
 	}
 
 	async rename(name: string): Promise<void> {

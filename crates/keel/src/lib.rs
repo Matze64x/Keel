@@ -78,6 +78,9 @@ macro_rules! __sync_commands {
                 $crate::sync::sync_pc_pair_cancel,
                 $crate::sync::sync_pc_pairing_allowed,
                 $crate::sync::sync_forget_pc,
+                $crate::sync::sync_pc_answer,
+                $crate::sync::sync_pc_ask_again,
+                $crate::sync::sync_phone_answer,
             ]
             [$($command),*]
         )
