@@ -54,7 +54,19 @@ export interface CopySeen {
 	readonly updates?: 'auto' | 'ask' | null;
 	/** (a PC's copy) its backup file (since step 5; null or missing: not known) */
 	readonly backup?: Backup | null;
+	/** (a PC's copy) how others reach it: handed to a copy that pairs with it while it's away */
+	readonly address?: PcAddressSeen | null;
 	readonly seenAt: number;
+}
+
+/** A PC copy's identity and address, as its app's pairing code holds it (no secrets) */
+export interface PcAddressSeen {
+	readonly ip: string;
+	readonly tcpPort: number;
+	readonly udpPort: number;
+	readonly ufrag: string;
+	readonly pass: string;
+	readonly fingerprint: string;
 }
 
 export interface Backup {
@@ -96,6 +108,7 @@ const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
 const paired = (v: unknown) => Array.isArray(v) && v.every((p) => isObject(p) && str(p.id) && str(p.name));
 const optional = (v: unknown, valid: (v: unknown) => boolean) => v === undefined || v === null || valid(v);
 const backup = (v: unknown) => isObject(v) && (v.path === null || str(v.path, 100_000)) && (v.writtenAt === null || num(v.writtenAt));
+const address = (v: unknown) => isObject(v) && str(v.ip, 64) && num(v.tcpPort) && num(v.udpPort) && str(v.ufrag, 64) && str(v.pass, 128) && typeof v.fingerprint === 'string' && /^[0-9a-f]{64}$/.test(v.fingerprint);
 const dataset = (v: unknown) => v === null || (isObject(v) && str(v.id) && str(v.name) && num(v.renamedAt));
 
 /** Reads stored or received data; anything malformed is left out */
@@ -105,7 +118,7 @@ export function parsed(value: unknown): StoreData {
 		v: 1,
 		devices: entries(value.devices, (d) => str(d.id) && str(d.name) && (d.kind === 'pc' || d.kind === 'phone') && num(d.at)),
 		assignments: entries(value.assignments, (a) => (a.device === null || str(a.device)) && num(a.at)),
-		seen: entries(value.seen, (c) => str(c.identifier) && str(c.copyId) && (c.kind === 'pc' || c.kind === 'phone') && str(c.name) && num(c.seenAt) && dataset(c.dataset) && paired(c.pcs) && paired(c.phones) && optional(c.updates, (u) => u === 'auto' || u === 'ask') && optional(c.backup, backup)),
+		seen: entries(value.seen, (c) => str(c.identifier) && str(c.copyId) && (c.kind === 'pc' || c.kind === 'phone') && str(c.name) && num(c.seenAt) && dataset(c.dataset) && paired(c.pcs) && paired(c.phones) && optional(c.updates, (u) => u === 'auto' || u === 'ask') && optional(c.backup, backup) && optional(c.address, address)),
 		pendingNames: entries(value.pendingNames, (p) => str(p.name) && num(p.at)),
 	};
 }

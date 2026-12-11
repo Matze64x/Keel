@@ -5,7 +5,7 @@
  * (the one that's dialed) before the side that dials, and undone there if the second fails.
  */
 import type { Dataset } from './apps';
-import type { Copy } from './model';
+import { changeableNow, type Copy } from './model';
 import { ipOf, NoAnswerError, type KeelNet, type OtherPc } from './net.svelte';
 import { newToken, sha256, type PhoneHub } from './phones.svelte';
 import type { DeviceStore, PhysicalDevice } from './store.svelte';
@@ -122,9 +122,14 @@ async function forgetSide(ctx: Context, copy: Copy, kind: 'pc' | 'phone', id: st
 	else throw new Error(copy.locked || 'It can’t be changed from here.');
 }
 
-/** Pairs a copy with a PC's copy of the same app (both must be changeable now) */
-export async function addPcPairing(ctx: Context, copy: Copy, target: Copy): Promise<void> {
+/**
+ * Pairs a copy with a PC's copy of the same app. If the PC's copy can be changed now, on both
+ * sides; otherwise it's only handed to this copy (its address and key), and the PC asks its user
+ * with a code the first time this copy reaches it. Returns a note for the user, if any.
+ */
+export async function addPcPairing(ctx: Context, copy: Copy, target: Copy): Promise<string | null> {
 	editable(copy);
+	if (!changeableNow(target)) return handOver(ctx, copy, target);
 	editable(target);
 	if (copy.kind === 'pc') {
 		const mine = asOtherPc(ctx, copy);
@@ -145,7 +150,7 @@ export async function addPcPairing(ctx: Context, copy: Copy, target: Copy): Prom
 			await undo();
 			throw e;
 		}
-		return;
+		return null;
 	}
 	if (copy.place.at !== 'phone') throw new Error(copy.locked || 'It can’t be changed from here.');
 	// a phone: the PC accepts it by a new token first, then the phone gets the PC with that token
@@ -168,6 +173,21 @@ export async function addPcPairing(ctx: Context, copy: Copy, target: Copy): Prom
 		if (!knewIt) await forgetSide(ctx, target, 'phone', copy.copyId).catch(() => undefined);
 		throw e;
 	}
+	return null;
+}
+
+/** Hands a PC that can't be changed now (its address and key, as Keel last saw them) to a copy: it asks that PC with a code */
+async function handOver(ctx: Context, copy: Copy, target: Copy): Promise<string> {
+	const a = target.address;
+	if (!a) throw new Error(`${target.name}’s address isn’t known: open Keel there once.`);
+	if (copy.kind === 'pc') {
+		await linkSide(ctx, copy, { id: target.copyId, name: target.name, fingerprint: a.fingerprint, lastAddress: `${a.ip}:${a.tcpPort}` });
+	} else if (copy.place.at === 'phone') {
+		await ctx.hub.change(copy.identifier, copy.copyId, { add: [{ pcId: target.copyId, name: target.name, ip: a.ip, port: a.udpPort, ufrag: a.ufrag, pass: a.pass, fingerprint: a.fingerprint }] });
+	} else {
+		throw new Error(copy.locked || 'It can’t be changed from here.');
+	}
+	return `${target.name} asks you to accept ${copy.name} with a code the first time they meet.`;
 }
 
 /**

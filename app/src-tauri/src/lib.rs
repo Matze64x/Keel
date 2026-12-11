@@ -318,14 +318,15 @@ fn keel_link_pc(app: AppHandle, serving: State<'_, Serving>, identifier: String,
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     change_app(&app, &serving, &identifier, |s| {
         if let Some(known) = s.pcs.iter_mut().find(|p| p.id == pc.id && p.fingerprint == pc.fingerprint) {
-            // (paired already: only a newer address)
+            // (paired already: only a newer address, and it's asked again if it refused)
+            let refused = known.refused_at.take().is_some();
             if pc.last_address.is_none() || known.last_address == pc.last_address {
-                return false;
+                return refused;
             }
             known.last_address = pc.last_address;
             return true;
         }
-        s.pair_pc(keel::sync::state::PairedPc { id: pc.id, name, fingerprint: pc.fingerprint, paired_at: now, last_address: pc.last_address });
+        s.pair_pc(keel::sync::state::PairedPc { id: pc.id, name, fingerprint: pc.fingerprint, paired_at: now, last_address: pc.last_address, refused_at: None });
         true
     })
 }
@@ -406,7 +407,8 @@ fn keel_phones_serve(app: AppHandle, serving: State<'_, Serving>, identifier: St
             EndpointEvent::Connected { conn, phone_id, phone_name } => e("connected", conn, Some(phone_id), Some(phone_name), None),
             EndpointEvent::Message { conn, text } => e("message", conn, None, None, Some(text)),
             EndpointEvent::Closed { conn } => e("closed", conn, None, None, None),
-            EndpointEvent::Paired { .. } => return,
+            // (Keel answering in the app's place doesn't accept phones that ask: they ask the app itself)
+            EndpointEvent::Paired { .. } | EndpointEvent::Asked { .. } | EndpointEvent::AskEnded { .. } => return,
         };
         let _ = emitter.emit("keel-phone", payload);
     });

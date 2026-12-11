@@ -6,7 +6,7 @@
 	import { errorMessage } from 'keel/ui';
 	import { addPcPairing, backupFileName, cantRename, cantSet, removePairing, renameDataset, renameOne, setBackup, setUpdates, type Context } from './actions';
 	import { chooseBackupFile } from './dialogs';
-	import { pairedName, pairingCandidates, seenText, type Copy, type Grid } from './model';
+	import { changeableNow, pairedName, pairingCandidates, seenText, type Copy, type Grid } from './model';
 
 	let { copy, grid, ctx, deviceName, pending, appName }: { copy: Copy; grid: Grid; ctx: Context; deviceName: string | null; pending: string | null; appName: string } = $props();
 
@@ -80,8 +80,9 @@
 		const chosen = candidates.find((c) => c.key === target);
 		if (!chosen) return;
 		void act(async () => {
-			await addPcPairing(ctx, copy, chosen);
+			const note = await addPcPairing(ctx, copy, chosen);
 			target = '';
+			return note;
 		});
 	}
 </script>
@@ -199,13 +200,13 @@
 		<select aria-label="PC to pair with" bind:value={target} disabled={locked || candidates.length === 0}>
 			<option value="">{candidates.length ? 'Choose a PC…' : 'No PC to pair with now'}</option>
 			{#each candidates as c (c.key)}
-				<option value={c.key}>{pairedName(grid, c.identifier, { id: c.copyId, name: c.name })}</option>
+				<option value={c.key}>{pairedName(grid, c.identifier, { id: c.copyId, name: c.name })}{changeableNow(c) ? '' : ' (asks there)'}</option>
 			{/each}
 		</select>
 		<button type="button" disabled={locked || !target} onclick={add}>Add a PC pairing</button>
 	</div>
 	{#if !locked && candidates.length === 0}
-		<p class="muted small">A PC can be added while its Keel is connected and the app is closed there.</p>
+		<p class="muted small">A PC can be added once Keel has seen it (open Keel there once).</p>
 	{/if}
 
 	{#if busy}<p class="muted small" role="status">Changing…</p>{/if}

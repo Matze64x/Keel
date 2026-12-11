@@ -14,7 +14,7 @@
 	import { knownApps, listApps, type InstalledApp, type KnownApp } from './apps';
 	import Grid from './Grid.svelte';
 	import { buildGrid } from './model';
-	import { KeelNet, type PeerSession } from './net.svelte';
+	import { ipOf, KeelNet, type PeerSession } from './net.svelte';
 	import OtherPcs from './OtherPcs.svelte';
 	import { PhoneHub } from './phones.svelte';
 	import { settings } from './settings.svelte';
@@ -107,7 +107,7 @@
 	});
 
 	const thisPc = $derived(net.info ? { id: net.info.deviceId, name: net.info.name } : null);
-	const grid = $derived(buildGrid({ known, thisPc, apps: apps ?? [], peers: net.peers, sessions: hub.sessions, store: store.data, connected: net.enabled }));
+	const grid = $derived(buildGrid({ known, thisPc, thisIp: ipOf(net.info?.address ?? null), apps: apps ?? [], peers: net.peers, sessions: hub.sessions, store: store.data, connected: net.enabled }));
 
 	// what's live is kept: the PCs as devices, their apps on them, what each copy looks like now
 	$effect(() => {
@@ -121,7 +121,7 @@
 				if (copy.automatic && copy.device && store.data.assignments[copy.key]?.device !== copy.device) store.assign(copy.key, copy.device, 1);
 				// (only where it is: another Keel's view of it may be older)
 				if ((copy.place.at !== 'here' && copy.place.at !== 'phone') || copy.pcs === null) continue;
-				store.see({ identifier: copy.identifier, copyId: copy.copyId, kind: copy.kind, name: copy.name, dataset: copy.dataset, pcs: copy.pcs, phones: copy.phones, updates: copy.updates, backup: copy.backup });
+				store.see({ identifier: copy.identifier, copyId: copy.copyId, kind: copy.kind, name: copy.name, dataset: copy.dataset, pcs: copy.pcs, phones: copy.phones, updates: copy.updates, backup: copy.backup, address: copy.address ?? store.data.seen[copy.key]?.address ?? null });
 			}
 		});
 	});

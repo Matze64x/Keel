@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { addPcPairing, backUpAllTo, cantSet, removePairing, renameDataset, renameOne, setBackup, setUpdates, type Context } from '../src/actions';
-import { buildGrid, pairingCandidates, type Copy } from '../src/model';
+import { buildGrid, changeableNow, pairingCandidates, type Copy } from '../src/model';
 import { pairApp } from '../src/net.svelte';
 import { PhoneHub } from '../src/phones.svelte';
 import { DeviceStore } from '../src/store.svelte';
@@ -111,7 +111,7 @@ describe('phones connected to Keel', () => {
 		expect(laptop.discipline.phones).toEqual([]);
 	});
 
-	it('the laptop’s app is open: it isn’t offered, and removing it there waits (said so)', async () => {
+	it('the laptop’s app is open: it’s offered only as a hand-over, and removing it there waits (said so)', async () => {
 		const { desk, laptop, hub, ctx } = await connected();
 		laptop.linkPhone({ id: PHONE.id, name: 'iPhone', tokenHash: 'a'.repeat(64) });
 		laptop.discipline = { ...laptop.discipline, state: 'running' };
@@ -119,7 +119,9 @@ describe('phones connected to Keel', () => {
 		laptop.net.sendInventory();
 		phone(desk, [{ pcId: 'dev-desk', name: 'desk' }]);
 		await phoneConnects(desk);
-		expect(pairingCandidates(gridOf(desk, hub, ctx), copyOf(desk, hub, ctx, PHONE.id))).toEqual([]);
+		const [offered] = pairingCandidates(gridOf(desk, hub, ctx), copyOf(desk, hub, ctx, PHONE.id));
+		expect(offered?.copyId).toBe('dev-laptop');
+		expect(changeableNow(offered!)).toBe(false);
 		const laptopCopy = copyOf(desk, hub, ctx, 'dev-laptop');
 		expect(laptopCopy.locked).toBe('Discipline is open on laptop: close it to change this.');
 		// (the phone is connected through the desk's app: that pairing is the connection, the phone keeps it)
@@ -209,6 +211,39 @@ describe('phones connected to Keel', () => {
 		await hub.serve([pcs.desk.discipline]);
 		expect(hub.serving).toEqual({});
 		expect(hub.problems[DISCIPLINE]).toContain('Discipline is open');
+	});
+});
+
+describe('handing over a PC that can’t be changed now', () => {
+	it('the phone gets the open laptop without a token (it asks there); the laptop isn’t touched', async () => {
+		const { desk, laptop, hub, ctx } = await connected();
+		laptop.discipline = { ...laptop.discipline, state: 'running' };
+		laptop.open = true;
+		laptop.net.sendInventory();
+		phone(desk, [{ pcId: 'dev-desk', name: 'desk' }]);
+		await phoneConnects(desk);
+		const target = pairingCandidates(gridOf(desk, hub, ctx), copyOf(desk, hub, ctx, PHONE.id))[0]!;
+		const note = await addPcPairing(ctx, copyOf(desk, hub, ctx, PHONE.id), target);
+		expect(note).toBe('laptop asks you to accept iPhone with a code the first time they meet.');
+		const give = desk.toPhone[1] as KeelMessage;
+		expect(give.add).toEqual([{ pcId: 'dev-laptop', name: 'laptop', ip: '192.168.1.20', port: 47680, ufrag: 'ufrag-laptop', pass: 'pass-laptop', fingerprint: 'fp-laptop' }]);
+		expect(laptop.discipline.phones).toEqual([]);
+	});
+
+	it('a PC copy gets another PC that can’t be changed now: only this side links it', async () => {
+		const { desk, laptop, hub, ctx } = await connected();
+		// (unpaired again, then the laptop's app opens)
+		desk.unlink('dev-laptop');
+		laptop.unlink('dev-desk');
+		laptop.discipline = { ...laptop.discipline, state: 'running' };
+		laptop.open = true;
+		laptop.net.sendInventory();
+		await settle();
+		const target = pairingCandidates(gridOf(desk, hub, ctx), copyOf(desk, hub, ctx, 'dev-desk')).find((c) => c.copyId === 'dev-laptop')!;
+		expect(await addPcPairing(ctx, copyOf(desk, hub, ctx, 'dev-desk'), target)).toContain('asks you to accept');
+		expect(desk.discipline.pcs.map((p) => p.id)).toEqual(['dev-laptop']);
+		expect(desk.addresses.get('dev-laptop')).toBe('192.168.1.20:47680');
+		expect(laptop.discipline.pcs).toEqual([]);
 	});
 });
 

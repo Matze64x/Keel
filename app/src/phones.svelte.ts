@@ -258,7 +258,11 @@ export class PhoneHub {
 			// (it answers what it has: what it didn't take shows)
 			const has = new Set(pairings.map((p) => p.pcId));
 			if (change.remove?.some((id) => has.has(id))) throw new Error(`${session.name} kept a PC it was asked to remove.`);
-			if (change.add?.some((p) => !has.has(String(p['pcId'])))) throw new Error(`${session.name} didn’t take the PC.`);
+			if (change.add?.some((p) => !has.has(String(p['pcId'])))) {
+				// (a PC handed over without a token: a phone from before asking drops it)
+				const handed = change.add.some((p) => !p['token']);
+				throw new Error(handed ? `Update the app on ${session.name} first: its version can’t ask a PC.` : `${session.name} didn’t take the PC.`);
+			}
 			const dataset = readDataset(answer.dataset);
 			if (change.dataset && (dataset?.id !== change.dataset.id || dataset.name !== change.dataset.name)) throw new Error(`${session.name} has another data set now: nothing was renamed.`);
 		} finally {

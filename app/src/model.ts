@@ -7,7 +7,7 @@
 import type { Dataset, InstalledApp, KnownApp } from './apps';
 import type { Peer, PeerApp, PeerSession } from './net.svelte';
 import type { PhoneSession } from './phones.svelte';
-import { copyKey, type Backup, type Kind, type PairedSeen, type PhysicalDevice, type StoreData } from './store.svelte';
+import { copyKey, type Backup, type Kind, type PairedSeen, type PcAddressSeen, type PhysicalDevice, type StoreData } from './store.svelte';
 
 /** Where an app copy is, and so who can change it */
 export type Place =
@@ -33,6 +33,8 @@ export interface Copy {
 	readonly updates: 'auto' | 'ask' | null;
 	/** A PC copy's backup file (null: a phone, or not known: its version has no keel-settings.json) */
 	readonly backup: Backup | null;
+	/** A PC copy's address and key (null: a phone, or not known) */
+	readonly address: PcAddressSeen | null;
 	readonly place: Place;
 	/** Why it can't be changed now ('': it can) */
 	readonly locked: string;
@@ -61,12 +63,20 @@ export interface GridInput {
 	readonly known: readonly KnownApp[];
 	/** This PC's Keel (its id is this PC's device id); null until it's known */
 	readonly thisPc: { readonly id: string; readonly name: string } | null;
+	/** This PC's IP address on the network (null: not connected) */
+	readonly thisIp?: string | null;
 	readonly apps: readonly InstalledApp[];
 	readonly peers: Readonly<Record<string, Peer>>;
 	readonly sessions: readonly PhoneSession[];
 	readonly store: StoreData;
 	/** Connect is on */
 	readonly connected: boolean;
+}
+
+/** How others reach a PC copy (its app's pairing code, without secrets) */
+function addressOf(app: { fingerprint: string | null; tcpPort: number | null; udpPort: number | null; iceUfrag: string | null; icePass: string | null }, ip: string | null | undefined): PcAddressSeen | null {
+	if (!ip || !app.fingerprint || !app.tcpPort || !app.udpPort || !app.iceUfrag || !app.icePass) return null;
+	return { ip, tcpPort: app.tcpPort, udpPort: app.udpPort, ufrag: app.iceUfrag, pass: app.icePass, fingerprint: app.fingerprint };
 }
 
 const pcSettings = (settings: InstalledApp['settings'] | undefined) => ({
@@ -117,6 +127,7 @@ export function buildGrid(input: GridInput): Grid {
 			pcs,
 			phones,
 			...pcSettings(app.settings),
+			address: addressOf(app, input.thisIp),
 			place: { at: 'here', app },
 			locked: app.error ?? STATE_LOCK[app.state](app.name, 'this PC'),
 			...(thisPc ? { device: thisPc.id } : {}),
@@ -139,6 +150,7 @@ export function buildGrid(input: GridInput): Grid {
 				pcs,
 				phones,
 				...pcSettings(app.settings),
+				address: addressOf(app, peer.ip),
 				place: { at: 'peer', peer, app },
 				locked: STATE_LOCK[app.state](nameOf(app.identifier), peer.name),
 				device: peer.id,
@@ -160,6 +172,7 @@ export function buildGrid(input: GridInput): Grid {
 			phones: [],
 			updates: session.updates,
 			backup: null,
+			address: null,
 			place: { at: 'phone', session },
 			locked: session.outdated ? `Update ${nameOf(session.identifier)} on ${session.name} to change it from Keel.` : session.pairings === null ? 'Waiting for the phone…' : '',
 		});
@@ -180,6 +193,7 @@ export function buildGrid(input: GridInput): Grid {
 				phones: [],
 				updates: session.updates ?? null,
 				backup: null,
+				address: null,
 				place: { at: 'peer-phone', peer, session },
 				locked: `Connected to Keel on ${peer.name}: change it there.`,
 			});
@@ -199,6 +213,7 @@ export function buildGrid(input: GridInput): Grid {
 			phones: seen.phones,
 			updates: seen.updates ?? null,
 			backup: seen.backup ?? null,
+			address: seen.address ?? null,
 			place: { at: 'away', seenAt: seen.seenAt },
 			locked: away(seen.kind, input.connected),
 		});
@@ -208,7 +223,7 @@ export function buildGrid(input: GridInput): Grid {
 	// only heard of
 	for (const [key, h] of heard) {
 		if (copies.has(key) || !known.some((k) => k.identifier === h.identifier)) continue;
-		put({ ...h, dataset: null, pcs: null, phones: [], updates: null, backup: null, place: { at: 'away', seenAt: null }, locked: away(h.kind, input.connected) });
+		put({ ...h, dataset: null, pcs: null, phones: [], updates: null, backup: null, address: null, place: { at: 'away', seenAt: null }, locked: away(h.kind, input.connected) });
 	}
 
 	// rows: the devices with a copy on them (this PC always), by name
@@ -258,10 +273,16 @@ export function pairedName(grid: Grid, identifier: string, paired: PairedSeen): 
 	return paired.name;
 }
 
-/** The copies of an app on PCs that a copy could be paired with right now */
+/** Whether a PC copy can be changed now (it's then paired on both sides; else it's only handed over and asks there) */
+export const changeableNow = (c: Copy) => c.locked === '' && (c.place.at === 'here' || c.place.at === 'peer');
+
+/**
+ * The copies of an app on PCs that a copy could be paired with: those that can be changed now, and
+ * those Keel knows the address and key of (handed over: they ask with a code the first time)
+ */
 export function pairingCandidates(grid: Grid, copy: Copy): Copy[] {
 	const all = [...grid.rows.map((r) => r.cells[copy.identifier]), ...(grid.unassigned[copy.identifier] ?? [])].filter((c): c is Copy => c !== undefined);
-	return all.filter((c) => c.kind === 'pc' && c.key !== copy.key && c.locked === '' && (c.place.at === 'here' || c.place.at === 'peer') && !(copy.pcs ?? []).some((p) => p.id === c.copyId));
+	return all.filter((c) => c.kind === 'pc' && c.key !== copy.key && (changeableNow(c) || c.address !== null) && !(copy.pcs ?? []).some((p) => p.id === c.copyId));
 }
 
 const DAY = 86_400_000;
