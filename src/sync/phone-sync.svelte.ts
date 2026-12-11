@@ -12,6 +12,7 @@ import { checkNames, type SyncNames, type SyncOptions } from './options';
 import { isPcAddress, type PairingCode, type PcAddress } from './pairing-code';
 import { authMessage, connectToPc, LinkError, pairMessage, type PcLink } from './phone-link';
 import type { DeviceInfo } from './protocol';
+import type { Dataset } from './types';
 
 export interface Pairing extends PcAddress {
 	readonly pcId: string;
@@ -352,14 +353,16 @@ export class PhoneSync<D extends object, S> {
 	}
 
 	/**
-	 * Keel on a PC answered in its app's place and gives this device pairings: PCs to add (with their
-	 * address, key and a token they already accept) and to remove. Applied, saved, and answered with
-	 * the pairings there are now.
+	 * Keel on a PC answered in its app's place and changes this device: PCs to add (with their
+	 * address, key and a token they already accept) and to remove, and (since 2026-12-11) a new
+	 * device `name` and data set name (`dataset`: the same id, a newer `renamedAt`). Applied, saved,
+	 * and answered with the pairings there are now, this device and its data set. Keel stays
+	 * connected while its user changes things: each change is a message of its own.
 	 */
 	async #fromKeel(link: PcLink, pcId: string, text: string): Promise<void> {
 		const hex = (v: unknown, n: number) => typeof v === 'string' && v.length === n && /^[0-9a-f]+$/.test(v);
 		try {
-			const m = JSON.parse(text) as { v?: unknown; from?: unknown; add?: unknown; remove?: unknown };
+			const m = JSON.parse(text) as { v?: unknown; from?: unknown; add?: unknown; remove?: unknown; name?: unknown; dataset?: unknown };
 			if (m.v !== 1) throw new Error(`Keel sent version ${String(m.v)}: update the app`);
 			// (checked as a scanned code is: the address goes into the connection's handshake; never the
 			// PC this connection is with, `pcId`)
@@ -376,10 +379,27 @@ export class PhoneSync<D extends object, S> {
 				this.manager.forgetDevice(pcId);
 				await this.#options.workspace.forgetPeer(pcId);
 			}
+			if (typeof m.name === 'string' && m.name.trim() !== '' && m.name.trim() !== this.device!.name) {
+				await this.rename(m.name.slice(0, 64));
+				log.info('sync', `Keel on ${from} renamed this device “${this.device!.name}”`);
+			}
+			const d = m.dataset as Partial<Dataset> | undefined;
+			const store = this.#options.workspace;
+			if (d && typeof d.id === 'string' && typeof d.name === 'string' && typeof d.renamedAt === 'number' && store.adoptDataset) {
+				if (await store.adoptDataset({ id: d.id, name: d.name, renamedAt: d.renamedAt })) log.info('sync', `Keel on ${from} renamed the data set “${d.name}”`);
+			}
 			// (asked only what this device has: nothing to show)
 			if (added.length || remove.length) this.fromKeel = { from, added: added.map((p) => p.name), removed: remove };
 			log.info('sync', `Keel on ${from} gave this device ${added.length} PC${added.length === 1 ? '' : 's'}${remove.length ? ` and removed ${remove.length}` : ''}`);
-			link.send(JSON.stringify({ type: 'keel-done', v: 1, pairings: this.pairings.map((p) => ({ pcId: p.pcId, name: p.name, fingerprint: p.fingerprint })) }));
+			link.send(
+				JSON.stringify({
+					type: 'keel-done',
+					v: 1,
+					pairings: this.pairings.map((p) => ({ pcId: p.pcId, name: p.name, fingerprint: p.fingerprint })),
+					device: { id: this.device!.id, name: this.device!.name },
+					dataset: store.dataset ?? null,
+				}),
+			);
 		} catch (e) {
 			log.warn('sync', `Keel’s pairings couldn’t be taken: ${errorMessage(e)}`);
 			link.send(JSON.stringify({ type: 'keel-done', v: 1, error: errorMessage(e) }));

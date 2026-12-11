@@ -66,4 +66,12 @@ export interface SyncStore<D> {
 	 * sync passes it on. Returns a function to stop.
 	 */
 	onDatasetChange?(listener: (peer: string | null) => void): () => void;
+	/** The stored data set (null: none yet, or not loaded) */
+	readonly dataset?: Dataset | null;
+	/**
+	 * Takes a newer name of the same data set chosen elsewhere (Keel's desktop app, while this app
+	 * was closed): saved and passed on as a rename here is. False if it isn't newer, another data set,
+	 * or the data isn't loaded.
+	 */
+	adoptDataset?(dataset: Dataset): Promise<boolean>;
 }

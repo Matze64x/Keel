@@ -516,6 +516,19 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 		});
 	}
 
+	/** `SyncStore`: a newer name of this data set chosen elsewhere (Keel's desktop app) */
+	adoptDataset(dataset: Dataset): Promise<boolean> {
+		return this.#serial(async () => {
+			const mine = this.#dataset;
+			if (!this.ready || this.unreadable || !mine || mine.id !== dataset.id || dataset.renamedAt <= mine.renamedAt) return false;
+			const name = String(dataset.name).trim().slice(0, 64);
+			if (name === '') return false;
+			await this.#commit(this.#current, this.#beforeImport, undefined, null, { id: mine.id, name, renamedAt: dataset.renamedAt });
+			for (const listener of this.#datasetListeners) listener(null);
+			return true;
+		});
+	}
+
 	/** `SyncStore`: a sync's change of the working copy and the peer's base, saved in one transaction. */
 	transact<T>(
 		peer: string,

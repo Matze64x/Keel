@@ -472,5 +472,33 @@ test('Keel answering in the PC app’s place gives the phone another PC; the pho
 	const settings = await openSettings(page);
 	await expect(own(settings.getByRole('status')).filter({ hasText: 'Keel on Desk' })).toHaveText('Keel on Desk added Laptop.');
 	await expect(settings.getByText('Laptop', { exact: true })).toBeVisible();
+	await settings.getByRole('button', { name: 'Done' }).click();
+});
+
+test('Keel renames the phone and its data set while connected; the phone answers with both', async ({ page }) => {
+	const pc = new Pc(page);
+	await pc.install();
+	await open(page);
+	await page.getByRole('switch', { name: 'Sync' }).check();
+	const dialog = await typeCode(page, CODE);
+	await expect(own(dialog.getByRole('status'))).toHaveText('Paired with Desk.');
+	await dialog.getByRole('button', { name: 'Done' }).click();
+	await expect(syncState(page)).toHaveText('1 connected');
+	// (the phone's data set, from its hello)
+	const hello = () => [...pc.connections.values()].at(-1)?.messages.find((m) => m.startsWith('{"type":"hello"'));
+	await expect.poll(hello).toBeTruthy();
+	const dataset = (JSON.parse(hello()!) as { dataset?: { id: string; renamedAt: number } }).dataset;
+	expect(dataset).toBeTruthy();
+
+	pc.keel = { type: 'keel', v: 1, from: 'Desk', add: [], remove: [], name: 'Pocket', dataset: { id: dataset!.id, name: 'Home', renamedAt: dataset!.renamedAt + 1 } };
+	await page.evaluate(() => (window as never as { __pcDrop: (c: number) => void }).__pcDrop(1));
+	const reply = () => [...pc.connections.values()].at(-1)?.messages.find((m) => m.startsWith('{"type":"keel-done"'));
+	await expect.poll(reply).toBeTruthy();
+	const done = JSON.parse(reply()!) as { device: { name: string }; dataset: { id: string; name: string } };
+	expect(done.device.name).toBe('Pocket');
+	expect(done.dataset).toMatchObject({ id: dataset!.id, name: 'Home' });
+	const settings = await openSettings(page);
+	await expect(settings.getByLabel('Name')).toHaveValue('Pocket');
+	await expect(settings.getByLabel('Data set')).toHaveValue('Home');
 });
 

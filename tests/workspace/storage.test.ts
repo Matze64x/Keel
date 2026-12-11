@@ -150,6 +150,14 @@ describe.each(Object.keys(APPS) as App[])('%s: the data set', (app) => {
 		await w.renameDataset('Work');
 		expect(w.dataset?.id).toBe(id);
 
+		// a newer name chosen in Keel's desktop app is taken (and passed on); an older one, or another data set's, isn't
+		const at = w.dataset!.renamedAt;
+		expect(await w.adoptDataset({ id, name: 'Old', renamedAt: at })).toBe(false);
+		expect(await w.adoptDataset({ id: 'other', name: 'Theirs', renamedAt: at + 10 })).toBe(false);
+		expect(await w.adoptDataset({ id, name: ' Home ', renamedAt: at + 10 })).toBe(true);
+		expect(w.dataset).toEqual({ id, name: 'Home', renamedAt: at + 10 });
+		expect(datasetChanges.at(-1)).toBe(null);
+
 		await w.clear();
 		expect(w.dataset).toBe(null);
 		expect(await head()).not.toHaveProperty('dataset');

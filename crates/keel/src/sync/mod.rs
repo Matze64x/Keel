@@ -145,6 +145,8 @@ pub struct SyncInfo {
     enabled: bool,
     /// "ip:port" phones connect to, or null if networking is off or this PC isn't on a local network
     address: Option<String>,
+    /// The data set as mirrored in sync.json (Keel's desktop app may have renamed it meanwhile)
+    dataset: Option<state::DatasetMirror>,
 }
 
 #[derive(Serialize, Clone)]
@@ -331,7 +333,7 @@ fn start_pcs(app: &AppHandle, inner: &mut Inner, ip: IpAddr) -> Option<PcNet> {
 
 fn info(inner: &Inner) -> SyncInfo {
     let s = inner.state.lock().unwrap();
-    SyncInfo { device_id: s.device_id.clone(), name: s.name.clone(), enabled: inner.enabled, address: inner.running.as_ref().map(|r| r.address.to_string()) }
+    SyncInfo { device_id: s.device_id.clone(), name: s.name.clone(), enabled: inner.enabled, address: inner.running.as_ref().map(|r| r.address.to_string()), dataset: s.dataset.clone() }
 }
 
 fn pcs_of(inner: &Inner) -> Result<&PcNet, String> {
@@ -515,6 +517,27 @@ pub fn sync_rename(service: State<'_, SyncService>, name: String) -> Result<Sync
         }
         if let Ok(pcs) = pcs_of(inner) {
             pcs.renamed();
+        }
+        Ok(info(inner))
+    })
+}
+
+/// Mirrors the app's data set in sync.json (see `SyncState::dataset`). A newer name of the same data
+/// set already there (Keel renamed it while the app was closed) stays: the page takes it from
+/// `SyncInfo::dataset`.
+#[tauri::command(async)]
+pub fn sync_set_dataset(service: State<'_, SyncService>, dataset: state::DatasetMirror) -> Result<SyncInfo, String> {
+    with_inner(&service, |inner| {
+        let dataset = dataset.checked().ok_or("That data set isn't valid.")?;
+        {
+            let mut s = inner.state.lock().unwrap();
+            let newer_there = s.dataset.as_ref().is_some_and(|d| d.id == dataset.id && d.renamed_at > dataset.renamed_at);
+            if !newer_there && s.dataset.as_ref() != Some(&dataset) {
+                let mut next = s.clone();
+                next.dataset = Some(dataset);
+                next.save(&inner.path).map_err(|e| format!("Can't save: {e}"))?;
+                *s = next;
+            }
         }
         Ok(info(inner))
     })

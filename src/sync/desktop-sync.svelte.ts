@@ -16,6 +16,7 @@ import { log } from '../log';
 import { errorMessage } from '../ui/errors';
 import { SyncManager } from './manager.svelte';
 import { checkNames, type SyncNames, type SyncOptions } from './options';
+import type { Dataset } from './types';
 
 export interface DesktopInfo {
 	readonly deviceId: string;
@@ -24,6 +25,8 @@ export interface DesktopInfo {
 	readonly enabled: boolean;
 	/** "ip:port" phones connect to; null: off, or not on a local network */
 	readonly address: string | null;
+	/** The data set as mirrored in sync.json (Keel's desktop app may have renamed it); missing before 2026-12-11 */
+	readonly dataset?: Dataset | null;
 }
 
 export interface PairedPhone {
@@ -156,13 +159,16 @@ export class DesktopSync<D extends object, S> {
 			log.info('sync', `Sync ready on ${this.info.name}`);
 			for (const handle of waiting.splice(0)) handle();
 			waiting = null;
+			void this.#mirrorDataset();
 			await Promise.all([this.refreshPhones(), this.refreshPcs()]);
 		} catch (e) {
 			this.problem = e instanceof Error ? e.message : String(e);
 			log.error('sync', `Sync can’t start: ${this.problem}`);
 		}
+		const stopMirroring = this.#options.workspace.onDatasetChange?.(() => void this.#mirrorDataset()) ?? (() => {});
 		return () => {
 			for (const stop of stops) stop();
+			stopMirroring();
 			this.manager.stop();
 		};
 	}
@@ -212,6 +218,27 @@ export class DesktopSync<D extends object, S> {
 		return this.info?.enabled ?? false;
 	}
 
+	/**
+	 * Keeps the data set's mirror in sync.json current, for Keel's desktop app, and takes a newer name
+	 * Keel left there while the app was closed. Quiet if it can't (an older desktop side, data not loaded).
+	 */
+	async #mirrorDataset(): Promise<void> {
+		const store = this.#options.workspace;
+		const mirrored = this.info?.dataset;
+		try {
+			if (mirrored && store.adoptDataset && (await store.adoptDataset(mirrored))) log.info('sync', `Data set renamed “${mirrored.name}” in Keel`);
+			const dataset = store.dataset;
+			if (!dataset) return;
+			const info = await invoke<DesktopInfo>('sync_set_dataset', { dataset: { id: dataset.id, name: dataset.name, renamedAt: dataset.renamedAt } });
+			if (this.info) this.info = { ...this.info, dataset: info.dataset ?? null };
+			// (Keel's newer name stayed there: taken now)
+			const kept = info.dataset;
+			if (kept && kept.id === dataset.id && kept.renamedAt > dataset.renamedAt && store.adoptDataset) await store.adoptDataset(kept);
+		} catch (e) {
+			log.info('sync', `Data set not mirrored for Keel: ${errorMessage(e)}`);
+		}
+	}
+
 	/** Turns networking on (listening, announcing this PC, connecting to paired PCs) or off. */
 	async setEnabled(enabled: boolean): Promise<void> {
 		const switched = this.#settings.then(() => invoke<DesktopInfo>('sync_set_enabled', { enabled }));
@@ -223,6 +250,7 @@ export class DesktopSync<D extends object, S> {
 			throw e;
 		}
 		log.info('sync', enabled ? `Sync turned on: ${this.info.address ? `reachable at ${this.info.address}` : 'no local network address'}` : 'Sync turned off');
+		void this.#mirrorDataset();
 		if (!enabled) {
 			this.pcPairing = null;
 			this.pcPairingStarting = null;

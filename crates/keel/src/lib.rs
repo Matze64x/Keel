@@ -67,6 +67,7 @@ macro_rules! __sync_commands {
                 $crate::sync::sync_phones,
                 $crate::sync::sync_forget,
                 $crate::sync::sync_rename,
+                $crate::sync::sync_set_dataset,
                 $crate::sync::sync_send,
                 $crate::sync::sync_close,
                 $crate::sync::sync_pcs,

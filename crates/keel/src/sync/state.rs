@@ -38,6 +38,25 @@ pub struct PairedPc {
     pub last_address: Option<String>,
 }
 
+/// keel/workspace's `Dataset` as mirrored in `sync.json`
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DatasetMirror {
+    pub id: String,
+    pub name: String,
+    /// ms since 1970 (0: never renamed)
+    pub renamed_at: u64,
+}
+
+impl DatasetMirror {
+    /// Checked as it comes from a page or another PC's Keel (None: not valid)
+    pub fn checked(self) -> Option<Self> {
+        let name: String = self.name.chars().filter(|c| !c.is_control()).take(64).collect::<String>().trim().to_string();
+        let id_ok = !self.id.is_empty() && self.id.len() <= 64 && self.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        (id_ok && !name.is_empty()).then_some(DatasetMirror { name, ..self })
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncState {
@@ -56,6 +75,11 @@ pub struct SyncState {
     pub phones: Vec<Phone>,
     #[serde(default)]
     pub pcs: Vec<PairedPc>,
+    /// The app's data set (keel/workspace's `Dataset`), mirrored here by the app so Keel's desktop
+    /// app can show it while the app is closed; Keel writes a newer name here, which the app takes
+    /// at its next start. Added 2026-12-11 (missing before).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dataset: Option<DatasetMirror>,
     /// Fields a newer version wrote: kept as they are when this version saves (Keel's desktop app
     /// changes every app's file, whatever Keel version the app is on)
     #[serde(flatten)]
@@ -138,6 +162,7 @@ impl SyncState {
             tcp_port: port,
             phones: Vec::new(),
             pcs: Vec::new(),
+            dataset: None,
             other: serde_json::Map::new(),
         }
     }
@@ -253,6 +278,19 @@ mod tests {
         let path = state_path(dir.path());
         std::fs::write(&path, "{ not json").unwrap();
         assert!(SyncState::load_or_create(&path, 47680, || panic!("must not replace a damaged file")).is_err());
+    }
+
+    #[test]
+    fn the_data_set_mirror_is_optional_and_checked() {
+        let mut state = SyncState::create(&[1], &[2], 47680);
+        let text = serde_json::to_string(&state).unwrap();
+        assert!(!text.contains("dataset"), "no field until the app mirrors one");
+        state.dataset = DatasetMirror { id: "a1-B_".into(), name: " Home\n ".into(), renamed_at: 5 }.checked();
+        let back = SyncState::parse(&serde_json::to_string(&state).unwrap(), 47680).unwrap();
+        assert_eq!(back.dataset, Some(DatasetMirror { id: "a1-B_".into(), name: "Home".into(), renamed_at: 5 }));
+        assert!(back.other.is_empty());
+        assert_eq!(DatasetMirror { id: "a b".into(), name: "x".into(), renamed_at: 0 }.checked(), None);
+        assert_eq!(DatasetMirror { id: "a".into(), name: " ".into(), renamed_at: 0 }.checked(), None);
     }
 
     #[test]
