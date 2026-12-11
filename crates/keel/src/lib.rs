@@ -45,6 +45,9 @@ macro_rules! generate_handler {
                 $crate::desktop::log_buffer::keel_log,
                 $crate::desktop::settings::keel_settings_read,
                 $crate::desktop::settings::keel_settings_write,
+                $crate::desktop::store::workspace_open,
+                $crate::desktop::store::workspace_read,
+                $crate::desktop::store::workspace_commit,
             ]
             [$($command),*]
         )

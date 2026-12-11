@@ -1,6 +1,7 @@
 /**
- * The app's data: the working copy plus its sync state, persisted in the browser storage (also in
- * the desktop app, whose window is a browser engine).
+ * The app's data: the working copy plus its sync state, persisted in the browser storage, and in
+ * the desktop app in files in its data folder (see `backend.ts`), where Keel's desktop app can sync
+ * them while the app is closed.
  *
  * Every change goes through `#commit`, which saves first and only then updates what's shown, so
  * the screen never shows data that isn't stored. A failed save throws and changes nothing.
@@ -16,6 +17,7 @@
 import { requestPersistentStorage, saveFile } from '../desktop/files';
 import { fileNameOf, isDesktop, onWindowClose, readFile, writeFile } from '../desktop/tauri';
 import { errorMessage } from '../ui/errors';
+import { FileBackend, IndexedDbBackend, UnreadableDataError, type StorageBackend, type StoreKeys } from './backend';
 import { readDataset, RecordsStorage, SingleStorage, StaleWorkspaceError, type RecordChanges, type StoredBaseText, type StoredSnapshot } from './storage';
 import type { ChangeListener, DataFormat, Dataset, ImportCandidate, RecordsLayout, StoredBase, SyncStore, WorkspaceOptions } from './types';
 
@@ -30,16 +32,7 @@ interface Snapshot<D> {
 	readonly fileName: string | null;
 }
 
-/** The stored data can't be read: damaged, or from a version the app no longer reads (or not yet) */
-export class UnreadableDataError extends Error {
-	constructor(
-		message: string,
-		/** Written by a newer version: updating the app helps, clearing would lose it */
-		readonly newer: boolean,
-	) {
-		super(message);
-	}
-}
+export { UnreadableDataError };
 
 interface UndoEntry<D> {
 	readonly before: D;
@@ -124,12 +117,13 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 		this.#backupDelayMs = options.backupDelayMs ?? 3000;
 		this.#undoDepth = Math.max(1, options.undoDepth ?? 50);
 		const storage = options.storage;
+		const backend = options.backend ?? (isDesktop ? (keys: StoreKeys): StorageBackend => new FileBackend(keys) : (): StorageBackend => new IndexedDbBackend());
 		if (storage.layout === 'single') {
 			this.#records = null;
-			this.#storage = new SingleStorage(storage.key, options.basePrefix, options.channel);
+			this.#storage = new SingleStorage(storage.key, options.basePrefix, options.channel, backend);
 		} else {
 			this.#records = storage;
-			this.#storage = new RecordsStorage(storage, options.basePrefix, options.channel, (text, lines) => storage.textWithRecords(text, lines));
+			this.#storage = new RecordsStorage(storage, options.basePrefix, options.channel, (text, lines) => storage.textWithRecords(text, lines), backend);
 		}
 		this.#current = { working: options.format.empty, fileName: null };
 	}
@@ -178,7 +172,14 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 
 	/** Loads the stored data. Throws if storage is unavailable or the data is damaged. */
 	async load(): Promise<void> {
-		const stored = await this.#storage.load();
+		let stored;
+		try {
+			stored = await this.#storage.load();
+		} catch (e) {
+			// (the desktop app's file store can't be read: Clear starts a new one)
+			if (e instanceof UnreadableDataError) this.unreadable = !e.newer;
+			throw e;
+		}
 		this.#savedRevision = stored?.revision ?? 0;
 		this.#dataset = readDataset(stored?.dataset);
 		this.#storedWorking = null;

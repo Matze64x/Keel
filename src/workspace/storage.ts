@@ -1,16 +1,16 @@
 /**
- * Persists the workspace in the browser (IndexedDB), as file-format text, in one of two layouts:
+ * Persists the workspace as file-format text, in one of two layouts:
  * - `SingleStorage`: everything under one key (`{ current, beforeImport, revision }`);
  * - `RecordsStorage`: in parts, each record (e.g. a game) under its own key and everything else
  *   under one, so a change writes only its record (with years of records, rewriting everything on
  *   every tap took tens of milliseconds and battery).
  *
- * All apps on one origin (e.g. github.io) share one IndexedDB database (src/kv, the one idb-keyval used before): every key here is
- * the app's own (prefixed by it), and nothing is ever deleted outside the app's prefixes.
+ * Where (`StorageBackend`): IndexedDB in a browser and on a phone (all apps on one origin, e.g.
+ * github.io, share one database, src/kv: every key here is the app's own, prefixed by it, and
+ * nothing is ever deleted outside the app's prefixes); files in the desktop app's data folder.
  */
-import { createStore, del, get, promisifyRequest, type UseStore } from '../kv';
+import { IndexedDbBackend, StaleWorkspaceError, type StorageBackend, type StoreKeys, type StoreOp } from './backend';
 import type { Dataset } from './data';
-
 /** A snapshot as file text (assembled from its parts when loaded) */
 export interface StoredSnapshot {
 	readonly working: string;
@@ -48,15 +48,7 @@ export interface StoredBaseText {
 /** Another device's base to save with the workspace (value null: delete it), or 'forget all': delete every device's base */
 export type BaseUpdate = { readonly peer: string; readonly value: StoredBaseText | null } | 'forget all';
 
-/** Another tab saved the workspace since this one loaded it: reload and try again. */
-export class StaleWorkspaceError extends Error {
-	constructor() {
-		super('Another tab changed the data at the same time. Please try again.');
-	}
-}
-
-/** All keys starting with `prefix` (and nothing else) */
-const prefixRange = (prefix: string) => IDBKeyRange.bound(prefix, `${prefix}￿`);
+export { StaleWorkspaceError };
 
 /** Keys must be the app's own: an empty one could match (or, as a prefix, delete) another app's data */
 function checkKey(name: string, key: string): string {
@@ -66,8 +58,7 @@ function checkKey(name: string, key: string): string {
 
 /** What both layouts share: the bases, the revision check, telling the other tabs */
 abstract class Storage {
-	// the shared database and store (keel's kv), a connection of its own, to write several keys in one transaction
-	protected readonly store: UseStore = createStore();
+	protected readonly backend: StorageBackend;
 	readonly #basePrefix: string;
 	// One channel for sending and receiving: a channel doesn't receive its own messages, so a tab is
 	// only told about saves of other tabs (a second channel object in the same tab would hear them).
@@ -78,11 +69,16 @@ abstract class Storage {
 		protected readonly key: string,
 		basePrefix: string,
 		channel: string,
+		/** Made with every key and prefix the storage uses: a file store moves them from IndexedDB */
+		backend: (keys: StoreKeys) => StorageBackend = () => new IndexedDbBackend(),
+		/** The layout's other keys and prefixes */
+		more: StoreKeys = { keys: [], prefixes: [] },
 	) {
 		checkKey('the workspace key', key);
 		this.#basePrefix = checkKey('basePrefix', basePrefix);
 		checkKey('channel', channel);
 		this.#channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(channel);
+		this.backend = backend({ keys: [key, ...more.keys], prefixes: [basePrefix, ...more.prefixes] });
 	}
 
 	#baseKey(peer: string): string {
@@ -90,12 +86,19 @@ abstract class Storage {
 	}
 
 	async loadBase(peer: string): Promise<StoredBaseText | undefined> {
-		return get<StoredBaseText>(this.#baseKey(peer), this.store);
+		const key = this.#baseKey(peer);
+		return (await this.backend.read([key])).values.get(key) as StoredBaseText | undefined;
 	}
 
 	/** Forgets another device's base (when it's unpaired). */
 	async deleteBase(peer: string): Promise<void> {
-		await del(this.#baseKey(peer), this.store);
+		const key = this.#baseKey(peer);
+		// (the check passes whatever the revision is: deleting a base doesn't depend on the data)
+		const stored = (await this.backend.read([this.key])).values.get(this.key) as { revision?: number } | undefined;
+		await this.backend.commit({ key: this.key, revision: stored?.revision ?? 0 }, [{ delete: key }]).catch(async (e: unknown) => {
+			if (!(e instanceof StaleWorkspaceError)) throw e;
+			await this.deleteBase(peer);
+		});
 	}
 
 	/** Calls `onChange` when another tab saved the workspace. Returns a function to stop listening. */
@@ -105,36 +108,17 @@ abstract class Storage {
 	}
 
 	/**
-	 * Saves (`write`) the workspace and, if given, another device's base (null: delete it; 'forget
-	 * all': delete every device's base) in one transaction: either all is saved or nothing.
-	 * `revision` is the one this tab loaded or saved last: if another tab saved since, nothing is
-	 * saved and it throws `StaleWorkspaceError` (else one tab's save would silently overwrite the
-	 * other's). Returns the new revision. Tells other open tabs, so they reload.
+	 * Saves (`write`'s operations) the workspace and, if given, another device's base (null: delete
+	 * it; 'forget all': delete every device's base) in one transaction: either all is saved or
+	 * nothing. `revision` is the one this tab loaded or saved last: if another tab saved since,
+	 * nothing is saved and it throws `StaleWorkspaceError` (else one tab's save would silently
+	 * overwrite the other's). Returns the new revision. Tells other open tabs, so they reload.
 	 */
-	protected async transact(revision: number, write: (s: IDBObjectStore, revision: number) => void, base?: BaseUpdate): Promise<number> {
-		/** Why the transaction was aborted here (else the browser reports only "aborted") */
-		let failure: unknown = null;
-		await this.store('readwrite', (s) => {
-			const request = s.get(this.key);
-			request.onsuccess = () => {
-				try {
-					if (((request.result as { revision?: number } | undefined)?.revision ?? 0) !== revision) throw new StaleWorkspaceError();
-					write(s, revision + 1);
-					if (base === 'forget all') {
-						s.delete(prefixRange(this.#basePrefix));
-					} else if (base) {
-						if (base.value) s.put(base.value, this.#baseKey(base.peer));
-						else s.delete(this.#baseKey(base.peer));
-					}
-				} catch (e) {
-					failure = e;
-					s.transaction.abort();
-				}
-			};
-			return promisifyRequest(s.transaction).catch((e: unknown) => {
-				throw failure ?? e;
-			});
-		});
+	protected async transact(revision: number, write: (revision: number) => StoreOp[], base?: BaseUpdate): Promise<number> {
+		const ops = write(revision + 1);
+		if (base === 'forget all') ops.push({ deletePrefix: this.#basePrefix });
+		else if (base) ops.push(base.value ? { put: this.#baseKey(base.peer), value: base.value } : { delete: this.#baseKey(base.peer) });
+		await this.backend.commit({ key: this.key, revision }, ops);
 		this.#channel?.postMessage('saved');
 		return revision + 1;
 	}
@@ -143,18 +127,19 @@ abstract class Storage {
 /** Everything under one key: `{ current, beforeImport, revision }` */
 export class SingleStorage extends Storage {
 	async load(): Promise<StoredWorkspace | undefined> {
-		return get<StoredWorkspace>(this.key, this.store);
+		return (await this.backend.read([this.key])).values.get(this.key) as StoredWorkspace | undefined;
 	}
 
 	/** Saves the whole workspace (see `transact`). */
 	save(workspace: Omit<StoredWorkspace, 'revision' | 'old'>, revision: number, base?: BaseUpdate): Promise<number> {
 		return this.transact(
 			revision,
-			(s, next) =>
-				s.put(
-					{ current: workspace.current, beforeImport: workspace.beforeImport, revision: next, ...(workspace.dataset ? { dataset: workspace.dataset } : {}) } satisfies StoredWorkspace,
-					this.key,
-				),
+			(next) => [
+				{
+					put: this.key,
+					value: { current: workspace.current, beforeImport: workspace.beforeImport, revision: next, ...(workspace.dataset ? { dataset: workspace.dataset } : {}) } satisfies StoredWorkspace,
+				},
+			],
 			base,
 		);
 	}
@@ -195,12 +180,15 @@ export class RecordsStorage extends Storage {
 	readonly #keys: RecordsStorageKeys;
 	readonly #withRecords: (text: string, lines: readonly string[]) => string;
 
-	constructor(keys: RecordsStorageKeys, basePrefix: string, channel: string, withRecords: (text: string, lines: readonly string[]) => string) {
-		super(keys.headKey, basePrefix, channel);
+	constructor(keys: RecordsStorageKeys, basePrefix: string, channel: string, withRecords: (text: string, lines: readonly string[]) => string, backend: (keys: StoreKeys) => StorageBackend = () => new IndexedDbBackend()) {
 		checkKey('headTextField', keys.headTextField);
 		checkKey('recordPrefix', keys.recordPrefix);
 		checkKey('beforeImportKey', keys.beforeImportKey);
 		if (keys.legacyKey !== undefined) checkKey('legacyKey', keys.legacyKey);
+		super(keys.headKey, basePrefix, channel, backend, {
+			keys: [keys.beforeImportKey, ...(keys.legacyKey === undefined ? [] : [keys.legacyKey])],
+			prefixes: [checkKey('recordPrefix', keys.recordPrefix)],
+		});
 		this.#keys = keys;
 		this.#withRecords = withRecords;
 	}
@@ -212,17 +200,14 @@ export class RecordsStorage extends Storage {
 	/** The stored workspace, its parts put together (the records' lines in key order) */
 	async load(): Promise<StoredWorkspace | undefined> {
 		const k = this.#keys;
-		const [head, lines, beforeImport] = await this.store('readonly', (s) =>
-			Promise.all([
-				promisifyRequest(s.get(k.headKey)) as Promise<Record<string, unknown> | undefined>,
-				promisifyRequest(s.getAll(prefixRange(k.recordPrefix))) as Promise<string[]>,
-				promisifyRequest(s.get(k.beforeImportKey)) as Promise<StoredSnapshot | undefined>,
-			]),
-		);
+		const read = await this.backend.read([k.headKey, k.beforeImportKey], [k.recordPrefix]);
+		const head = read.values.get(k.headKey) as Record<string, unknown> | undefined;
+		const lines = (read.ranges.get(k.recordPrefix) ?? []) as string[];
+		const beforeImport = read.values.get(k.beforeImportKey) as StoredSnapshot | undefined;
 		if (!head) {
 			if (k.legacyKey === undefined) return undefined;
 			// (the old single value: its revision counted under the old key)
-			const old = await get<StoredWorkspace>(k.legacyKey, this.store);
+			const old = (await this.backend.read([k.legacyKey])).values.get(k.legacyKey) as StoredWorkspace | undefined;
 			return old && { ...old, revision: 0, old: true };
 		}
 		const text = head[k.headTextField];
@@ -242,17 +227,18 @@ export class RecordsStorage extends Storage {
 		const k = this.#keys;
 		return this.transact(
 			revision,
-			(s, next) => {
-				s.put({ [k.headTextField]: changes.text, fileName: changes.fileName, revision: next, ...(changes.dataset ? { dataset: changes.dataset } : {}) }, k.headKey);
-				// (requests in a transaction run in order: the deletions come before the writes)
+			(next) => {
+				const ops: StoreOp[] = [{ put: k.headKey, value: { [k.headTextField]: changes.text, fileName: changes.fileName, revision: next, ...(changes.dataset ? { dataset: changes.dataset } : {}) } }];
+				// (applied in order: the deletions come before the writes)
 				if (changes.replaceAll) {
-					s.delete(prefixRange(k.recordPrefix));
-					if (k.legacyKey !== undefined) s.delete(k.legacyKey);
+					ops.push({ deletePrefix: k.recordPrefix });
+					if (k.legacyKey !== undefined) ops.push({ delete: k.legacyKey });
 				}
-				for (const id of changes.deleted) s.delete(this.#recordKey(id));
-				for (const [id, text] of changes.records) s.put(text, this.#recordKey(id));
-				if (changes.beforeImport === null) s.delete(k.beforeImportKey);
-				else if (changes.beforeImport) s.put(changes.beforeImport, k.beforeImportKey);
+				for (const id of changes.deleted) ops.push({ delete: this.#recordKey(id) });
+				for (const [id, text] of changes.records) ops.push({ put: this.#recordKey(id), value: text });
+				if (changes.beforeImport === null) ops.push({ delete: k.beforeImportKey });
+				else if (changes.beforeImport) ops.push({ put: k.beforeImportKey, value: changes.beforeImport });
+				return ops;
 			},
 			base,
 		);

@@ -33,6 +33,10 @@ interface Fake {
 	/** The answer to the next "replace?" question */
 	replace: boolean;
 	asked: string[];
+	/** The crate's file store (keys → JSON text; null: none yet); off: no store commands (as in the apps' fakes) */
+	fileStore: boolean;
+	store: Record<string, string> | null;
+	revisions: Record<string, number>;
 	fire(event: string): void;
 	save(): void;
 }
@@ -54,6 +58,9 @@ async function installFakeTauri(page: Page) {
 				destroyed: false,
 				replace: true,
 				asked: [] as string[],
+				fileStore: false,
+				store: null as Record<string, string> | null,
+				revisions: {} as Record<string, number>,
 				...(stored ? JSON.parse(stored) : {}),
 				fire: (event: string) => listeners.forEach((name, id) => name === event && callbacks[id]?.({ event, id, payload: null })),
 				save: () => sessionStorage.setItem('fake', JSON.stringify(fake)),
@@ -89,6 +96,38 @@ async function installFakeTauri(page: Page) {
 					fake.save();
 				},
 				data_location: () => ['/home/me/Demo-data', true],
+				// (the crate's desktop::store: ops in order, the revision check)
+				workspace_open: () => {
+					if (!fake.fileStore) throw 'unknown command workspace_open';
+					return { fresh: fake.store === null };
+				},
+				workspace_read: ({ keys, prefixes }) => {
+					const s = fake.store ?? {};
+					return {
+						values: Object.fromEntries((keys as string[]).filter((k) => k in s).map((k) => [k, s[k]])),
+						ranges: Object.fromEntries((prefixes as string[]).map((p) => [p, Object.entries(s).filter(([k]) => k.startsWith(p))])),
+					};
+				},
+				workspace_commit: ({ check, ops }) => {
+					const s = { ...(fake.store ?? {}) };
+					const r = { ...fake.revisions };
+					const { key, revision } = check as { key: string; revision: number };
+					if ((r[key] ?? 0) !== revision) throw 'keel:stale';
+					for (const op of ops as ({ put: string; value: string; revision?: number } | { delete: string } | { deletePrefix: string })[]) {
+						if ('put' in op) {
+							s[op.put] = op.value;
+							if (op.revision === undefined) delete r[op.put];
+							else r[op.put] = op.revision;
+						} else if ('delete' in op) {
+							delete s[op.delete];
+							delete r[op.delete];
+						} else for (const k of Object.keys(s)) if (k.startsWith(op.deletePrefix)) (delete s[k], delete r[k]);
+					}
+					fake.store = s;
+					fake.revisions = r;
+					fake.save();
+					return null;
+				},
 				'plugin:event|listen': ({ event, handler }) => (listeners.set(handler as number, event as string), handler),
 				'plugin:event|unlisten': ({ eventId }) => void listeners.delete(eventId as number),
 				'plugin:window|destroy': () => {
@@ -167,6 +206,26 @@ for (const layout of ['single', 'records'] as const) {
 			await installFakeTauri(page);
 			await page.goto(`/?workspace=${layout}`);
 			await expect(page.getByLabel('New note')).toBeVisible();
+		});
+
+		test('the data moves from the browser storage into files once, and stays there', async ({ page }) => {
+			await add(page, 'Before the file store');
+			await onFake(page, 'fake.fileStore = true');
+			await page.reload();
+			await expect(notes(page).filter({ hasText: 'Before the file store' })).toBeVisible();
+			const moved = (await fakeState(page)).store!;
+			expect(Object.keys(moved).length).toBeGreaterThan(0);
+			await add(page, 'In the files');
+			// (only the files have it: the browser storage was left as it was)
+			const after = (await fakeState(page)).store!;
+			expect(Object.values(after).some((v) => v.includes('In the files'))).toBe(true);
+			await onFake(page, 'fake.fileStore = false');
+			await page.reload();
+			await expect(notes(page).filter({ hasText: 'Before the file store' })).toBeVisible();
+			await expect(notes(page).filter({ hasText: 'In the files' })).toHaveCount(0);
+			await onFake(page, 'fake.fileStore = true');
+			await page.reload();
+			await expect(notes(page).filter({ hasText: 'In the files' })).toBeVisible();
 		});
 
 		test('import with a preview, and export where the user chooses', async ({ page }) => {

@@ -8,7 +8,7 @@ publish = false
 
 [features]
 # the desktop shell: single instance, the file commands, portable mode, the main window, the log
-desktop = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-plugin-log", "dep:tauri-plugin-single-instance", "dep:log", "dep:serde", "dep:serde_json"]
+desktop = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-plugin-log", "dep:tauri-plugin-single-instance", "dep:log", "dep:serde", "dep:serde_json", "dep:sha2"]
 # syncing with phones (WebRTC) and other PCs (TLS), and pairing them
 sync = [
   "desktop",

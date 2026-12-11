@@ -277,7 +277,7 @@ if (isDesktop) {
 
 ### `keel/workspace`: the app's data in the browser storage
 
-The working copy in IndexedDB (also in the desktop app, whose window is a browser engine): every
+The working copy in IndexedDB (in the desktop app: in files in its data folder, see below): every
 change is saved before it's shown, one at a time; undo/redo; import (planned, applied, undone) and
 export; the desktop app's backup file (a few seconds after each change and when the window closes);
 clearing; other tabs (a save tells them to reload; a tab whose save comes after another tab's
@@ -346,6 +346,18 @@ The data must be immutable, and a change must keep the unchanged objects: the wo
 identity (whether something changed, what undo still applies to, which records to write, what the
 backup has). All apps on one origin share one IndexedDB store (Keel's src/kv, the database idb-keyval used before): every key and prefix must be
 the app's own (an empty one is refused); nothing outside them is ever deleted.
+
+**The desktop app's data in files** (2026-12): in the desktop app the same keys and values are kept
+in `<data dir>/workspace/` (the crate's `desktop::store`: `index.json` names a blob per key,
+`blobs/<sha256>`; a commit writes the new blobs, then replaces `index.json` atomically), where Keel's
+desktop app can sync them while the app is closed (no other program can read a webview's
+IndexedDB). The commands (`workspace_open`, `workspace_read`, `workspace_commit`) come with
+`keel::generate_handler!`. Upgrade path: the first start copies the app's keys from IndexedDB into
+the files in one commit and leaves IndexedDB as it was, with the marker `<workspace key>:moved-to-files`
+(never copied twice). A damaged store reads as unreadable data (Clear moves it to
+`workspace-damaged-<time>` and starts a new one). A faked Tauri without these commands (the apps'
+desktop e2e tests) keeps using IndexedDB; a test that wants the files fakes the three commands
+(see Keel's tests/e2e/workspace-desktop.spec.ts).
 
 Moving an app to it: the options carry the app's existing keys, literally (they're on users'
 devices). Keep an e2e test in the app that seeds its stored keys (workspace, records, before import,

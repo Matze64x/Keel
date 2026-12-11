@@ -17,6 +17,7 @@ pub mod files;
 pub mod lock;
 pub mod log_buffer;
 pub mod settings;
+pub mod store;
 
 pub use data_dir::DataDir;
 pub use files::{write_atomic, write_private};

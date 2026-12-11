@@ -1,5 +1,6 @@
 /** What `keel/workspace` needs to know about the app's data, its storage and its desktop side. */
 import type { DesktopFiles } from '../desktop/tauri';
+import type { StorageBackend, StoreKeys } from './backend';
 import type { Dataset, Issue, ParseResult, StoredBase, SyncStore } from './data';
 
 export type { Dataset, Issue, ParseResult, StoredBase, SyncStore };
@@ -104,6 +105,11 @@ export interface WorkspaceOptions<D extends object, Plan extends { readonly next
 	readonly backupDelayMs?: number;
 	/** How many edits can be undone; default 50 */
 	readonly undoDepth?: number;
+	/**
+	 * Where the keys are kept (made with every key the storage uses); default: files in the desktop
+	 * app (`FileBackend`), else IndexedDB. Keel's desktop app passes a file store in another app's folder.
+	 */
+	readonly backend?: (keys: StoreKeys) => StorageBackend;
 }
 
 export interface ImportSource<D> {
