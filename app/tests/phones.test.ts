@@ -1,169 +1,244 @@
 /**
- * Giving a phone other PCs (src/phones.svelte.ts): Keel answers the phone in this PC's app's
- * place, asks what it has, has the other PC's Keel accept it (its token's hash) where it's new, and
- * gives the phone those PCs.
+ * Phones connected to Keel (src/phones.svelte.ts) and the changes made to them (src/actions.ts):
+ * Keel answers phones for the closed apps, asks a phone that connects what it has, and changes it
+ * through that connection: a PC added (that PC's Keel accepts the phone's new token first),
+ * removed (on both sides), its name and data set renamed.
  */
 import { describe, expect, it } from 'vitest';
-import { othersOf, pairApp } from '../src/net.svelte';
-import { PhoneHandoff } from '../src/phones.svelte';
+import { addPcPairing, removePairing, renameDataset, renameOne, type Context } from '../src/actions';
+import { buildGrid, pairingCandidates, type Copy } from '../src/model';
+import { pairApp } from '../src/net.svelte';
+import { PhoneHub } from '../src/phones.svelte';
+import { DeviceStore } from '../src/store.svelte';
 import { laptopOnDesk, settle, twoPcs, type Pc } from './helpers';
 
 const PHONE = { id: '0123456789abcdef', name: 'iPhone', pairedAt: 1, fingerprint: null };
+const DISCIPLINE = 'matze64x.discipline';
+const KNOWN = [{ name: 'Discipline', identifier: DISCIPLINE }];
+const DATASET = { id: 'ds1', name: 'Mine', renamedAt: 5 };
 const sha256 = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))), (b) => b.toString(16).padStart(2, '0')).join('');
 
-type KeelMessage = { type: string; v: number; from: string; add: { pcId: string; name: string; token: string }[]; remove: string[] };
+type KeelMessage = { type: string; v: number; from: string; add: { pcId: string; name: string; token: string }[]; remove: string[]; name?: string; dataset?: typeof DATASET };
 
-/** A phone (as keel/sync's phone side answers Keel): its pairings, changed by what Keel sends */
-function phone(desk: Pc, has: { pcId: string; name: string }[]) {
-	const pairings = [...has];
+/** A phone (as keel/sync's phone side answers Keel): its pairings, name and data set, changed by what Keel sends */
+function phone(desk: Pc, has: { pcId: string; name: string }[], { renames = true } = {}) {
+	const state = { pairings: [...has], name: PHONE.name, dataset: DATASET };
 	desk.phoneReply = (m) => {
 		const message = m as KeelMessage;
-		for (const id of message.remove) pairings.splice(pairings.findIndex((p) => p.pcId === id), 1);
-		pairings.push(...message.add.map((p) => ({ pcId: p.pcId, name: p.name })));
-		return { type: 'keel-done', v: 1, pairings: [...pairings] };
+		for (const id of message.remove) state.pairings.splice(state.pairings.findIndex((p) => p.pcId === id), 1);
+		state.pairings.push(...message.add.map((p) => ({ pcId: p.pcId, name: p.name })));
+		if (renames && message.name) state.name = message.name;
+		if (renames && message.dataset) state.dataset = message.dataset;
+		return { type: 'keel-done', v: 1, pairings: [...state.pairings], ...(renames ? { device: { id: PHONE.id, name: state.name }, dataset: state.dataset } : {}) };
 	};
-	return pairings;
+	return state;
 }
 
-/** Desk and laptop with Discipline paired between them, the phone paired with the desk's */
-async function paired() {
+/** Desk and laptop with Discipline paired between them, the phone paired with the desk's; Keel on the desk answers phones */
+async function connected() {
 	const pcs = await twoPcs();
 	const { desk, laptop } = pcs;
 	await pairApp(desk.net, desk.local, desk.discipline, laptopOnDesk(desk));
 	desk.discipline = { ...desk.discipline, phones: [PHONE] };
 	desk.net.sendInventory();
 	laptop.net.sendInventory();
+	const hub = new PhoneHub(desk.backend);
+	hub.from = 'desk';
+	await hub.start();
+	await hub.serve([desk.discipline]);
 	await settle();
-	return pcs;
+	const ctx: Context = { net: desk.net, hub, store: new DeviceStore(desk.backend), invoke: desk.backend.invoke, reload: async () => {} };
+	return { ...pcs, hub, ctx };
 }
 
 /** The phone connects to the desk's app (answered by Keel) */
-function phoneConnects(desk: Pc, phoneId = PHONE.id) {
-	desk.emit('keel-phone', { identifier: 'matze64x.discipline', event: 'connected', conn: 3, phoneId, phoneName: 'iPhone' });
+async function phoneConnects(desk: Pc, phoneId = PHONE.id, conn = 3) {
+	desk.emit('keel-phone', { identifier: DISCIPLINE, event: 'connected', conn, phoneId, phoneName: 'iPhone' });
+	await settle();
 }
 
-async function handoff(desk: Pc, give = true) {
-	const h = new PhoneHandoff(desk.discipline, PHONE, [{ other: othersOf(desk.discipline, desk.net.peers)[0]!, give }], desk.net, desk.backend);
-	await h.start();
-	return h;
+/** The grid as the desk's Keel shows it */
+const gridOf = (desk: Pc, hub: PhoneHub, ctx: Context) =>
+	buildGrid({ known: KNOWN, thisPc: { id: 'desk', name: 'desk' }, apps: [desk.discipline], peers: desk.net.peers, sessions: hub.sessions, store: ctx.store.data, connected: true });
+
+function copyOf(desk: Pc, hub: PhoneHub, ctx: Context, copyId: string): Copy {
+	const grid = gridOf(desk, hub, ctx);
+	const copy = [...grid.rows.map((r) => r.cells[DISCIPLINE]), ...(grid.unassigned[DISCIPLINE] ?? [])].find((c) => c?.copyId === copyId);
+	if (!copy) throw new Error(`no copy ${copyId}`);
+	return copy;
 }
 
-describe('giving a phone other PCs', () => {
-	it('asks the phone first; the laptop accepts it (its token’s hash) before the phone gets the laptop with that token', async () => {
-		const { desk, laptop } = await paired();
-		phone(desk, [{ pcId: 'dev-desk', name: 'desk' }]);
-		const h = await handoff(desk);
+describe('phones connected to Keel', () => {
+	it('answers phones for a closed app; a phone that connects is asked what it has and shows as changeable', async () => {
+		const { desk, hub, ctx } = await connected();
 		expect(desk.serving).toBe(true);
-		expect(h.state.step).toBe('waiting');
-		phoneConnects(desk);
-		await settle();
-		const [ask, give] = desk.toPhone as KeelMessage[];
-		expect(ask).toEqual({ type: 'keel', v: 1, from: 'desk', add: [], remove: [] });
-		expect(give!.add).toEqual([{ pcId: 'dev-laptop', name: 'laptop', ip: '192.168.1.20', port: 47680, ufrag: 'ufrag-laptop', pass: 'pass-laptop', fingerprint: 'fp-laptop', token: expect.stringMatching(/^[0-9a-f]{64}$/) }]);
+		expect(hub.serving).toEqual({ [DISCIPLINE]: '192.168.1.10:47680' });
+		phone(desk, [{ pcId: 'dev-desk', name: 'desk' }]);
+		await phoneConnects(desk);
+		expect(desk.toPhone).toEqual([{ type: 'keel', v: 1, from: 'desk', add: [], remove: [] }]);
+		const copy = copyOf(desk, hub, ctx, PHONE.id);
+		expect(copy).toMatchObject({ kind: 'phone', name: 'iPhone', locked: '', dataset: DATASET, pcs: [{ id: 'dev-desk', name: 'desk' }], device: null });
+		expect(copy.place.at).toBe('phone');
+	});
+
+	it('adds the laptop: the laptop accepts the phone’s new token first, then the phone gets the laptop with it', async () => {
+		const { desk, laptop, hub, ctx } = await connected();
+		phone(desk, [{ pcId: 'dev-desk', name: 'desk' }]);
+		await phoneConnects(desk);
+		const copy = copyOf(desk, hub, ctx, PHONE.id);
+		const [laptopCopy] = pairingCandidates(gridOf(desk, hub, ctx), copy);
+		expect(laptopCopy?.copyId).toBe('dev-laptop');
+		await addPcPairing(ctx, copy, laptopCopy!);
+		const give = desk.toPhone[1] as KeelMessage;
+		expect(give.add).toEqual([{ pcId: 'dev-laptop', name: 'laptop', ip: '192.168.1.20', port: 47680, ufrag: 'ufrag-laptop', pass: 'pass-laptop', fingerprint: 'fp-laptop', token: expect.stringMatching(/^[0-9a-f]{64}$/) }]);
 		expect(laptop.discipline.phones.map((p) => p.id)).toEqual([PHONE.id]);
-		expect(laptop.tokenHashes.get(PHONE.id)).toBe(await sha256(give!.add[0]!.token));
-		expect(h.state).toEqual({ step: 'done', knows: ['desk', 'laptop'], failed: [] });
-		expect(desk.serving).toBe(false);
+		expect(laptop.tokenHashes.get(PHONE.id)).toBe(await sha256(give.add[0]!.token));
+		expect(hub.session(DISCIPLINE, PHONE.id)?.pairings?.map((p) => p.pcId)).toEqual(['dev-desk', 'dev-laptop']);
+		// (no longer offered)
+		expect(pairingCandidates(gridOf(desk, hub, ctx), copyOf(desk, hub, ctx, PHONE.id))).toEqual([]);
 	});
 
-	it('a PC the phone has already keeps its token (never replaced)', async () => {
-		const { desk, laptop } = await paired();
+	it('removes the laptop from the phone, and the phone from the laptop', async () => {
+		const { desk, laptop, hub, ctx } = await connected();
 		laptop.linkPhone({ id: PHONE.id, name: 'iPhone', tokenHash: 'a'.repeat(64) });
 		laptop.net.sendInventory();
-		await settle();
 		phone(desk, [{ pcId: 'dev-desk', name: 'desk' }, { pcId: 'dev-laptop', name: 'laptop' }]);
-		const h = await handoff(desk);
-		phoneConnects(desk);
-		await settle();
-		expect(desk.toPhone).toHaveLength(1);
-		expect(laptop.tokenHashes.get(PHONE.id)).toBe('a'.repeat(64));
-		expect(h.state).toEqual({ step: 'done', knows: ['desk', 'laptop'], failed: [] });
-	});
-
-	it('a PC that forgot the phone (the phone still has it) gets a new token for it', async () => {
-		const { desk, laptop } = await paired();
-		phone(desk, [{ pcId: 'dev-desk', name: 'desk' }, { pcId: 'dev-laptop', name: 'laptop' }]);
-		const h = await handoff(desk);
-		phoneConnects(desk);
-		await settle();
-		const give = desk.toPhone[1] as { add: { pcId: string; token: string }[] };
-		expect(give.add.map((p) => p.pcId)).toEqual(['dev-laptop']);
-		expect(laptop.tokenHashes.get('0123456789abcdef')).toBe(await sha256(give.add[0]!.token));
-		expect(h.state.step).toBe('done');
-	});
-
-	it('a PC unticked: taken from the phone, and the phone from that PC', async () => {
-		const { desk, laptop } = await paired();
-		laptop.linkPhone({ id: PHONE.id, name: 'iPhone', tokenHash: 'a'.repeat(64) });
-		laptop.net.sendInventory();
-		await settle();
-		phone(desk, [{ pcId: 'dev-desk', name: 'desk' }, { pcId: 'dev-laptop', name: 'laptop' }]);
-		const h = await handoff(desk, false);
-		phoneConnects(desk);
-		await settle();
+		await phoneConnects(desk);
+		const note = await removePairing(ctx, copyOf(desk, hub, ctx, PHONE.id), 'pc', 'dev-laptop', copyOf(desk, hub, ctx, 'dev-laptop'));
+		expect(note).toBe(null);
 		expect(desk.toPhone[1]).toMatchObject({ add: [], remove: ['dev-laptop'] });
 		expect(laptop.discipline.phones).toEqual([]);
-		expect(h.state).toMatchObject({ step: 'done', knows: ['desk'] });
 	});
 
-	it('a phone too old for Keel’s message: nothing changes anywhere, and it says to update', async () => {
-		const { desk, laptop } = await paired();
-		desk.phoneReply = () => ({ type: 'error', message: 'The other device did not introduce itself.' });
-		const h = await handoff(desk);
-		phoneConnects(desk);
-		await settle();
-		expect(h.state).toEqual({ step: 'failed', error: 'Update Discipline on iPhone first: its version can’t take PCs from Keel.' });
-		expect(laptop.discipline.phones).toEqual([]);
-		expect(desk.serving).toBe(false);
-	});
-
-	it('the phone goes away while giving: it fails (try again), and Keel stops answering', async () => {
-		const { desk } = await paired();
-		const h = await handoff(desk);
-		phoneConnects(desk);
-		await settle();
-		desk.emit('keel-phone', { identifier: 'matze64x.discipline', event: 'closed', conn: 3 });
-		await settle();
-		expect(h.state).toEqual({ step: 'failed', error: 'iPhone closed the connection. Try again.' });
-		expect(desk.serving).toBe(false);
-	});
-
-	it('another phone connecting meanwhile is closed, not given anything', async () => {
-		const { desk } = await paired();
-		const h = await handoff(desk);
-		phoneConnects(desk, 'fedcba9876543210');
-		await settle();
-		expect(desk.toPhone).toEqual([]);
-		expect(desk.calls).toContainEqual(['keel_phone_close', { identifier: 'matze64x.discipline', conn: 3 }]);
-		expect(h.state.step).toBe('waiting');
-	});
-
-	it('the laptop’s app is open: the phone gets nothing from it, and it says why', async () => {
-		const { desk, laptop } = await paired();
+	it('the laptop’s app is open: it isn’t offered, and removing it there waits (said so)', async () => {
+		const { desk, laptop, hub, ctx } = await connected();
+		laptop.linkPhone({ id: PHONE.id, name: 'iPhone', tokenHash: 'a'.repeat(64) });
+		laptop.discipline = { ...laptop.discipline, state: 'running' };
 		laptop.open = true;
+		laptop.net.sendInventory();
 		phone(desk, [{ pcId: 'dev-desk', name: 'desk' }]);
-		const h = await handoff(desk);
-		phoneConnects(desk);
-		await settle();
+		await phoneConnects(desk);
+		expect(pairingCandidates(gridOf(desk, hub, ctx), copyOf(desk, hub, ctx, PHONE.id))).toEqual([]);
+		const laptopCopy = copyOf(desk, hub, ctx, 'dev-laptop');
+		expect(laptopCopy.locked).toBe('Discipline is open on laptop: close it to change this.');
+		// (the phone is connected through the desk's app: that pairing is the connection, the phone keeps it)
+		const note = await removePairing(ctx, copyOf(desk, hub, ctx, 'dev-desk'), 'phone', PHONE.id, copyOf(desk, hub, ctx, PHONE.id));
+		expect(note).toBe('iPhone still lists this PC: remove it there (its Settings → Devices).');
+		expect(desk.discipline.phones).toEqual([]);
 		expect(desk.toPhone).toHaveLength(1);
-		expect(h.state).toEqual({ step: 'done', knows: ['desk'], failed: ['laptop: Discipline is open. Close it to change its devices here.'] });
+		// (the laptop's side can't be changed: noted)
+		await expect(removePairing(ctx, laptopCopy, 'phone', PHONE.id, null)).rejects.toThrow('Discipline is open on laptop');
 	});
 
-	it('the laptop runs an older Keel (no phones in its inventory): it says to update it there', async () => {
-		const { desk, laptop } = await paired();
-		const { phones: _, udpPort: __, iceUfrag: ___, icePass: ____, ...old } = { ...laptop.discipline, pcs: laptop.discipline.pcs.map((p) => ({ id: p.id, fingerprint: p.fingerprint })) };
-		desk.emit('sync-message', { conn: 1, text: JSON.stringify({ t: 'inventory', v: 1, name: 'laptop', ip: '192.168.1.20', apps: [old] }) });
-		await settle();
+	it('renames the phone and its data set through the connection', async () => {
+		const { desk, hub, ctx } = await connected();
 		phone(desk, [{ pcId: 'dev-desk', name: 'desk' }]);
-		const h = await handoff(desk);
-		phoneConnects(desk);
-		await settle();
-		expect(h.state).toEqual({ step: 'done', knows: ['desk'], failed: ['laptop: update Keel on laptop first'] });
+		await phoneConnects(desk);
+		await renameOne(ctx, copyOf(desk, hub, ctx, PHONE.id), 'Pocket');
+		await renameDataset(ctx, copyOf(desk, hub, ctx, PHONE.id), 'Home');
+		expect(desk.toPhone.slice(1)).toMatchObject([{ name: 'Pocket' }, { dataset: { id: 'ds1', name: 'Home' } }]);
+		expect(copyOf(desk, hub, ctx, PHONE.id)).toMatchObject({ name: 'Pocket', dataset: { id: 'ds1', name: 'Home' } });
 	});
 
-	it('this PC’s app is open: it can’t start', async () => {
-		const { desk } = await paired();
-		desk.open = true;
-		await expect(handoff(desk)).rejects.toThrow('Discipline is open');
+	it('a phone from before renames (no `device` in its answer): it says to update the app', async () => {
+		const { desk, hub, ctx } = await connected();
+		phone(desk, [{ pcId: 'dev-desk', name: 'desk' }], { renames: false });
+		await phoneConnects(desk);
+		await expect(renameOne(ctx, copyOf(desk, hub, ctx, PHONE.id), 'Pocket')).rejects.toThrow('Update the app on iPhone to rename it from Keel.');
+	});
+
+	it('a phone too old for Keel’s message: it says to update, and can’t be changed', async () => {
+		const { desk, hub, ctx } = await connected();
+		desk.phoneReply = () => ({ type: 'error', message: 'The other device did not introduce itself.' });
+		await phoneConnects(desk);
+		expect(hub.session(DISCIPLINE, PHONE.id)?.outdated).toBe(true);
+		expect(copyOf(desk, hub, ctx, PHONE.id).locked).toBe('Update Discipline on iPhone to change it from Keel.');
+	});
+
+	it('the app starts on this PC: Keel lets go, and its phones are no longer connected', async () => {
+		const { desk, hub } = await connected();
+		phone(desk, [{ pcId: 'dev-desk', name: 'desk' }]);
+		await phoneConnects(desk);
+		desk.emit('keel-phone-released', DISCIPLINE);
+		await settle();
+		expect(hub.serving).toEqual({});
+		expect(hub.sessions).toEqual([]);
+	});
+
+	it('Connect turned off while a serve is under way: that serve is stopped, not kept', async () => {
+		const pcs = await twoPcs();
+		const hub = new PhoneHub(pcs.desk.backend);
+		const serving = hub.serve([pcs.desk.discipline]);
+		await hub.stopAll();
+		await serving;
+		expect(hub.serving).toEqual({});
+		expect(pcs.desk.serving).toBe(false);
+	});
+
+	it('a phone that doesn’t take what it was sent: the change fails', async () => {
+		const { desk, laptop, hub, ctx } = await connected();
+		laptop.linkPhone({ id: PHONE.id, name: 'iPhone', tokenHash: 'a'.repeat(64) });
+		laptop.net.sendInventory();
+		const state = phone(desk, [{ pcId: 'dev-desk', name: 'desk' }, { pcId: 'dev-laptop', name: 'laptop' }]);
+		await phoneConnects(desk);
+		const reply = desk.phoneReply!;
+		desk.phoneReply = (m) => ({ ...(reply({ ...(m as object), remove: [] }) as object) });
+		await expect(removePairing(ctx, copyOf(desk, hub, ctx, PHONE.id), 'pc', 'dev-laptop', copyOf(desk, hub, ctx, 'dev-laptop'))).rejects.toThrow('iPhone kept a PC it was asked to remove.');
+		// (the laptop still knows the phone: nothing one-sided)
+		expect(laptop.discipline.phones.map((p) => p.id)).toEqual([PHONE.id]);
+		expect(state.pairings.map((p) => p.pcId)).toEqual(['dev-desk', 'dev-laptop']);
+	});
+
+	it('the phone again on a new connection replaces the old one; a closed one ends its session', async () => {
+		const { desk, hub } = await connected();
+		phone(desk, [{ pcId: 'dev-desk', name: 'desk' }]);
+		await phoneConnects(desk);
+		await phoneConnects(desk, PHONE.id, 4);
+		expect(hub.sessions.map((s) => s.conn)).toEqual([4]);
+		expect(desk.calls).toContainEqual(['keel_phone_close', { identifier: DISCIPLINE, conn: 3 }]);
+		desk.emit('keel-phone', { identifier: DISCIPLINE, event: 'closed', conn: 4 });
+		await settle();
+		expect(hub.sessions).toEqual([]);
+	});
+
+	it('this PC’s app is open: Keel doesn’t answer for it, and says why', async () => {
+		const pcs = await twoPcs();
+		pcs.desk.open = true;
+		const hub = new PhoneHub(pcs.desk.backend);
+		await hub.serve([pcs.desk.discipline]);
+		expect(hub.serving).toEqual({});
+		expect(hub.problems[DISCIPLINE]).toContain('Discipline is open');
+	});
+});
+
+describe('the grid', () => {
+	it('this PC’s and the laptop’s copies are on their PCs; a phone is unassigned until it’s assigned, then on its device', async () => {
+		const { desk, hub, ctx } = await connected();
+		phone(desk, [{ pcId: 'dev-desk', name: 'desk' }]);
+		await phoneConnects(desk);
+		ctx.store.ensurePc('desk', 'desk');
+		ctx.store.ensurePc('laptop', 'laptop');
+		let grid = gridOf(desk, hub, ctx);
+		expect(grid.rows.map((r) => [r.device.name, r.cells[DISCIPLINE]?.copyId])).toEqual([
+			['desk', 'dev-desk'],
+			['laptop', 'dev-laptop'],
+		]);
+		expect(grid.unassigned[DISCIPLINE]?.map((c) => c.copyId)).toEqual([PHONE.id]);
+		ctx.store.putDevice({ id: 'p1', name: 'iPhone', kind: 'phone' });
+		ctx.store.assign(`${DISCIPLINE}/${PHONE.id}`, 'p1');
+		grid = gridOf(desk, hub, ctx);
+		expect(grid.rows.map((r) => [r.device.name, r.status])).toEqual([
+			['desk', 'This PC'],
+			['iPhone', 'Connected'],
+			['laptop', 'Connected'],
+		]);
+		expect(grid.unassigned[DISCIPLINE] ?? []).toEqual([]);
+		// the phone gone: shown as seen (from the store), not changeable
+		ctx.store.see({ identifier: DISCIPLINE, copyId: PHONE.id, kind: 'phone', name: 'iPhone', dataset: DATASET, pcs: [{ id: 'dev-desk', name: 'desk' }], phones: [] });
+		desk.emit('keel-phone', { identifier: DISCIPLINE, event: 'closed', conn: 3 });
+		await settle();
+		const away = gridOf(desk, hub, ctx).rows.find((r) => r.device.id === 'p1')!.cells[DISCIPLINE]!;
+		expect(away.place.at).toBe('away');
+		expect(away.locked).toBe('Open the app on the phone with sync on to change it here.');
 	});
 });

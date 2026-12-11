@@ -1,0 +1,275 @@
+/**
+ * The grid Keel shows: a column per app, a row per physical device, a cell per app copy (an app's
+ * identity on a device), and below each column the copies not on a device yet. Built from what's
+ * live (this PC's apps, the connected Keels' apps, the phones connected to Keel) and from what
+ * Keel saw before (the store). Pure: no side effects.
+ */
+import type { Dataset, InstalledApp, KnownApp } from './apps';
+import type { Peer, PeerApp, PeerSession } from './net.svelte';
+import type { PhoneSession } from './phones.svelte';
+import { copyKey, type Kind, type PairedSeen, type PhysicalDevice, type StoreData } from './store.svelte';
+
+/** Where an app copy is, and so who can change it */
+export type Place =
+	| { readonly at: 'here'; readonly app: InstalledApp }
+	| { readonly at: 'peer'; readonly peer: Peer; readonly app: PeerApp }
+	| { readonly at: 'phone'; readonly session: PhoneSession }
+	| { readonly at: 'peer-phone'; readonly peer: Peer; readonly session: PeerSession }
+	/** Not connected: what Keel saw last (seenAt null: only known from another copy's pairings) */
+	| { readonly at: 'away'; readonly seenAt: number | null };
+
+export interface Copy {
+	readonly key: string;
+	readonly identifier: string;
+	readonly copyId: string;
+	readonly kind: Kind;
+	/** The device's name in the app */
+	readonly name: string;
+	readonly dataset: Dataset | null;
+	/** Its PCs (null: not known yet, e.g. a phone that hasn't answered) */
+	readonly pcs: readonly PairedSeen[] | null;
+	readonly phones: readonly PairedSeen[];
+	readonly place: Place;
+	/** Why it can't be changed now ('': it can) */
+	readonly locked: string;
+	/** The device it's on (null: unassigned) */
+	readonly device: string | null;
+	/** Put on its device by Keel (a PC's own apps), not by the user */
+	readonly automatic: boolean;
+}
+
+export interface Row {
+	readonly device: PhysicalDevice;
+	readonly cells: Readonly<Record<string, Copy>>;
+	/** "This PC", "Connected", "Not connected" … */
+	readonly status: string;
+	readonly live: boolean;
+}
+
+export interface Grid {
+	readonly columns: readonly KnownApp[];
+	readonly rows: readonly Row[];
+	/** By app: its copies on no device */
+	readonly unassigned: Readonly<Record<string, readonly Copy[]>>;
+}
+
+export interface GridInput {
+	readonly known: readonly KnownApp[];
+	/** This PC's Keel (its id is this PC's device id); null until it's known */
+	readonly thisPc: { readonly id: string; readonly name: string } | null;
+	readonly apps: readonly InstalledApp[];
+	readonly peers: Readonly<Record<string, Peer>>;
+	readonly sessions: readonly PhoneSession[];
+	readonly store: StoreData;
+	/** Connect is on */
+	readonly connected: boolean;
+}
+
+const STATE_LOCK: Record<InstalledApp['state'], (name: string, where: string) => string> = {
+	closed: () => '',
+	running: (name, where) => `${name} is open on ${where}: close it to change this.`,
+	unknown: (name, where) => `Update ${name} on ${where} and open it once, then close it to change this.`,
+};
+
+export function buildGrid(input: GridInput): Grid {
+	const { known, thisPc, apps, peers, sessions, store } = input;
+	const nameOf = (identifier: string) => known.find((k) => k.identifier === identifier)?.name ?? identifier;
+	const copies = new Map<string, Copy>();
+	/** Copies only heard of (in another copy's pairings): their names, by key */
+	const heard = new Map<string, { identifier: string; copyId: string; kind: Kind; name: string }>();
+	const assignment = (key: string) => {
+		const a = store.assignments[key];
+		return a?.device && store.devices[a.device] && !store.devices[a.device]!.gone ? a.device : null;
+	};
+	const put = (copy: Omit<Copy, 'key' | 'device' | 'automatic'> & { device?: string }) => {
+		const key = copyKey(copy.identifier, copy.copyId);
+		const automatic = copy.device !== undefined;
+		copies.set(key, { ...copy, key, device: copy.device ?? assignment(key), automatic });
+		return key;
+	};
+	const hear = (identifier: string, list: readonly PairedSeen[] | null, kind: Kind) => {
+		for (const p of list ?? []) {
+			const key = copyKey(identifier, p.id);
+			if (!heard.has(key)) heard.set(key, { identifier, copyId: p.id, kind, name: p.name });
+		}
+	};
+
+	// this PC's apps
+	for (const app of apps) {
+		if (!app.deviceId) continue;
+		const pcs = app.pcs.map((p) => ({ id: p.id, name: p.name }));
+		const phones = app.phones.map((p) => ({ id: p.id, name: p.name }));
+		put({
+			identifier: app.identifier,
+			copyId: app.deviceId,
+			kind: 'pc',
+			name: app.deviceName ?? 'PC',
+			dataset: app.dataset,
+			pcs,
+			phones,
+			place: { at: 'here', app },
+			locked: app.error ?? STATE_LOCK[app.state](app.name, 'this PC'),
+			...(thisPc ? { device: thisPc.id } : {}),
+		});
+		hear(app.identifier, pcs, 'pc');
+		hear(app.identifier, phones, 'phone');
+	}
+	// the connected Keels' apps
+	for (const peer of Object.values(peers)) {
+		for (const app of peer.apps) {
+			if (!app.deviceId) continue;
+			const pcs = app.pcs.map((p) => ({ id: p.id, name: p.name ?? 'PC' }));
+			const phones = app.phoneNames ?? app.phones.map((id) => ({ id, name: 'Phone' }));
+			put({
+				identifier: app.identifier,
+				copyId: app.deviceId,
+				kind: 'pc',
+				name: app.deviceName ?? peer.name,
+				dataset: app.dataset ?? null,
+				pcs,
+				phones,
+				place: { at: 'peer', peer, app },
+				locked: STATE_LOCK[app.state](nameOf(app.identifier), peer.name),
+				device: peer.id,
+			});
+			hear(app.identifier, pcs, 'pc');
+			hear(app.identifier, phones, 'phone');
+		}
+	}
+	// phones connected here, then to other Keels
+	for (const session of sessions) {
+		const pcs = session.pairings?.map((p) => ({ id: p.pcId, name: p.name })) ?? null;
+		put({
+			identifier: session.identifier,
+			copyId: session.phoneId,
+			kind: 'phone',
+			name: session.name,
+			dataset: session.dataset,
+			pcs,
+			phones: [],
+			place: { at: 'phone', session },
+			locked: session.outdated ? `Update ${nameOf(session.identifier)} on ${session.name} to change it from Keel.` : session.pairings === null ? 'Waiting for the phone…' : '',
+		});
+		hear(session.identifier, pcs, 'pc');
+	}
+	for (const peer of Object.values(peers)) {
+		for (const session of peer.sessions) {
+			const key = copyKey(session.identifier, session.phoneId);
+			if (copies.has(key)) continue;
+			const pcs = session.pairings?.map((p) => ({ id: p.pcId, name: p.name })) ?? null;
+			put({
+				identifier: session.identifier,
+				copyId: session.phoneId,
+				kind: 'phone',
+				name: session.name,
+				dataset: session.dataset,
+				pcs,
+				phones: [],
+				place: { at: 'peer-phone', peer, session },
+				locked: `Connected to Keel on ${peer.name}: change it there.`,
+			});
+			hear(session.identifier, pcs, 'pc');
+		}
+	}
+	// what Keel saw before
+	for (const [key, seen] of Object.entries(store.seen)) {
+		if (copies.has(key)) continue;
+		put({
+			identifier: seen.identifier,
+			copyId: seen.copyId,
+			kind: seen.kind,
+			name: seen.name,
+			dataset: seen.dataset,
+			pcs: seen.pcs,
+			phones: seen.phones,
+			place: { at: 'away', seenAt: seen.seenAt },
+			locked: away(seen.kind, input.connected),
+		});
+		hear(seen.identifier, seen.pcs, 'pc');
+		hear(seen.identifier, seen.phones, 'phone');
+	}
+	// only heard of
+	for (const [key, h] of heard) {
+		if (copies.has(key) || !known.some((k) => k.identifier === h.identifier)) continue;
+		put({ ...h, dataset: null, pcs: null, phones: [], place: { at: 'away', seenAt: null }, locked: away(h.kind, input.connected) });
+	}
+
+	// rows: the devices with a copy on them (this PC always), by name
+	const byDevice = new Map<string, Record<string, Copy>>();
+	const unassigned: Record<string, Copy[]> = {};
+	for (const copy of copies.values()) {
+		if (!known.some((k) => k.identifier === copy.identifier)) continue;
+		if (copy.device) {
+			const cells = byDevice.get(copy.device) ?? {};
+			// (two copies of one app on one device: the live one shows, the other stays unassigned)
+			const other = cells[copy.identifier];
+			if (!other || (other.place.at === 'away' && copy.place.at !== 'away')) {
+				if (other) (unassigned[copy.identifier] ??= []).push({ ...other, device: null });
+				cells[copy.identifier] = copy;
+			} else {
+				(unassigned[copy.identifier] ??= []).push({ ...copy, device: null });
+			}
+			byDevice.set(copy.device, cells);
+		} else {
+			(unassigned[copy.identifier] ??= []).push(copy);
+		}
+	}
+	if (thisPc && !byDevice.has(thisPc.id)) byDevice.set(thisPc.id, {});
+	const rows: Row[] = [...byDevice.entries()]
+		.map(([id, cells]) => {
+			const device: PhysicalDevice = store.devices[id] ?? (id === thisPc?.id ? { id, name: thisPc.name, kind: 'pc', at: 0 } : { id, name: peers[id]?.name ?? 'PC', kind: 'pc', at: 0 });
+			const values = Object.values(cells);
+			const here = id === thisPc?.id;
+			const live = here || peers[id] !== undefined || values.some((c) => c.place.at === 'phone' || c.place.at === 'peer-phone');
+			const seen = Math.max(0, ...values.map((c) => (c.place.at === 'away' ? (c.place.seenAt ?? 0) : 0)));
+			const status = here ? 'This PC' : live ? 'Connected' : seen ? seenText(seen) : 'Not connected';
+			return { device, cells, status, live };
+		})
+		.sort((a, b) => a.device.name.localeCompare(b.device.name, undefined, { sensitivity: 'base' }) || a.device.id.localeCompare(b.device.id));
+	for (const list of Object.values(unassigned)) list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+	return { columns: known, rows, unassigned };
+}
+
+function away(kind: Kind, connected: boolean): string {
+	if (kind === 'phone') return connected ? 'Open the app on the phone with sync on to change it here.' : 'Turn on Connect, then open the app on the phone with sync on to change it here.';
+	return connected ? 'That PC isn’t connected: open Keel there.' : 'Turn on Connect (and open Keel on that PC) to change it here.';
+}
+
+/** A copy's name for one of its paired devices: the device Keel has it on, else the name it was paired with */
+export function pairedName(grid: Grid, identifier: string, paired: PairedSeen): string {
+	for (const row of grid.rows) if (row.cells[identifier]?.copyId === paired.id) return row.device.name;
+	return paired.name;
+}
+
+/** The copies of an app on PCs that a copy could be paired with right now */
+export function pairingCandidates(grid: Grid, copy: Copy): Copy[] {
+	const all = [...grid.rows.map((r) => r.cells[copy.identifier]), ...(grid.unassigned[copy.identifier] ?? [])].filter((c): c is Copy => c !== undefined);
+	return all.filter((c) => c.kind === 'pc' && c.key !== copy.key && c.locked === '' && (c.place.at === 'here' || c.place.at === 'peer') && !(copy.pcs ?? []).some((p) => p.id === c.copyId));
+}
+
+const DAY = 86_400_000;
+
+/** "Seen today", "Seen 3 days ago", "Seen 12/1/2026" */
+export function seenText(ms: number, now = Date.now()): string {
+	const days = Math.floor(now / DAY) - Math.floor(ms / DAY);
+	if (days <= 0) return 'Seen today';
+	if (days === 1) return 'Seen yesterday';
+	if (days < 7) return `Seen ${days} days ago`;
+	return `Seen ${new Date(ms).toLocaleDateString()}`;
+}
+
+/** Where a copy is, in a few words */
+export function placeText(copy: Copy): string {
+	switch (copy.place.at) {
+		case 'here':
+			return copy.locked ? (copy.place.app.state === 'running' ? 'Open on this PC' : 'Can’t be changed') : 'Closed on this PC';
+		case 'peer':
+			return copy.locked ? 'Open there' : 'Connected';
+		case 'phone':
+			return 'Connected';
+		case 'peer-phone':
+			return `Connected to ${copy.place.peer.name}`;
+		case 'away':
+			return copy.place.seenAt ? seenText(copy.place.seenAt) : 'Not seen yet';
+	}
+}

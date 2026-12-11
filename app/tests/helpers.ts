@@ -4,7 +4,7 @@
  * messages through.
  */
 import type { InstalledApp } from '../src/apps';
-import { KeelNet, othersOf, type Backend, type LocalApps, type OtherPc, type OtherPhone } from '../src/net.svelte';
+import { KeelNet, othersOf, type Backend, type LocalApps, type OtherPc, type OtherPhone, type SharedState } from '../src/net.svelte';
 
 export const settle = async () => {
 	for (let i = 0; i < 50; i++) await new Promise((r) => setTimeout(r, 0));
@@ -20,6 +20,8 @@ export class Pc {
 	readonly net: KeelNet;
 	/** The fake desktop side (for other parts of the app under test) */
 	backend!: Backend;
+	/** What this PC's Keel shares besides its apps (a test sets its own) */
+	shared: SharedState = { devices: () => null, sessions: () => [], receiveDevices: () => {} };
 
 	constructor(
 		readonly id: string,
@@ -39,6 +41,8 @@ export class Pc {
 			icePass: `pass-${id}`,
 			phones: [],
 			pcs: [],
+			dataset: null,
+			served: false,
 		};
 		const backend: Backend = (this.backend = {
 			invoke: async <T>(command: string, args: Record<string, unknown> = {}) => this.#invoke(command, args) as T,
@@ -53,6 +57,7 @@ export class Pc {
 			() => [this.discipline],
 			async () => this.net.sendInventory(),
 			backend,
+			{ devices: () => this.shared.devices(), sessions: () => this.shared.sessions(), receiveDevices: (d) => this.shared.receiveDevices(d) },
 		);
 	}
 
@@ -133,6 +138,14 @@ export class Pc {
 				return { address: `${this.ip}:47680`, deviceId: this.discipline.deviceId, name: this.id, fingerprint: this.discipline.fingerprint };
 			case 'keel_phones_stop':
 				this.serving = false;
+				return null;
+			case 'keel_rename':
+				if (this.open) throw new Error('Discipline is open. Close it to change its devices here.');
+				this.discipline = { ...this.discipline, deviceName: args['name'] as string };
+				return null;
+			case 'keel_rename_dataset':
+				if (this.open) throw new Error('Discipline is open. Close it to change its devices here.');
+				this.discipline = { ...this.discipline, dataset: args['dataset'] as InstalledApp['dataset'] };
 				return null;
 			case 'keel_phone_send': {
 				const message = JSON.parse(args['text'] as string) as unknown;

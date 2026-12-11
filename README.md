@@ -458,9 +458,18 @@ desktop app instead of the app (the app is closed there; same port, key and toke
 message then is `{ "type": "keel", "v": 1, "from", "add": [pairing], "remove": [pcId] }` instead of
 `hello`: the phone adds those PCs (address, key and a token they accept already) and removes those,
 saves, and answers `{ "type": "keel-done", "v": 1, "pairings": [{ pcId, name, fingerprint }] }` (or
-`error`); Keel then closes, which counts as an ordinary end (no failure, a short pause). The Devices
-screen says what Keel changed (`phone.fromKeel`). An older phone ignores the message: it gets
-nothing and reconnects as when a sync failed.
+`error`). Since 2026-12-11 the message may also carry `name` (this device's new name) and `dataset`
+(`{ id, name, renamedAt }`: the same data set's newer name, `adoptDataset`), and the answer has
+`device` (`{ id, name }`) and `dataset`; Keel stays connected while its user changes things (a
+message per change) and its closing counts as an ordinary end (no failure, a short pause). The
+Devices screen says what Keel changed (`phone.fromKeel`). An older phone ignores the message: it
+gets nothing and reconnects as when a sync failed.
+
+**The data set's mirror** (2026-12-11): a desktop app writes its data set into `sync.json`
+(`dataset`, command `sync_set_dataset`, at start, on a change and when sync is turned on) so Keel's
+desktop app can show it while the app is closed. Keel renames it there (a newer `renamedAt`), and the
+app takes that name at its next start (`SyncStore.adoptDataset`; the workspace saves it and passes it
+on as a rename made there).
 
 **The data set check** (2026-12): two devices' data that isn't related, e.g. two people's habits
 after pairing the wrong phone, is never merged without asking. Each side's data set
@@ -700,30 +709,43 @@ Keel reads every app's files (all of them write every field).
 in its data folder (`desktop::lock`, taken in `setup`; released when the process ends, also when
 it's killed). Keel's desktop app (below) changes an app's `sync.json` only while it can take that
 lock, i.e. the app is closed; an app starting meanwhile waits for it (up to 3 s, then it starts and
-takes the lock as soon as it's free). `sync.json` keeps fields a version doesn't know
+takes the lock as soon as it's free) and says so in `keel.want` (touched every second while it
+waits, removed once it holds the lock): Keel answering phones in its place lets go at once
+(`lock::wanted`), so the app gets its usual port. Holding the lock, the app writes `keel.want` into
+`keel.lock` (`STEPS_ASIDE`): Keel answers phones only for an app whose last run did (an older one
+wouldn't ask for its port back). `sync.json` keeps fields a version doesn't know
 (`SyncState::other`), so an older reader never drops a newer one's.
 
 ### Keel's desktop app (`app/`)
 
-Keel's own desktop app (Tauri, identifier `matze64x.keel`, program `keel`): every app installed on
-this PC (its data folder `<system data folder>/<identifier>`; portable copies aren't found), this
-PC's name in it, its paired phones and PCs, and removing one while the app is closed. The apps'
-identifiers are in `keel::known::APPS`, Keel's own names in `keel::known::KEEL`.
+Keel's own desktop app (Tauri, identifier `matze64x.keel`, program `keel`): every device with the
+user's apps and every app copy's settings in one grid (app/src/Grid.svelte). A column per app, a row
+per physical device (sorted by name; opening one opens its settings in every column), a cell per app
+copy (an app's identity on a device); below each column, the copies not on a device yet. The apps
+installed on this PC are found by their data folder (`<system data folder>/<identifier>`; portable
+copies aren't found); the apps' identifiers are in `keel::known::APPS`, Keel's own names in
+`keel::known::KEEL`.
 
-**Keel ↔ Keel:** the Keels on the user's PCs pair with each other ("Other PCs": Connect, then
-"Pair a PC" on both, and compare the code, as the apps' PCs do; the keel crate's sync with Keel's
-names, `keel::known::KEEL`). While two are connected, each app's card lists the other PC: **Pair**
-pairs that app's two copies (the other Keel adds this PC's copy first, then this one adds the
-other's; undone there if it fails here), **Unpair** removes both. Each Keel changes only its own
-PC's apps, and only while they're closed. Their messages: app/src/net.svelte.ts.
-
-**Phones get the other PCs from Keel:** on an app's card, a paired phone's **Give PCs…** lists the
-other PCs' copies of the app (connected Keels); the user ticks those the phone should sync with and
-opens the app on the phone. Keel answers the phone in this PC's app's place (on its port, with its
-key: `keel::manager::serve_phones`, holding the app's lock meanwhile), has each ticked PC's Keel add
-the phone with a new token's hash (`link-phone`), and sends the phone those PCs with the tokens
-(keel/sync's `keel` message, below); unticked ones are taken from the phone and the phone from them.
-app/src/phones.svelte.ts.
+- **Devices** (app/src/store.svelte.ts, `devices.json` in Keel's data folder): a PC is its Keel
+  (its apps are put on it automatically); a phone is made by the user ("Assign to…" → "New
+  device…"), since each app on a phone has its own id. The list, which copy is on which device and
+  what Keel last saw of each copy are shared with the connected Keels and merged entry by entry
+  (the newer wins; removals are marks, never deletions).
+- **Connect** (off at every start, on the user's own network only): connects to Keel on the other
+  PCs (paired with a code under "Other PCs") and answers phones for every app that's closed on this
+  PC (`keel::manager::serve_phones`: on the app's port, with its key, holding its lock; when the app
+  starts, it asks for its lock (`keel.want`) and Keel lets go at once, port first). A paired phone
+  that opens the app with sync on reaches Keel instead and stays connected while it's open
+  (app/src/phones.svelte.ts).
+- **A copy is changed only while it's connected**: this PC's while its app is closed; another PC's
+  while its Keel is connected and the app is closed there (that Keel changes it); a phone's while
+  it's connected to this Keel (keel/sync's `keel` message). Everything else is shown as Keel saw it
+  last, read-only. The settings: the device's name (one per device: copies that can't be changed
+  then get it the next time they can), the data set's name, the PCs and phones it's paired with
+  (Remove takes the pairing from both sides when both can be changed) and "Add a PC pairing" (the
+  side that's dialed accepts first; a phone gets the PC with a new token that PC accepts).
+  app/src/actions.ts.
+- Keel ↔ Keel messages: app/src/net.svelte.ts.
 
 It's an app on Keel like the others, in its own folder: `app/package.json` installs this repository
 as `keel` (`file:..`, as a copy: `install-links` in app/.npmrc, so it imports what an app gets; run

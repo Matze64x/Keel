@@ -1,114 +1,151 @@
 <!--
-	Keel's desktop app: every app installed on this PC with this PC's name in it and the phones and
-	PCs it's paired with. A device can be removed here while its app is closed (the app holds a lock
-	while it runs). Portable copies aren't listed. With Keel connected on another PC (OtherPcs), an
-	app is paired between the two PCs here: each Keel changes its own PC's copy.
+	Keel's desktop app: every device with the user's apps and every app copy's settings in one grid
+	(Grid.svelte). Connect (off at every start) connects to Keel on the user's other PCs and answers
+	phones for every app that's closed here (phones.svelte.ts). A copy is changed only while it's
+	connected: this PC's while its app is closed, another PC's while its Keel is connected and the
+	app closed there, a phone's while it's connected to this Keel. The rest shows what Keel saw last.
 -->
 <script lang="ts">
 	import { AppSection } from 'keel/settings';
-	import { AppHeader, EmptyState, errorMessage, Modal, ThemeSetting } from 'keel/ui';
-	import { forget, linkPc, listApps, type Device, type InstalledApp } from './apps';
-	import { KeelNet, othersOf, pairApp, unpairApp, type LocalApps, type Other } from './net.svelte';
-	import GivePcs from './GivePcs.svelte';
+	import { AppHeader, errorMessage, Modal, ThemeSetting } from 'keel/ui';
+	import { invoke } from '@tauri-apps/api/core';
+	import { untrack } from 'svelte';
+	import { cantRename, renameOne, type Context } from './actions';
+	import { knownApps, listApps, type InstalledApp, type KnownApp } from './apps';
+	import Grid from './Grid.svelte';
+	import { buildGrid } from './model';
+	import { KeelNet, type PeerSession } from './net.svelte';
 	import OtherPcs from './OtherPcs.svelte';
+	import { PhoneHub } from './phones.svelte';
 	import { settings } from './settings.svelte';
+	import { DeviceStore } from './store.svelte';
 	import { updates } from './updates.svelte';
 
+	/** How often the apps' state is read while connected (an app opened or closed here) */
+	const POLL_MS = 3_000;
+
+	let known = $state<readonly KnownApp[]>([]);
 	let apps = $state<readonly InstalledApp[] | null>(null);
 	let loadError = $state<string | null>(null);
-	/** Why the last change failed, by app */
-	let failures = $state<Record<string, string>>({});
-	/** The device whose removal waits for a second click (`<app>/<kind>/<id>`) */
-	let confirming = $state<string | null>(null);
 	let settingsOpen = $state(false);
-	/** The phone being given other PCs (its app's dialog) */
-	let giving = $state<{ app: InstalledApp; phone: Device } | null>(null);
-	/** Apps being paired or unpaired with another PC right now (their buttons wait) */
-	let busy = $state<readonly string[]>([]);
+	let pcsOpen = $state(false);
+	let switchFailure = $state<string | null>(null);
 
-	async function exclusive(app: InstalledApp, action: () => Promise<void>) {
-		if (busy.includes(app.identifier)) return;
-		busy = [...busy, app.identifier];
-		try {
-			await action();
-		} finally {
-			busy = busy.filter((id) => id !== app.identifier);
-		}
-	}
+	const store = new DeviceStore();
+	const hub = new PhoneHub();
+	const sessions = (): PeerSession[] => hub.sessions.map((s) => ({ identifier: s.identifier, phoneId: s.phoneId, name: s.name, pairings: s.pairings, dataset: s.dataset }));
+	const net = new KeelNet(
+		() => apps ?? [],
+		() => load(),
+		undefined,
+		{ devices: () => store.data, sessions, receiveDevices: (data) => void store.receive(data) },
+	);
+	store.onChange = () => net.sendDevices();
+	hub.onChange = () => net.sendInventory();
+	const ctx: Context = {
+		net,
+		hub,
+		store,
+		invoke: async <T,>(command: string, args?: Record<string, unknown>) => {
+			try {
+				return await invoke<T>(command, args);
+			} catch (e) {
+				throw new Error(errorMessage(e));
+			}
+		},
+		reload: () => load(),
+	};
 
 	/** The latest load: an earlier one finishing later doesn't overwrite it */
 	let loads = 0;
 
-	/** Loads the list anew; what was shown before (a failure, a removal waiting for its second click) no longer applies */
 	async function load() {
 		const n = ++loads;
-		confirming = null;
-		failures = {};
 		try {
 			const loaded = await listApps();
 			if (n !== loads) return;
 			apps = loaded;
 			loadError = null;
 			net.sendInventory();
+			if (net.enabled) await hub.serve(loaded);
 		} catch (e) {
 			if (n === loads) loadError = errorMessage(e);
 		}
 	}
 
-	const net = new KeelNet(
-		() => apps ?? [],
-		() => load(),
-	);
-
-	void load();
+	void knownApps().then((k) => (known = k), (e: unknown) => (loadError = errorMessage(e)));
+	void store.load().then(() => load());
 
 	$effect(() => {
 		const stop = net.start();
-		return () => void stop.then((f) => f());
+		const stopHub = hub.start();
+		return () => {
+			void stop.then((f) => f());
+			void stopHub.then((f) => f());
+			void store.flush();
+		};
 	});
 
-	const local: LocalApps = { linkPc, forgetPc: (identifier, pcId) => forget(identifier, 'pc', pcId) };
-
-	function pairWith(app: InstalledApp, other: Other) {
-		return exclusive(app, () => pairing(app, other));
-	}
-
-	async function pairing(app: InstalledApp, other: Other) {
-		const { [app.identifier]: _, ...rest } = failures;
-		failures = rest;
-		let failure: string | null = null;
-		try {
-			await pairApp(net, local, app, other);
-		} catch (e) {
-			failure = errorMessage(e);
-		}
-		await load();
-		if (failure) failures = { ...failures, [app.identifier]: failure };
-	}
-
-	async function unpairFrom(app: InstalledApp, other: Other) {
-		const key = `${app.identifier}/unpair/${other.peer.id}`;
-		if (confirming !== key) return void (confirming = key);
-		confirming = null;
-		await exclusive(app, async () => {
-			let failure: string | null = null;
-			try {
-				await unpairApp(net, local, app, other);
-			} catch (e) {
-				failure = errorMessage(e);
+	// while connected: the apps' state now and then (answering phones for an app once it's closed)
+	$effect(() => {
+		const enabled = net.enabled;
+		// (only the switch counts here: what these read and write mustn't run this again)
+		return untrack(() => {
+			if (!enabled) {
+				void hub.stopAll().then(() => load());
+				return;
 			}
-			await load();
-			if (failure) failures = { ...failures, [app.identifier]: failure };
+			void load();
+			const timer = setInterval(() => void load(), POLL_MS);
+			return () => clearInterval(timer);
 		});
-	}
+	});
 
-	/** Why an app can't be paired with another PC's copy right now ('' if it can) */
-	function notReady(app: InstalledApp, other: Other): string {
-		const where = (state: InstalledApp['state'], pc: string) => (state === 'unknown' ? `update ${app.name} on ${pc} and open it once` : `close ${app.name} on ${pc}`);
-		if (app.state !== 'closed') return where(app.state, 'this PC');
-		if (other.theirs.state !== 'closed') return where(other.theirs.state, other.peer.name);
-		return '';
-	}
+	$effect(() => {
+		const name = net.info?.name ?? 'PC';
+		untrack(() => (hub.from = name));
+	});
+
+	const thisPc = $derived(net.info ? { id: net.info.deviceId, name: net.info.name } : null);
+	const grid = $derived(buildGrid({ known, thisPc, apps: apps ?? [], peers: net.peers, sessions: hub.sessions, store: store.data, connected: net.enabled }));
+
+	// what's live is kept: the PCs as devices, their apps on them, what each copy looks like now
+	$effect(() => {
+		const pc = thisPc;
+		const peers = Object.values(net.peers);
+		const copies = [...grid.rows.flatMap((r) => Object.values(r.cells)), ...Object.values(grid.unassigned).flat()];
+		untrack(() => {
+			if (pc) store.ensurePc(pc.id, pc.name);
+			for (const peer of peers) store.ensurePc(peer.id, peer.name);
+			for (const copy of copies) {
+				if (copy.automatic && copy.device && store.data.assignments[copy.key]?.device !== copy.device) store.assign(copy.key, copy.device, 1);
+				// (only where it is: another Keel's view of it may be older)
+				if ((copy.place.at !== 'here' && copy.place.at !== 'phone') || copy.pcs === null) continue;
+				store.see({ identifier: copy.identifier, copyId: copy.copyId, kind: copy.kind, name: copy.name, dataset: copy.dataset, pcs: copy.pcs, phones: copy.phones });
+			}
+		});
+	});
+
+	// a device's new name, given to the copies that couldn't be renamed then, once they can be
+	const renaming = new Set<string>();
+	$effect(() => {
+		const due = grid.rows.flatMap((r) => Object.values(r.cells)).filter((c) => cantRename(c) === '' && c.place.at !== 'away' && c.pcs !== null);
+		untrack(() => {
+			for (const copy of due) {
+				const pending = store.pending(copy.key);
+				if (!pending || renaming.has(copy.key)) continue;
+				if (pending.name === copy.name) {
+					store.setPending(copy.key, null);
+					continue;
+				}
+				renaming.add(copy.key);
+				void renameOne(ctx, copy, pending.name)
+					.then(() => store.setPending(copy.key, null))
+					.catch(() => undefined)
+					.finally(() => renaming.delete(copy.key));
+			}
+		});
+	});
 
 	// new versions from Keel's releases (automatic, or "Update" below; nothing to save first)
 	$effect(() => {
@@ -116,123 +153,80 @@
 		return () => void stop.then((f) => f());
 	});
 
-	async function remove(app: InstalledApp, kind: 'phone' | 'pc', device: Device) {
-		const key = `${app.identifier}/${kind}/${device.id}`;
-		if (confirming !== key) return void (confirming = key);
-		confirming = null;
-		let failure: string | null = null;
+	async function connect(on: boolean) {
+		switchFailure = null;
 		try {
-			await forget(app.identifier, kind, device.id);
+			await net.setEnabled(on);
 		} catch (e) {
-			failure = errorMessage(e);
+			switchFailure = errorMessage(e);
 		}
-		await load();
-		if (failure) failures = { ...failures, [app.identifier]: failure };
 	}
 
-	const pairedOn = (ms: number) => new Date(ms).toLocaleDateString();
-
-	const STATE: Record<InstalledApp['state'], string> = {
-		closed: 'Closed',
-		running: 'Open: close it to change its devices here',
-		unknown: 'Update it and open it once to change its devices here',
-	};
+	const serving = $derived(Object.keys(hub.serving).map((id) => known.find((k) => k.identifier === id)?.name ?? id));
+	const problems = $derived(Object.entries(hub.problems).map(([id, p]) => `${known.find((k) => k.identifier === id)?.name ?? id}: ${p}`));
+	const peersConnected = $derived(net.connected.length);
 </script>
 
 <!-- (an app may have been opened or closed meanwhile) -->
 <svelte:window onfocus={() => void load()} />
 
-<AppHeader title="Keel" onsettings={() => (settingsOpen = true)}>
-	{#snippet tools()}<button type="button" onclick={() => void load()}>Refresh</button>{/snippet}
-</AppHeader>
+<div class="page">
+	<AppHeader title="Keel" onsettings={() => (settingsOpen = true)}>
+		{#snippet tools()}
+			<label class="switch">
+				<input
+					type="checkbox"
+					role="switch"
+					checked={net.enabled}
+					disabled={!net.info}
+					onchange={(e) => {
+						const on = e.currentTarget.checked;
+						// (shows the state there is: it changes when it's switched, not if switching fails)
+						e.currentTarget.checked = net.enabled;
+						void connect(on);
+					}}
+				/>
+				Connect
+			</label>
+			<button type="button" onclick={() => (pcsOpen = true)}>Other PCs{net.pcs.length ? ` (${peersConnected}/${net.pcs.length})` : ''}</button>
+		{/snippet}
+	</AppHeader>
 
-<main>
-	{#if updates.available && !updates.manual && settings.updates === 'ask'}
-		<p class="update" role="status">
-			Version {updates.newVersion} available.
+	<div class="bar" role="status">
+		{#if updates.available && !updates.manual && settings.updates === 'ask'}
+			<span>Version {updates.newVersion} available.</span>
 			<button type="button" disabled={updates.busy} onclick={() => void updates.apply()}>{updates.updating ? 'Updating…' : 'Update'}</button>
-		</p>
-	{/if}
-	<OtherPcs {net} />
-	{#if loadError}
-		<p class="error" role="alert">{loadError}</p>
-	{:else if apps === null}
-		<p class="muted">Loading…</p>
-	{:else if apps.length === 0}
-		<EmptyState text="None of the apps is installed on this PC." />
-	{:else}
-		{#each apps as app (app.identifier)}
-			<section class="app" aria-labelledby="app-{app.identifier}">
-				<header>
-					<h2 id="app-{app.identifier}">{app.name}</h2>
-					<span class="state" class:open={app.state !== 'closed'}>{STATE[app.state]}</span>
-				</header>
-				{#if app.error}
-					<p class="error">{app.error}</p>
-				{:else if app.deviceName === null}
-					<p class="muted">Not synced yet.</p>
-				{:else}
-					<p class="muted">This PC is “{app.deviceName}” there.</p>
-					{#each [{ kind: 'phone' as const, title: 'Phones', list: app.phones }, { kind: 'pc' as const, title: 'PCs', list: app.pcs }] as group (group.kind)}
-						<h3>{group.title}</h3>
-						{#if group.list.length === 0}
-							<p class="muted">None paired.</p>
-						{:else}
-							<ul aria-label="{app.name}: {group.title}">
-								{#each group.list as device (device.id)}
-									{@const key = `${app.identifier}/${group.kind}/${device.id}`}
-									<li>
-										<span class="name">{device.name} <span class="paired">paired {pairedOn(device.pairedAt)}</span></span>
-										{#if group.kind === 'phone' && othersOf(app, net.peers).length > 0}
-											<button type="button" disabled={app.state !== 'closed'} onclick={() => (giving = { app, phone: device })}>Give PCs…</button>
-										{/if}
-										<button type="button" class:danger={confirming === key} disabled={app.state !== 'closed'} onclick={() => void remove(app, group.kind, device)}
-											>{confirming === key ? 'Remove for good' : 'Remove'}</button
-										>
-									</li>
-								{/each}
-							</ul>
-						{/if}
-					{/each}
-					{@const linked = othersOf(app, net.peers)}
-					{#if linked.length > 0}
-						<h3>With Keel on</h3>
-						<ul aria-label="{app.name}: other PCs with Keel">
-							{#each linked as other (other.peer.id)}
-								{@const key = `${app.identifier}/unpair/${other.peer.id}`}
-								{@const why = notReady(app, other)}
-								{@const ready = why === '' && !busy.includes(app.identifier)}
-								<li>
-									<span class="name"
-										>{other.peer.name}
-										<span class="paired"
-											>{other.here && other.there ? 'paired' : other.here || other.there ? 'paired on one side only' : 'not paired'}{why
-												? ` · ${why} to change it`
-												: ''}</span
-										></span
-									>
-									{#if !(other.here && other.there)}
-										<button type="button" disabled={!ready} onclick={() => void pairWith(app, other)}>Pair</button>
-									{/if}
-									{#if other.here || other.there}
-										<button type="button" class:danger={confirming === key} disabled={!ready} onclick={() => void unpairFrom(app, other)}
-											>{confirming === key ? 'Unpair for good' : 'Unpair'}</button
-										>
-									{/if}
-								</li>
-							{/each}
-						</ul>
-					{/if}
-				{/if}
-				{#if failures[app.identifier]}<p class="error" role="alert">{failures[app.identifier]}</p>{/if}
-			</section>
-		{/each}
-	{/if}
-</main>
+		{/if}
+		{#if switchFailure}
+			<span class="error">{switchFailure}</span>
+		{:else if !net.enabled}
+			<span class="muted">Not connected: everything is shown as Keel saw it last. Turn on Connect to change your devices (on your own network only).</span>
+		{:else}
+			<span class="muted"
+				>{peersConnected ? `Connected with ${peersConnected} other PC${peersConnected === 1 ? '' : 's'}. ` : ''}{serving.length
+					? `Phones that open ${serving.join(', ')} with sync on connect to Keel.`
+					: 'No app is closed on this PC: phones can’t connect to Keel.'}</span
+			>
+		{/if}
+		{#each problems as problem (problem)}<span class="error">{problem}</span>{/each}
+		{#if store.problem}<span class="error">{store.problem}</span>{/if}
+	</div>
 
-{#if giving}
-	{@const current = apps?.find((a) => a.identifier === giving!.app.identifier) ?? giving.app}
-	<GivePcs app={current} phone={giving.phone} others={othersOf(current, net.peers)} {net} onclose={() => ((giving = null), void load())} />
+	<main>
+		{#if loadError}
+			<p class="error" role="alert">{loadError}</p>
+		{:else if apps === null || known.length === 0}
+			<p class="muted pad">Loading…</p>
+		{:else}
+			<Grid {grid} {ctx} thisPcId={thisPc?.id ?? null} />
+		{/if}
+	</main>
+</div>
+
+{#if pcsOpen}
+	<Modal title="Other PCs" onclose={() => (pcsOpen = false)}>
+		<OtherPcs {net} />
+	</Modal>
 {/if}
 
 {#if settingsOpen}
@@ -245,71 +239,34 @@
 {/if}
 
 <style>
+	.page {
+		display: grid;
+		grid-template-rows: auto auto 1fr;
+		height: 100vh;
+		overflow: hidden;
+	}
 	main {
-		max-width: 48rem;
-		margin: 0 auto;
-		padding: 1rem;
-		display: grid;
-		gap: 1rem;
+		min-height: 0;
 	}
-	.app {
-		background: var(--surface);
-		border: 1px solid var(--border);
-		border-radius: 0.5rem;
-		padding: 0.75rem 1rem;
-		display: grid;
-		gap: 0.4rem;
-	}
-	.app header {
+	.bar {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: baseline;
-		gap: 0.25rem 0.75rem;
+		align-items: center;
+		gap: 0.4rem 1rem;
+		padding: 0.4rem 0.75rem;
+		font-size: 0.9rem;
 	}
-	h2 {
-		margin: 0;
-		font-size: 1.15rem;
-	}
-	h3 {
-		margin: 0.4rem 0 0;
-		font-size: 1rem;
+	.switch {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
 	}
 	.settings {
 		display: grid;
 		gap: 1rem;
 	}
-	.update {
-		display: flex;
-		align-items: center;
-		gap: 0.75rem;
-	}
-	.paired {
-		color: var(--muted);
-		font-size: 0.85rem;
-	}
-	.state {
-		color: var(--muted);
-		font-size: 0.85rem;
-	}
-	.state.open {
-		color: var(--warning);
-	}
-	ul {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: grid;
-		gap: 0.35rem;
-	}
-	li {
-		display: flex;
-		align-items: center;
-		gap: 0.75rem;
-	}
-	.name {
-		flex: 1;
-		min-width: 0;
-		overflow-wrap: anywhere;
+	.pad {
+		padding: 1rem;
 	}
 	p {
 		margin: 0;
@@ -318,10 +275,6 @@
 		color: var(--muted);
 	}
 	.error {
-		color: var(--negative);
-	}
-	button.danger {
-		border-color: var(--negative);
 		color: var(--negative);
 	}
 </style>

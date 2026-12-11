@@ -1,5 +1,5 @@
 <!--
-	Keel on the user's other PCs: networking (off at every start), the paired Keels and whether
+	Keel on the user's other PCs (the Connect switch is in the header): the paired Keels and whether
 	they're connected, and pairing another one (both compare a code; the other PC must have this
 	panel open too, as the apps allow pairing only while their Settings are open).
 -->
@@ -43,29 +43,13 @@
 	}
 </script>
 
-<section class="pcs" aria-labelledby="other-pcs">
-	<header>
-		<h2 id="other-pcs">Other PCs</h2>
-		<label class="switch">
-			<input
-				type="checkbox"
-				role="switch"
-				checked={net.enabled}
-				disabled={!net.info}
-				onchange={(e) => {
-					const on = e.currentTarget.checked;
-					// (shows the state there is: it changes when it's switched, not if switching fails)
-					e.currentTarget.checked = net.enabled;
-					void act(() => net.setEnabled(on));
-				}}
-			/>
-			Connect
-		</label>
-	</header>
+<section class="pcs" aria-label="Keel on other PCs">
 	{#if net.problem}
 		<p class="error">{net.problem}</p>
 	{:else if !net.enabled}
-		<p class="muted">Keel on your other PCs: to pair an app between this PC and another, connect both (on your own network only).</p>
+		<p class="muted">Turn on Connect to find Keel on your other PCs (on your own network only).</p>
+	{:else}
+		<p class="muted">Keel on your other PCs: while both are open and connected, their apps can be changed from here.</p>
 	{/if}
 
 	{#if net.pcs.length > 0}
@@ -120,27 +104,8 @@
 
 <style>
 	.pcs {
-		background: var(--surface);
-		border: 1px solid var(--border);
-		border-radius: 0.5rem;
-		padding: 0.75rem 1rem;
 		display: grid;
-		gap: 0.4rem;
-	}
-	header {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.75rem;
-	}
-	h2 {
-		margin: 0;
-		font-size: 1.15rem;
-	}
-	.switch {
-		display: flex;
-		align-items: center;
-		gap: 0.4rem;
+		gap: 0.5rem;
 	}
 	ul {
 		list-style: none;

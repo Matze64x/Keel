@@ -1,0 +1,199 @@
+/**
+ * Changes to app copies, each done where the copy is: this PC's (its sync.json, the app closed),
+ * another PC's (that PC's Keel, asked over Keel ↔ Keel), a phone's (connected to this Keel). A
+ * change between two copies (a pairing) is made on both sides: the side that must accept first
+ * (the one that's dialed) before the side that dials, and undone there if the second fails.
+ */
+import type { Dataset } from './apps';
+import type { Copy } from './model';
+import { ipOf, NoAnswerError, type KeelNet, type OtherPc } from './net.svelte';
+import { newToken, sha256, type PhoneHub } from './phones.svelte';
+import type { DeviceStore, PhysicalDevice } from './store.svelte';
+
+export interface Context {
+	readonly net: KeelNet;
+	readonly hub: PhoneHub;
+	readonly store: DeviceStore;
+	/** This PC's desktop side (Keel's commands, app/src-tauri) */
+	readonly invoke: <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
+	/** Reads this PC's apps anew (after a change here) */
+	readonly reload: () => Promise<void>;
+}
+
+/** Why a copy can't be renamed from Keel ('' if it can): its version may be too old */
+export function cantRename(copy: Copy): string {
+	if (copy.locked) return copy.locked;
+	if (copy.place.at === 'phone' && copy.place.session.pairings !== null && !copy.place.session.renames) return `Update the app on ${copy.place.session.name} to rename it from Keel.`;
+	// (a Keel from before renames sends no phone names)
+	if (copy.place.at === 'peer' && copy.place.app.phoneNames === undefined) return `Update Keel on ${copy.place.peer.name} to rename it from here.`;
+	return '';
+}
+
+function editable(copy: Copy): void {
+	if (copy.locked) throw new Error(copy.locked);
+}
+
+/** Renames a copy's data set (the same data set, a newer name) */
+export async function renameDataset(ctx: Context, copy: Copy, name: string): Promise<void> {
+	const why = cantRename(copy);
+	if (why) throw new Error(why);
+	const trimmed = name.trim();
+	if (!trimmed) throw new Error('Enter a name.');
+	if (!copy.dataset) throw new Error('Its data set isn’t known yet: open the app once with its latest version.');
+	const dataset: Dataset = { id: copy.dataset.id, name: trimmed.slice(0, 64), renamedAt: Math.max(Date.now(), copy.dataset.renamedAt + 1) };
+	const place = copy.place;
+	if (place.at === 'here') await ctx.invoke('keel_rename_dataset', { identifier: copy.identifier, dataset });
+	else if (place.at === 'peer') await ctx.net.request(place.peer.id, { t: 'edit', identifier: copy.identifier, dataset });
+	else if (place.at === 'phone') await ctx.hub.change(copy.identifier, copy.copyId, { dataset });
+	else throw new Error(copy.locked || 'It can’t be changed from here.');
+}
+
+/** Gives a copy its device's name (throws if it can't be changed now) */
+export async function renameOne(ctx: Context, copy: Copy, name: string): Promise<void> {
+	const why = cantRename(copy);
+	if (why) throw new Error(why);
+	if (copy.name === name) return;
+	const place = copy.place;
+	if (place.at === 'here') await ctx.invoke('keel_rename', { identifier: copy.identifier, name });
+	else if (place.at === 'peer') await ctx.net.request(place.peer.id, { t: 'edit', identifier: copy.identifier, name });
+	else if (place.at === 'phone') await ctx.hub.change(copy.identifier, copy.copyId, { name });
+	else throw new Error(copy.locked || 'It can’t be changed from here.');
+}
+
+/**
+ * Renames a device: Keel's name for it, every copy on it that can be changed now, and the others
+ * the next time they can (`pendingNames`). This PC's or a connected PC's Keel is renamed too.
+ * Returns the copies that wait.
+ */
+export async function renameDevice(ctx: Context, device: PhysicalDevice, copies: readonly Copy[], name: string, thisPcId: string | null): Promise<Copy[]> {
+	const trimmed = name.trim().slice(0, 64);
+	if (!trimmed) throw new Error('Enter a name.');
+	ctx.store.putDevice({ id: device.id, name: trimmed, kind: device.kind });
+	if (device.kind === 'pc') {
+		if (device.id === thisPcId) await ctx.net.rename(trimmed);
+		else if (ctx.net.peers[device.id]) await ctx.net.request(device.id, { t: 'rename-keel', name: trimmed }).catch(() => undefined);
+	}
+	const waiting: Copy[] = [];
+	for (const copy of copies) {
+		if (copy.name === trimmed) {
+			ctx.store.setPending(copy.key, null);
+			continue;
+		}
+		try {
+			await renameOne(ctx, copy, trimmed);
+			ctx.store.setPending(copy.key, null);
+		} catch {
+			ctx.store.setPending(copy.key, trimmed);
+			waiting.push(copy);
+		}
+	}
+	return waiting;
+}
+
+/** How another PC's copy pairs with this copy (its identity, key and address) */
+function asOtherPc(ctx: Context, copy: Copy): OtherPc {
+	const place = copy.place;
+	if (place.at === 'here') {
+		const app = place.app;
+		const ip = ipOf(ctx.net.info?.address ?? null);
+		if (!app.fingerprint) throw new Error('It hasn’t synced yet.');
+		return { id: copy.copyId, name: copy.name, fingerprint: app.fingerprint, lastAddress: ip && app.tcpPort ? `${ip}:${app.tcpPort}` : null };
+	}
+	if (place.at === 'peer') {
+		const app = place.app;
+		if (!app.fingerprint) throw new Error('It hasn’t synced yet.');
+		return { id: copy.copyId, name: copy.name, fingerprint: app.fingerprint, lastAddress: place.peer.ip && app.tcpPort ? `${place.peer.ip}:${app.tcpPort}` : null };
+	}
+	throw new Error('Only a PC’s copy can be paired with a PC.');
+}
+
+/** Adds `other` to a PC copy's PCs, where that copy is */
+async function linkSide(ctx: Context, copy: Copy, other: OtherPc): Promise<void> {
+	if (copy.place.at === 'here') await ctx.invoke('keel_link_pc', { identifier: copy.identifier, pc: other });
+	else if (copy.place.at === 'peer') await ctx.net.request(copy.place.peer.id, { t: 'link', identifier: copy.identifier, pc: other });
+	else throw new Error('Only a PC’s copy can be paired with a PC.');
+}
+
+/** Removes a paired device from a PC copy, where that copy is */
+async function forgetSide(ctx: Context, copy: Copy, kind: 'pc' | 'phone', id: string): Promise<void> {
+	if (copy.place.at === 'here') await ctx.invoke('keel_forget', { identifier: copy.identifier, kind, id });
+	else if (copy.place.at === 'peer') await ctx.net.request(copy.place.peer.id, kind === 'pc' ? { t: 'unlink', identifier: copy.identifier, pcId: id } : { t: 'unlink-phone', identifier: copy.identifier, phoneId: id });
+	else if (copy.place.at === 'phone') await ctx.hub.change(copy.identifier, copy.copyId, { remove: [id] });
+	else throw new Error(copy.locked || 'It can’t be changed from here.');
+}
+
+/** Pairs a copy with a PC's copy of the same app (both must be changeable now) */
+export async function addPcPairing(ctx: Context, copy: Copy, target: Copy): Promise<void> {
+	editable(copy);
+	editable(target);
+	if (copy.kind === 'pc') {
+		const mine = asOtherPc(ctx, copy);
+		const theirs = asOtherPc(ctx, target);
+		// (undone on failure only if the other side didn't know this copy before)
+		const knewIt = (target.pcs ?? []).some((p) => p.id === mine.id);
+		const undo = () => (knewIt ? Promise.resolve() : forgetSide(ctx, target, 'pc', mine.id).catch(() => undefined));
+		// (the other side first: it accepts this copy before this one dials it)
+		try {
+			await linkSide(ctx, target, mine);
+		} catch (e) {
+			if (e instanceof NoAnswerError) await undo();
+			throw e;
+		}
+		try {
+			await linkSide(ctx, copy, theirs);
+		} catch (e) {
+			await undo();
+			throw e;
+		}
+		return;
+	}
+	if (copy.place.at !== 'phone') throw new Error(copy.locked || 'It can’t be changed from here.');
+	// a phone: the PC accepts it by a new token first, then the phone gets the PC with that token
+	const place = target.place;
+	const app = place.at === 'here' ? place.app : place.at === 'peer' ? place.app : null;
+	const ip = place.at === 'here' ? ipOf(ctx.net.info?.address ?? null) : place.at === 'peer' ? place.peer.ip : null;
+	if (!app || !app.fingerprint || !app.udpPort || !app.iceUfrag || !app.icePass || !ip) throw new Error(`${target.name} isn’t reachable on the network.`);
+	if (place.at === 'peer' && place.app.givesPhones === false) throw new Error(`Update Keel on ${place.peer.name} first.`);
+	const token = newToken();
+	const phone = { id: copy.copyId, name: copy.name, tokenHash: await sha256(token) };
+	const knewIt = target.phones.some((p) => p.id === copy.copyId);
+	if (place.at === 'here') await ctx.invoke('keel_link_phone', { identifier: copy.identifier, phone });
+	else if (place.at === 'peer') await ctx.net.request(place.peer.id, { t: 'link-phone', identifier: copy.identifier, phone });
+	try {
+		await ctx.hub.change(copy.identifier, copy.copyId, {
+			add: [{ pcId: target.copyId, name: target.name, ip, port: app.udpPort, ufrag: app.iceUfrag, pass: app.icePass, fingerprint: app.fingerprint, token }],
+		});
+	} catch (e) {
+		// (a phone that knew it already has an older token: that PC now accepts only the new one)
+		if (!knewIt) await forgetSide(ctx, target, 'phone', copy.copyId).catch(() => undefined);
+		throw e;
+	}
+}
+
+/**
+ * Removes a pairing: from this copy, and from the other side too if that can be changed now (else
+ * the other side keeps knowing this copy until it's removed there: returned as a note).
+ */
+export async function removePairing(ctx: Context, copy: Copy, kind: 'pc' | 'phone', id: string, other: Copy | null): Promise<string | null> {
+	editable(copy);
+	// a phone connected through this PC's app: that pairing is the connection itself (the phone
+	// keeps it: removed on this PC's side, it's refused there from now on)
+	const through = (phone: Copy, pc: Copy | null) => phone.place.at === 'phone' && pc?.place.at === 'here';
+	if (copy.kind === 'phone' && through(copy, other)) {
+		await forgetSide(ctx, other!, 'phone', copy.copyId);
+		return `${copy.name} still lists this PC: remove it there (its Settings → Devices).`;
+	}
+	if (other?.kind === 'phone' && through(other, copy)) {
+		await forgetSide(ctx, copy, 'phone', id);
+		return `${other.name} still lists this PC: remove it there (its Settings → Devices).`;
+	}
+	await forgetSide(ctx, copy, kind, id);
+	if (!other) return null;
+	if (other.locked !== '' || other.place.at === 'away' || other.place.at === 'peer-phone') return `${other.name} still knows this one: remove it there too when it’s connected.`;
+	try {
+		await forgetSide(ctx, other, copy.kind, copy.copyId);
+		return null;
+	} catch {
+		return `${other.name} still knows this one: remove it there too.`;
+	}
+}

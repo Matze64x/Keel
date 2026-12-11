@@ -1,29 +1,24 @@
 /**
- * Giving a phone other PCs: Keel answers phones in this PC's app's place (the app is closed), and
- * when the chosen phone connects (its app open, sync on):
- * 1. Keel asks it what it has (a `keel` message that changes nothing); a phone too old to know the
- *    message fails its session instead (`error`), and nothing is changed anywhere;
- * 2. for each ticked PC the phone doesn't have yet, that PC's Keel adds the phone with a new
- *    token's hash first (`link-phone`), so the phone is accepted there from its first connection;
- *    a PC the phone already has keeps its token (never replaced: the phone would be locked out if
- *    the new one didn't reach it);
- * 3. the phone gets those PCs with their tokens; unticked PCs are taken from the phone, and the
- *    phone from them. Then Keel closes the connection and stops answering for the app.
- * Waiting for the phone ends after `WAIT_MS` (the app may want its port back).
- *
- * To the phone (keel/sync, phone side): { type: 'keel', v: 1, from, add: [pairing], remove: [pcId] };
- * it answers { type: 'keel-done', v: 1, pairings: [{ pcId, name, fingerprint }] } (or `error`).
+ * Phones connected to Keel: while Connect is on, Keel answers phones in the place of every app
+ * that's closed on this PC (on its port, with its key: `keel::manager::serve_phones`, holding the
+ * app's lock meanwhile; let go at once when the app starts: `keel-phone-released`). A paired phone
+ * that opens its app with sync on reaches Keel instead; Keel keeps the connection while it's open
+ * and changes the phone through it (keel/sync's `keel` message):
+ *   to the phone:   { type: 'keel', v: 1, from, add: [pairing], remove: [pcId], name?, dataset? }
+ *   its answer:     { type: 'keel-done', v: 1, pairings: [{ pcId, name, fingerprint }], device?, dataset? }
+ * (`name`, `dataset` and the answer's `device`, `dataset` since 2026-12-11: a phone from before
+ * ignores them and answers without `device`). On connecting, Keel asks with an empty message what
+ * the phone has. A phone from before Keel gave pairings answers `error`.
  */
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen as tauriListen } from '@tauri-apps/api/event';
+import { log } from 'keel/log';
 import { errorMessage } from 'keel/ui';
-import type { Device, InstalledApp } from './apps';
-import type { Backend, KeelNet, Other } from './net.svelte';
+import type { Dataset, InstalledApp } from './apps';
+import type { Backend } from './net.svelte';
 
-/** How long Keel answers for the app waiting for the phone */
-export const WAIT_MS = 3 * 60_000;
-/** How long giving may take once the phone connected */
-export const GIVE_MS = 60_000;
+/** How long a phone may take to answer */
+export const ANSWER_MS = 20_000;
 
 interface PhoneEvent {
 	identifier: string;
@@ -34,15 +29,36 @@ interface PhoneEvent {
 	text?: string;
 }
 
-export type HandoffState =
-	| { readonly step: 'waiting' }
-	| { readonly step: 'giving' }
-	| { readonly step: 'done'; readonly knows: readonly string[]; readonly failed: readonly string[] }
-	| { readonly step: 'failed'; readonly error: string };
+export interface PhonePairing {
+	readonly pcId: string;
+	readonly name: string;
+}
+
+export interface PhoneSession {
+	readonly identifier: string;
+	readonly conn: number;
+	readonly phoneId: string;
+	readonly name: string;
+	/** Its PCs (null until it answered) */
+	readonly pairings: readonly PhonePairing[] | null;
+	readonly dataset: Dataset | null;
+	/** It takes a new name and data set name (a phone from before 2026-12-11 doesn't) */
+	readonly renames: boolean;
+	/** Too old to take anything from Keel */
+	readonly outdated: boolean;
+}
+
+/** A change to a phone (keel/sync's `keel` message) */
+export interface PhoneChange {
+	readonly add?: readonly Record<string, unknown>[];
+	readonly remove?: readonly string[];
+	readonly name?: string;
+	readonly dataset?: Dataset;
+}
 
 const hexOf = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 
-async function sha256(text: string): Promise<string> {
+export async function sha256(text: string): Promise<string> {
 	return hexOf(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))));
 }
 
@@ -51,162 +67,197 @@ export function newToken(): string {
 	return hexOf(crypto.getRandomValues(new Uint8Array(32)));
 }
 
-type PhonePairing = { readonly pcId: string; readonly name: string };
+const readDataset = (v: unknown): Dataset | null => {
+	const d = v as Partial<Dataset> | null | undefined;
+	return d && typeof d.id === 'string' && typeof d.name === 'string' && typeof d.renamedAt === 'number' ? { id: d.id, name: d.name, renamedAt: d.renamedAt } : null;
+};
 
-export class PhoneHandoff {
-	state = $state.raw<HandoffState>({ step: 'waiting' });
-	#stopListening: (() => void) | null = null;
-	#timer: ReturnType<typeof setTimeout> | undefined;
-	#conn: number | null = null;
-	/** Waiting for the phone's answer: what it has (1), or the change applied (3) */
-	#answer: ((pairings: PhonePairing[]) => void) | null = null;
-	#failedAnswer: ((error: string) => void) | null = null;
-	readonly #failed: string[] = [];
+export class PhoneHub {
+	sessions = $state.raw<readonly PhoneSession[]>([]);
+	/** The apps Keel answers phones for, by identifier: the address */
+	serving = $state.raw<Readonly<Record<string, string>>>({});
+	/** Why Keel can't answer for an app, by identifier */
+	problems = $state.raw<Readonly<Record<string, string>>>({});
+	/** This PC's name, as Keel tells phones where a change came from */
+	from = 'PC';
+	/** Called when a session started, changed or ended */
+	onChange: (() => void) | null = null;
+
+	readonly #answers = new Map<number, { resolve: (reply: Record<string, unknown>) => void; reject: (e: Error) => void }>();
+	/** Changes to one phone, one after the other */
+	readonly #queues = new Map<number, Promise<unknown>>();
+	readonly #starting = new Set<string>();
+	/** Counts `stopAll`s: a serve that started before one doesn't count any more */
+	#generation = 0;
 	readonly #backend: Backend;
-	readonly app: InstalledApp;
-	readonly phone: Device;
-	readonly choices: readonly { readonly other: Other; readonly give: boolean }[];
-	readonly net: KeelNet;
 
-	constructor(
-		app: InstalledApp,
-		phone: Device,
-		/** The other PCs' copies, and whether the phone should have each */
-		choices: readonly { readonly other: Other; readonly give: boolean }[],
-		net: KeelNet,
-		backend: Backend = { invoke: tauriInvoke, listen: tauriListen },
-	) {
-		this.app = app;
-		this.phone = phone;
-		this.choices = choices;
-		this.net = net;
+	constructor(backend: Backend = { invoke: tauriInvoke, listen: tauriListen }) {
 		this.#backend = backend;
 	}
 
-	/** Starts answering phones for the app; resolves once it does (throws if it can't, e.g. the app is open) */
-	async start(): Promise<void> {
-		this.#stopListening = await this.#backend.listen<PhoneEvent>('keel-phone', ({ payload }) => {
-			if (payload.identifier === this.app.identifier) this.#event(payload);
-		});
-		try {
-			await this.#backend.invoke('keel_phones_serve', { identifier: this.app.identifier });
-		} catch (e) {
-			this.stop();
-			throw new Error(errorMessage(e));
-		}
-		this.#timer = setTimeout(() => {
-			if (this.state.step === 'waiting') this.#fail(`${this.phone.name} didn’t connect. Try again.`);
-		}, WAIT_MS);
+	async start(): Promise<() => void> {
+		const stops = await Promise.all([
+			this.#backend.listen<PhoneEvent>('keel-phone', ({ payload }) => this.#event(payload)),
+			this.#backend.listen<string>('keel-phone-released', ({ payload }) => this.#released(payload)),
+		]);
+		return () => {
+			stops.forEach((stop) => stop());
+			void this.stopAll();
+		};
 	}
 
-	/** Stops answering phones (the app may start again) */
-	stop(): void {
-		clearTimeout(this.#timer);
-		this.#stopListening?.();
-		this.#stopListening = null;
-		void this.#backend.invoke('keel_phones_stop', { identifier: this.app.identifier }).catch(() => undefined);
+	session(identifier: string, phoneId: string): PhoneSession | null {
+		return this.sessions.find((s) => s.identifier === identifier && s.phoneId === phoneId) ?? null;
 	}
 
-	#fail(error: string): void {
-		this.state = { step: 'failed', error };
-		this.#failedAnswer?.(error);
-		if (this.#conn !== null) void this.#backend.invoke('keel_phone_close', { identifier: this.app.identifier, conn: this.#conn }).catch(() => undefined);
-		this.stop();
+	/** Answers phones for each of these apps that's closed and synced (and not yet answered for) */
+	async serve(apps: readonly InstalledApp[]): Promise<void> {
+		await Promise.all(
+			apps
+				.filter((a) => a.state === 'closed' && a.deviceId !== null && !a.error && !this.serving[a.identifier] && !this.#starting.has(a.identifier))
+				.map(async (app) => {
+					this.#starting.add(app.identifier);
+					const generation = this.#generation;
+					try {
+						const info = await this.#backend.invoke<{ address: string }>('keel_phones_serve', { identifier: app.identifier });
+						// (Connect was turned off meanwhile)
+						if (generation !== this.#generation) {
+							await this.#backend.invoke('keel_phones_stop', { identifier: app.identifier }).catch(() => undefined);
+							return;
+						}
+						this.serving = { ...this.serving, [app.identifier]: info.address };
+						const { [app.identifier]: _, ...rest } = this.problems;
+						this.problems = rest;
+						log.info('keel', `Answering phones for ${app.name} at ${info.address}`);
+					} catch (e) {
+						const problem = errorMessage(e);
+						if (this.problems[app.identifier] !== problem) log.warn('keel', `Can’t answer phones for ${app.name}: ${problem}`);
+						this.problems = { ...this.problems, [app.identifier]: problem };
+					} finally {
+						this.#starting.delete(app.identifier);
+					}
+				}),
+		);
 	}
 
-	#send(message: unknown) {
-		return this.#backend.invoke('keel_phone_send', { identifier: this.app.identifier, conn: this.#conn, text: JSON.stringify(message) });
+	/** Stops answering phones for every app */
+	async stopAll(): Promise<void> {
+		this.#generation++;
+		const identifiers = Object.keys(this.serving);
+		this.serving = {};
+		this.problems = {};
+		this.#drop(() => true);
+		await Promise.all(identifiers.map((identifier) => this.#backend.invoke('keel_phones_stop', { identifier }).catch(() => undefined)));
 	}
 
-	/** Sends the phone a change and waits for its answer (what it has then) */
-	#ask(add: Record<string, unknown>[], remove: string[]): Promise<PhonePairing[]> {
-		const answer = new Promise<PhonePairing[]>((resolve, reject) => {
-			this.#answer = resolve;
-			this.#failedAnswer = (error) => reject(new Error(error));
-		});
-		void this.#send({ type: 'keel', v: 1, from: this.app.deviceName ?? 'PC', add, remove }).catch((e: unknown) => this.#fail(errorMessage(e)));
-		return answer;
+	/** It stopped by itself: the app starts (its server is replaced at the next serve, not stopped here: a newer one may be running already) */
+	#released(identifier: string): void {
+		log.info('keel', `${identifier} started: Keel no longer answers phones in its place`);
+		const { [identifier]: _, ...rest } = this.serving;
+		this.serving = rest;
+		this.#drop((s) => s.identifier === identifier);
+	}
+
+	#drop(which: (s: PhoneSession) => boolean): void {
+		for (const s of this.sessions.filter(which)) this.#answers.get(s.conn)?.reject(new Error(`${s.name} isn’t connected any more.`));
+		this.sessions = this.sessions.filter((s) => !which(s));
+		this.onChange?.();
+	}
+
+	#update(conn: number, changes: Partial<PhoneSession>): void {
+		this.sessions = this.sessions.map((s) => (s.conn === conn ? { ...s, ...changes } : s));
+		this.onChange?.();
 	}
 
 	#event(e: PhoneEvent): void {
 		if (e.event === 'connected') {
-			// (another paired phone, or this one again while giving: not now)
-			if (e.phoneId !== this.phone.id || this.state.step !== 'waiting') {
-				void this.#backend.invoke('keel_phone_close', { identifier: this.app.identifier, conn: e.conn }).catch(() => undefined);
-				return;
+			// (the same phone again: the newer connection counts)
+			for (const old of this.sessions.filter((s) => s.identifier === e.identifier && s.phoneId === e.phoneId)) {
+				void this.#backend.invoke('keel_phone_close', { identifier: old.identifier, conn: old.conn }).catch(() => undefined);
 			}
-			this.#conn = e.conn;
-			this.state = { step: 'giving' };
-			// (a phone that stays connected but doesn't answer)
-			clearTimeout(this.#timer);
-			this.#timer = setTimeout(() => {
-				if (this.state.step === 'giving') this.#fail(`${this.phone.name} didn’t answer. Try again.`);
-			}, GIVE_MS);
-			void this.#give();
+			this.#drop((s) => s.identifier === e.identifier && s.phoneId === e.phoneId);
+			const session: PhoneSession = { identifier: e.identifier, conn: e.conn, phoneId: e.phoneId ?? '', name: e.phoneName ?? 'Phone', pairings: null, dataset: null, renames: false, outdated: false };
+			this.sessions = [...this.sessions, session];
+			log.info('keel', `${session.name} connected to Keel (${e.identifier})`);
+			this.onChange?.();
+			// (what it has)
+			void this.change(e.identifier, session.phoneId, {}).catch(() => undefined);
 			return;
 		}
-		if (e.conn !== this.#conn) return;
+		const session = this.sessions.find((s) => s.conn === e.conn && s.identifier === e.identifier);
+		if (!session) return;
 		if (e.event === 'closed') {
-			if (this.state.step === 'giving') this.#fail(`${this.phone.name} closed the connection. Try again.`);
+			log.info('keel', `${session.name} disconnected from Keel (${e.identifier})`);
+			this.#drop((s) => s.conn === e.conn && s.identifier === e.identifier);
 			return;
 		}
 		const text = e.text ?? '';
-		if (text.startsWith('{"type":"keel-done"')) {
+		if (text.startsWith('{"type":"hello"')) {
+			// (its data set, also from a phone that can't tell it in its answer)
 			try {
-				const done = JSON.parse(text) as { pairings?: PhonePairing[]; error?: string };
-				if (done.error) throw new Error(done.error);
-				this.#answer?.(Array.isArray(done.pairings) ? done.pairings : []);
+				const dataset = readDataset((JSON.parse(text) as { dataset?: unknown }).dataset);
+				if (dataset) this.#update(e.conn, { dataset });
+			} catch {
+				// (not for Keel)
+			}
+		} else if (text.startsWith('{"type":"keel-done"')) {
+			try {
+				const reply = JSON.parse(text) as Record<string, unknown>;
+				if (typeof reply.error === 'string') throw new Error(reply.error);
+				this.#answers.get(e.conn)?.resolve(reply);
 			} catch (error) {
-				this.#fail(errorMessage(error));
+				this.#answers.get(e.conn)?.reject(new Error(errorMessage(error)));
 			}
 		} else if (text.startsWith('{"type":"error"')) {
-			// (a phone from before Keel gave pairings: its sync refused Keel's message)
-			this.#fail(`Update ${this.app.name} on ${this.phone.name} first: its version can’t take PCs from Keel.`);
+			this.#update(e.conn, { outdated: true });
+			this.#answers.get(e.conn)?.reject(new Error(`Update the app on ${session.name} first: its version can’t take changes from Keel.`));
 		}
 	}
 
-	/** Asks the phone what it has, gets the PCs ready that it lacks, then gives them */
-	async #give(): Promise<void> {
-		let has: PhonePairing[];
+	/**
+	 * Changes a connected phone (an empty change asks what it has) and waits for its answer, which
+	 * updates its session. Throws why it failed.
+	 */
+	change(identifier: string, phoneId: string, change: PhoneChange): Promise<void> {
+		const session = this.session(identifier, phoneId);
+		if (!session) return Promise.reject(new Error('That phone isn’t connected to Keel.'));
+		if (session.outdated) return Promise.reject(new Error(`Update the app on ${session.name} first: its version can’t take changes from Keel.`));
+		const conn = session.conn;
+		const run = (this.#queues.get(conn) ?? Promise.resolve()).catch(() => undefined).then(() => this.#send(session, change));
+		this.#queues.set(conn, run);
+		return run;
+	}
+
+	async #send(session: PhoneSession, change: PhoneChange): Promise<void> {
+		if (!this.sessions.some((s) => s.conn === session.conn)) throw new Error(`${session.name} isn’t connected any more.`);
+		const reply = new Promise<Record<string, unknown>>((resolve, reject) => {
+			const timer = setTimeout(() => reject(new Error(`${session.name} didn’t answer.`)), ANSWER_MS);
+			this.#answers.set(session.conn, {
+				resolve: (r) => (clearTimeout(timer), resolve(r)),
+				reject: (e) => (clearTimeout(timer), reject(e)),
+			});
+		});
+		const message = { type: 'keel', v: 1, from: this.from, add: change.add ?? [], remove: change.remove ?? [], ...(change.name ? { name: change.name } : {}), ...(change.dataset ? { dataset: change.dataset } : {}) };
 		try {
-			has = await this.#ask([], []);
-		} catch {
-			return;
+			await this.#backend.invoke('keel_phone_send', { identifier: session.identifier, conn: session.conn, text: JSON.stringify(message) });
+			const answer = await reply;
+			const device = answer.device as { name?: unknown } | undefined;
+			const pairings = (Array.isArray(answer.pairings) ? answer.pairings : []).filter((p): p is PhonePairing => typeof p?.pcId === 'string' && typeof p?.name === 'string');
+			this.#update(session.conn, {
+				pairings: pairings.map((p) => ({ pcId: p.pcId, name: p.name })),
+				renames: device !== undefined,
+				...(typeof device?.name === 'string' ? { name: device.name } : {}),
+				...('dataset' in answer ? { dataset: readDataset(answer.dataset) } : {}),
+			});
+			if ((change.name || change.dataset) && device === undefined) throw new Error(`Update the app on ${session.name} first: its version can’t be renamed from Keel.`);
+			// (it answers what it has: what it didn't take shows)
+			const has = new Set(pairings.map((p) => p.pcId));
+			if (change.remove?.some((id) => has.has(id))) throw new Error(`${session.name} kept a PC it was asked to remove.`);
+			if (change.add?.some((p) => !has.has(String(p['pcId'])))) throw new Error(`${session.name} didn’t take the PC.`);
+			const dataset = readDataset(answer.dataset);
+			if (change.dataset && (dataset?.id !== change.dataset.id || dataset.name !== change.dataset.name)) throw new Error(`${session.name} has another data set now: nothing was renamed.`);
+		} finally {
+			this.#answers.delete(session.conn);
 		}
-		const add: Record<string, unknown>[] = [];
-		const remove: string[] = [];
-		for (const { other, give } of this.choices) {
-			// (failed meanwhile, e.g. the phone went away: nothing more is changed)
-			if (this.state.step !== 'giving') return;
-			const theirs = other.theirs;
-			if (!theirs.deviceId) continue;
-			// (a PC that forgot the phone doesn't accept its token any more: it gets a new one)
-			const phoneHasIt = has.some((p) => p.pcId === theirs.deviceId) && (theirs.givesPhones === false || theirs.phones.includes(this.phone.id));
-			try {
-				if (give && !phoneHasIt) {
-					if (theirs.givesPhones === false) throw new Error(`update Keel on ${other.peer.name} first`);
-					if (!theirs.fingerprint || !theirs.udpPort || !theirs.iceUfrag || !theirs.icePass || !other.peer.ip) throw new Error(`${other.peer.name} isn’t reachable on the network`);
-					const token = newToken();
-					await this.net.request(other.peer.id, { t: 'link-phone', identifier: this.app.identifier, phone: { id: this.phone.id, name: this.phone.name, tokenHash: await sha256(token) } });
-					add.push({ pcId: theirs.deviceId, name: theirs.deviceName ?? other.peer.name, ip: other.peer.ip, port: theirs.udpPort, ufrag: theirs.iceUfrag, pass: theirs.icePass, fingerprint: theirs.fingerprint, token });
-				} else if (!give) {
-					if (theirs.phones.includes(this.phone.id)) await this.net.request(other.peer.id, { t: 'unlink-phone', identifier: this.app.identifier, phoneId: this.phone.id });
-					if (phoneHasIt) remove.push(theirs.deviceId);
-				}
-			} catch (e) {
-				this.#failed.push(`${other.peer.name}: ${errorMessage(e)}`);
-			}
-		}
-		if (this.state.step !== 'giving') return;
-		let now: PhonePairing[];
-		try {
-			now = add.length || remove.length ? await this.#ask(add, remove) : has;
-		} catch {
-			return;
-		}
-		clearTimeout(this.#timer);
-		this.state = { step: 'done', knows: now.map((p) => p.name), failed: [...this.#failed] };
-		if (this.#conn !== null) void this.#backend.invoke('keel_phone_close', { identifier: this.app.identifier, conn: this.#conn }).catch(() => undefined);
-		this.stop();
 	}
 }

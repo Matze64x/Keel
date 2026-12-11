@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use keel::desktop::lock::AppState;
 use keel::manager::{self, InstalledApp, PhoneServer};
 use keel::sync::endpoint::EndpointEvent;
+use keel::sync::state::DatasetMirror;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -57,10 +58,16 @@ pub struct AppView {
     ice_pass: Option<String>,
     phones: Vec<Device>,
     pcs: Vec<Device>,
+    /// The app's data set as it mirrors it (null: not yet, or a version from before 2026-12-11)
+    dataset: Option<DatasetMirror>,
+    /// Keel answers phones in its place right now
+    served: bool,
 }
 
-fn view(app: InstalledApp) -> AppView {
+fn view(app: InstalledApp, served: bool) -> AppView {
     let state = match app.state {
+        // (Keel itself holds its lock while answering phones in its place)
+        _ if served => "closed",
         AppState::Closed => "closed",
         AppState::Running => "running",
         AppState::Unknown => "unknown",
@@ -89,6 +96,8 @@ fn view(app: InstalledApp) -> AppView {
         ice_pass: sync.as_ref().map(|s| s.ice_pass.clone()),
         phones: sync.as_ref().map(|s| s.phones.iter().map(|p| device(&p.id, &p.name, p.paired_at, None)).collect()).unwrap_or_default(),
         pcs: sync.as_ref().map(|s| s.pcs.iter().map(|p| device(&p.id, &p.name, p.paired_at, Some(&p.fingerprint))).collect()).unwrap_or_default(),
+        dataset: sync.as_ref().and_then(|s| s.dataset.clone()),
+        served,
     }
 }
 
@@ -98,20 +107,114 @@ fn data_root(app: &AppHandle) -> Result<std::path::PathBuf, String> {
 
 /// The apps installed on this PC (portable copies aren't found), with their devices
 #[tauri::command(async)]
-fn keel_apps(app: AppHandle) -> Result<Vec<AppView>, String> {
-    Ok(manager::installed(&data_root(&app)?).into_iter().map(view).collect())
+fn keel_apps(app: AppHandle, serving: State<'_, Serving>) -> Result<Vec<AppView>, String> {
+    let root = data_root(&app)?;
+    let served: Vec<String> = serving.0.lock().unwrap().iter().filter(|(_, s)| s.serving()).map(|(id, _)| id.clone()).collect();
+    Ok(manager::installed(&root).into_iter().map(|a| { let served = served.iter().any(|id| id == a.app.identifier); view(a, served) }).collect())
+}
+
+/// Every app Keel knows (installed here or not), in Keel's order
+#[derive(Serialize)]
+pub struct KnownView {
+    name: &'static str,
+    identifier: &'static str,
+}
+
+#[tauri::command]
+fn keel_known() -> Vec<KnownView> {
+    keel::known::APPS.iter().map(|a| KnownView { name: a.name, identifier: a.identifier }).collect()
+}
+
+/// Changes a closed app's sync state: through Keel's own hold on it while Keel answers phones in its
+/// place, else under its lock (`manager::change`)
+fn change_app(app: &AppHandle, serving: &Serving, identifier: &str, change: impl FnOnce(&mut keel::sync::state::SyncState) -> bool) -> Result<(), String> {
+    let known = known(identifier)?;
+    let servers = serving.0.lock().unwrap();
+    match servers.get(identifier) {
+        Some(server) if server.serving() => server.change(change),
+        _ => manager::change(known, &data_root(app)?.join(known.identifier), change),
+    }
+    .map_err(|e| e.to_string())
 }
 
 /// Removes a paired phone or PC from a closed app
 #[tauri::command(async)]
-fn keel_forget(app: AppHandle, identifier: String, kind: String, id: String) -> Result<(), String> {
-    let root = data_root(&app)?;
-    let known = keel::known::APPS.iter().find(|a| a.identifier == identifier).ok_or("Unknown app.")?;
-    manager::change(known, &root.join(known.identifier), |s| match kind.as_str() {
+fn keel_forget(app: AppHandle, serving: State<'_, Serving>, identifier: String, kind: String, id: String) -> Result<(), String> {
+    change_app(&app, &serving, &identifier, |s| match kind.as_str() {
         "phone" => s.forget_phone(&id),
         _ => s.forget_pc(&id),
+    })?;
+    if kind == "phone"
+        && let Some(server) = serving.0.lock().unwrap().get(&identifier)
+    {
+        server.forget_phone(&id);
+    }
+    Ok(())
+}
+
+fn clean_name(name: &str) -> String {
+    name.chars().filter(|c| !c.is_control()).take(64).collect::<String>().trim().to_string()
+}
+
+/// Renames this PC in a closed app
+#[tauri::command(async)]
+fn keel_rename(app: AppHandle, serving: State<'_, Serving>, identifier: String, name: String) -> Result<(), String> {
+    let name = clean_name(&name);
+    if name.is_empty() {
+        return Err("Enter a name.".into());
+    }
+    change_app(&app, &serving, &identifier, |s| {
+        if s.name == name {
+            return false;
+        }
+        s.name = name;
+        true
     })
-    .map_err(|e| e.to_string())
+}
+
+/// Renames a closed app's data set: written to its mirror in sync.json, which the app takes at its
+/// next start (the same data set only, the newer name)
+#[tauri::command(async)]
+fn keel_rename_dataset(app: AppHandle, serving: State<'_, Serving>, identifier: String, dataset: DatasetMirror) -> Result<(), String> {
+    let dataset = dataset.checked().ok_or("Enter a name.")?;
+    let mut known_one = true;
+    change_app(&app, &serving, &identifier, |s| match &s.dataset {
+        Some(d) if d.id == dataset.id => {
+            if d.renamed_at >= dataset.renamed_at {
+                return false;
+            }
+            s.dataset = Some(dataset);
+            true
+        }
+        _ => {
+            known_one = false;
+            false
+        }
+    })?;
+    if known_one { Ok(()) } else { Err("Open the app once with this version first: its data set isn't known here yet.".into()) }
+}
+
+/// Keel's own file: the devices, which app copies are on which, and what it last saw of each
+/// (app/src/store.svelte.ts). None: there's none yet.
+#[tauri::command(async)]
+fn keel_store_read(app: AppHandle) -> Result<Option<String>, String> {
+    let path = store_path(&app)?;
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("Can't read {}: {e}", path.display())),
+    }
+}
+
+#[tauri::command(async)]
+fn keel_store_write(app: AppHandle, text: String) -> Result<(), String> {
+    let path = store_path(&app)?;
+    // (whole or not at all)
+    keel::desktop::write_atomic(&path, text.as_bytes()).map_err(|e| format!("Can't save {}: {e}", path.display()))
+}
+
+fn store_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    Ok(app.try_state::<keel::desktop::DataDir>().ok_or("Keel's data folder isn't known.")?.path.join("devices.json"))
 }
 
 /// Another PC's app, as its Keel described it, to pair with this PC's copy of the app
@@ -128,7 +231,7 @@ pub struct OtherPc {
 /// Pairs a closed app with another PC's copy of it (as the 6-digit pairing would): it accepts that
 /// PC's key from now on and dials it. The other PC's Keel does the same on its side.
 #[tauri::command(async)]
-fn keel_link_pc(app: AppHandle, identifier: String, pc: OtherPc) -> Result<(), String> {
+fn keel_link_pc(app: AppHandle, serving: State<'_, Serving>, identifier: String, pc: OtherPc) -> Result<(), String> {
     // (from another PC's Keel: checked as the apps check what another PC sends when pairing)
     let hex = |text: &str, len: usize| text.len() == len && text.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
     if !hex(&pc.id, 16) || !hex(&pc.fingerprint, 64) {
@@ -136,10 +239,8 @@ fn keel_link_pc(app: AppHandle, identifier: String, pc: OtherPc) -> Result<(), S
     }
     let name: String = pc.name.chars().filter(|c| !c.is_control()).take(64).collect::<String>().trim().to_string();
     let name = if name.is_empty() { "PC".to_string() } else { name };
-    let root = data_root(&app)?;
-    let known = keel::known::APPS.iter().find(|a| a.identifier == identifier).ok_or("Unknown app.")?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    manager::change(known, &root.join(known.identifier), |s| {
+    change_app(&app, &serving, &identifier, |s| {
         if let Some(known) = s.pcs.iter_mut().find(|p| p.id == pc.id && p.fingerprint == pc.fingerprint) {
             // (paired already: only a newer address)
             if pc.last_address.is_none() || known.last_address == pc.last_address {
@@ -151,7 +252,6 @@ fn keel_link_pc(app: AppHandle, identifier: String, pc: OtherPc) -> Result<(), S
         s.pair_pc(keel::sync::state::PairedPc { id: pc.id, name, fingerprint: pc.fingerprint, paired_at: now, last_address: pc.last_address });
         true
     })
-    .map_err(|e| e.to_string())
 }
 
 fn known(identifier: &str) -> Result<&'static keel::known::KnownApp, String> {
@@ -173,14 +273,13 @@ pub struct OtherPhone {
 
 /// Adds a phone to a closed app: it's accepted by its token from now on
 #[tauri::command(async)]
-fn keel_link_phone(app: AppHandle, identifier: String, phone: OtherPhone) -> Result<(), String> {
+fn keel_link_phone(app: AppHandle, serving: State<'_, Serving>, identifier: String, phone: OtherPhone) -> Result<(), String> {
     if !is_hex(&phone.id, 16) || !is_hex(&phone.token_hash, 64) {
         return Err("That phone's identity isn't valid.".into());
     }
     let name: String = phone.name.chars().filter(|c| !c.is_control()).take(64).collect::<String>().trim().to_string();
-    let known = known(&identifier)?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    manager::link_phone(known, &data_root(&app)?.join(known.identifier), &phone.id, if name.is_empty() { "Phone" } else { &name }, &phone.token_hash, now).map_err(|e| e.to_string())
+    change_app(&app, &serving, &identifier, manager::linking_phone(&phone.id, if name.is_empty() { "Phone" } else { &name }, &phone.token_hash, now))
 }
 
 /// The apps Keel answers phones for right now, by identifier
@@ -208,10 +307,20 @@ struct PhoneEvent {
     text: Option<String>,
 }
 
-/// Answers phones in a closed app's place (until `keel_phones_stop`): events `keel-phone`
+/// Answers phones in a closed app's place (until `keel_phones_stop`): events `keel-phone`, and
+/// `keel-phone-released` (the identifier) once it let go because the app starts
 #[tauri::command(async)]
 fn keel_phones_serve(app: AppHandle, serving: State<'_, Serving>, identifier: String) -> Result<ServingInfo, String> {
     let known = known(&identifier)?;
+    let info = |server: &PhoneServer| ServingInfo { address: server.address.to_string(), device_id: server.device_id.clone(), name: server.name.clone(), fingerprint: server.fingerprint.clone() };
+    let mut servers = serving.0.lock().unwrap();
+    if let Some(server) = servers.get(&identifier).filter(|s| s.serving()) {
+        return Ok(info(server));
+    }
+    // (one that let go for the app: gone now)
+    let old = servers.remove(&identifier);
+    drop(servers);
+    drop(old);
     let dir = data_root(&app)?.join(known.identifier);
     let emitter = app.clone();
     let id = identifier.clone();
@@ -225,12 +334,15 @@ fn keel_phones_serve(app: AppHandle, serving: State<'_, Serving>, identifier: St
         };
         let _ = emitter.emit("keel-phone", payload);
     });
-    let mut servers = serving.0.lock().unwrap();
-    servers.remove(&identifier);
-    let server = manager::serve_phones(known, &dir, events).map_err(|e| e.to_string())?;
-    let info = ServingInfo { address: server.address.to_string(), device_id: server.device_id.clone(), name: server.name.clone(), fingerprint: server.fingerprint.clone() };
-    servers.insert(identifier, server);
-    Ok(info)
+    let released_emitter = app.clone();
+    let released_id = identifier.clone();
+    let released = Box::new(move || {
+        let _ = released_emitter.emit("keel-phone-released", released_id);
+    });
+    let server = manager::serve_phones(known, &dir, events, released).map_err(|e| e.to_string())?;
+    let served = info(&server);
+    serving.0.lock().unwrap().insert(identifier, server);
+    Ok(served)
 }
 
 #[tauri::command(async)]
@@ -257,7 +369,7 @@ fn keel_phone_close(serving: State<'_, Serving>, identifier: String, conn: u64) 
 pub fn run() {
     keel::desktop::builder(&KEEL)
         .manage(Serving::default())
-        .invoke_handler(keel::generate_handler![keel_apps, keel_forget, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close])
+        .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_forget, keel_rename, keel_rename_dataset, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close])
         .run(tauri::generate_context!())
         .expect("error while running Keel");
 }

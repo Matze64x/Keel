@@ -28,6 +28,17 @@ export interface InstalledApp {
 	readonly icePass: string | null;
 	readonly phones: readonly Device[];
 	readonly pcs: readonly Device[];
+	/** Its data set as the app mirrors it in sync.json (null: not yet, or an older version) */
+	readonly dataset: Dataset | null;
+	/** Keel answers phones in its place right now */
+	readonly served: boolean;
+}
+
+export interface Dataset {
+	readonly id: string;
+	readonly name: string;
+	/** ms since 1970 (0: never renamed) */
+	readonly renamedAt: number;
 }
 
 export const listApps = () => invoke<InstalledApp[]>('keel_apps');
@@ -39,3 +50,11 @@ export const linkPc = (identifier: string, pc: { id: string; name: string; finge
 
 /** Adds a phone to a closed app (another PC's Keel gave it this PC's copy) */
 export const linkPhone = (identifier: string, phone: { id: string; name: string; tokenHash: string }) => invoke<void>('keel_link_phone', { identifier, phone });
+
+export interface KnownApp {
+	readonly name: string;
+	readonly identifier: string;
+}
+
+/** Every app Keel knows, in Keel's order */
+export const knownApps = () => invoke<KnownApp[]>('keel_known');
