@@ -34,6 +34,8 @@ export interface KeelSettingsOptions {
 	};
 	/** The desktop file (default: the crate's commands on desktop, none in a browser); a test passes its own */
 	readonly file?: SettingsFile | null;
+	/** When a failed write is tried again (default 5 s, 30 s, then every minute) */
+	readonly retryMs?: readonly number[];
 }
 
 export interface SettingsFile {
@@ -63,10 +65,15 @@ export class KeelSettings {
 	/** The file's object as read (fields a newer version wrote are written back as they were) */
 	#file: Record<string, unknown> = {};
 	#saving: Promise<unknown> = Promise.resolve();
+	/** A failed write is tried again after these (then every last one) while the app runs */
+	readonly #retryMs: readonly number[];
+	#retry: ReturnType<typeof setTimeout> | undefined;
+	#failures = 0;
 
 	constructor(options: KeelSettingsOptions) {
 		this.#own = options.own;
 		this.#store = options.file === undefined ? (isDesktop ? tauriFile : null) : options.file;
+		this.#retryMs = options.retryMs ?? [5_000, 30_000, 60_000];
 		const own = options.own.get();
 		this.updates = isChoice(own.updates) ? own.updates : 'auto';
 		this.backupPath = own.backupPath || null;
@@ -140,15 +147,24 @@ export class KeelSettings {
 		if (this.#store) await this.#write();
 	}
 
+	/**
+	 * Writes the file (the latest values). A failure is tried again while the app runs: until it's
+	 * written, the next start would take the file's older values (the file wins at a start).
+	 */
 	#write(): Promise<unknown> {
 		const store = this.#store!;
-		const text = JSON.stringify({ ...this.#file, updates: this.updates, backupPath: this.backupPath });
+		clearTimeout(this.#retry);
 		this.#saving = this.#saving
-			.then(() => store.write(text))
-			.then(() => (this.problem = null))
+			.then(() => store.write(JSON.stringify({ ...this.#file, updates: this.updates, backupPath: this.backupPath })))
+			.then(() => {
+				this.problem = null;
+				this.#failures = 0;
+			})
 			.catch((e: unknown) => {
 				this.problem = `keel-settings.json can’t be saved: ${errorMessage(e)}`;
-				log.warn('settings', this.problem);
+				const wait = this.#retryMs[Math.min(this.#failures++, this.#retryMs.length - 1)]!;
+				log.warn('settings', `${this.problem} (tried again in ${Math.round(wait / 1000)} s)`);
+				this.#retry = setTimeout(() => void this.#write(), wait);
 			});
 		return this.#saving;
 	}

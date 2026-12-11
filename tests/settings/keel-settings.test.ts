@@ -57,6 +57,28 @@ describe('KeelSettings', () => {
 		expect(calls).toEqual([false]);
 	});
 
+	it('a failed write is tried again until it’s written (else the next start would take the older file)', async () => {
+		let fail = 2;
+		let written: string | null = null;
+		const settings = new KeelSettings({
+			own: { get: () => ({ updates: 'auto', backupPath: null }), set: () => {} },
+			file: {
+				read: async () => JSON.stringify({ updates: 'auto', backupPath: null }),
+				write: async (text) => {
+					if (fail-- > 0) throw new Error('disk full');
+					written = text;
+				},
+			},
+			retryMs: [1, 1],
+		});
+		await settings.load();
+		await settings.setUpdates('ask');
+		expect(settings.problem).toContain('disk full');
+		await expect.poll(() => written).not.toBe(null);
+		expect(JSON.parse(written!)).toMatchObject({ updates: 'ask' });
+		expect(settings.problem).toBe(null);
+	});
+
 	it('in a browser (no file): only the app’s own settings', async () => {
 		const own = { updates: 'auto' as const, backupPath: null };
 		let stored = own as KeelSettingValues;
