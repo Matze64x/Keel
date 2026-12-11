@@ -3,46 +3,23 @@
  * stored bases are recognized), its format with merge and change summary, and its names.
  */
 import { KeelSettings, type KeelSettingValues } from 'keel/settings';
-import { createSync, hashText, type SyncFormat, type SyncNames } from 'keel/sync';
+import { createSync } from 'keel/sync';
 import { notices } from 'keel/ui';
 import { Workspace } from 'keel/workspace';
-import { mergeNotes, parseNotes, serializeNotes, summarizeNotes, totalNoteChanges, FORMAT_VERSION, type ImportPlan, type NoteChanges, type NotesData } from './notes';
-import { backupPath, files, format as dataFormat } from './workspace.svelte';
+import keelModule from './keel-module';
+import type { ImportPlan, NoteChanges, NotesData } from './notes';
+import { backupPath, files } from './workspace.svelte';
+
+const { workspace: options } = keelModule;
 
 export class SyncNotesWorkspace extends Workspace<NotesData, ImportPlan, number> {
 	constructor() {
-		super({
-			format: dataFormat,
-			storage: { layout: 'single', key: 'keel-demo-sync-workspace-v1' },
-			basePrefix: 'keel-demo-sync-base-v1:',
-			channel: 'keel-demo-sync-workspace',
-			hash: hashText,
-			now: () => Date.now(),
-			defaultFileName: 'notes.json',
-			files,
-			backupPath,
-		});
+		super({ ...options, now: () => Date.now(), files, backupPath });
 	}
 }
 
-export const syncFormat: SyncFormat<NotesData, NoteChanges> = {
-	version: FORMAT_VERSION,
-	parse: parseNotes,
-	serialize: serializeNotes,
-	merge: mergeNotes,
-	summarize: summarizeNotes,
-	total: totalNoteChanges,
-};
-
-// literal, as an app's are (on devices and on the wire)
-export const names: SyncNames = {
-	appName: 'Demo',
-	codePrefix: 'KD1',
-	channelLabel: 'keel-demo',
-	storageKey: 'keel-demo-sync-v1',
-	lockName: 'keel-demo-sync',
-	lastSyncedKey: 'keel-demo-last-synced-v1',
-};
+export const syncFormat = keelModule.sync.format;
+export const names = keelModule.sync.names;
 
 /** "Synced with Desk. Notes: 1 added, 2 changed." */
 export function reportSync(report: { peer: { name: string }; changes: NoteChanges }) {

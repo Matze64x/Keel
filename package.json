@@ -24,7 +24,12 @@
     "./sync/core": "./src/sync/core.ts",
     "./sync/types": "./src/sync/types.ts",
     "./log": "./src/log/index.ts",
-    "./settings": "./src/settings/index.ts"
+    "./settings": "./src/settings/index.ts",
+    "./module": "./src/module/index.ts",
+    "./module/vite": {
+      "types": "./src/module/vite.d.ts",
+      "default": "./src/module/vite.js"
+    }
   },
   "bin": {
     "keel-update-server": "src/updates/update-server.mjs",

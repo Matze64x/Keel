@@ -560,6 +560,33 @@ Rust side against keel/sync.
   page while you work (the e2e tests use a build, so not there): the `appVersion` plugin pre-bundles `jsqr`; add
   the Tauri modules the app uses to its own `optimizeDeps.include` if that happens.
 
+### `keel/module`: the app's merge logic for Keel's desktop app
+
+Keel's desktop app syncs an app's data in the app's place while the app is closed, with the same
+keel/workspace and keel/sync code, on the app's files (see "The desktop app's data in files"). For
+that, the app hands it its data format, merge, keys and names as one self-contained ES module:
+
+1. `src/keel-module.ts`, plain TypeScript (the app's core, `hashText` from `keel/sync/core`; no
+   Svelte, no DOM, no Tauri: the build refuses `.svelte`/`.svelte.ts` files and `@tauri-apps/*`):
+   ```ts
+   import { defineKeelModule } from 'keel/module';
+   export default defineKeelModule({
+     keelModule: 1,
+     workspace: { format, storage, basePrefix, channel, hash: hashText, defaultFileName },
+     files: { fileTypeName, backupFileName },
+     sync: { format: syncFormat, names: SYNC_NAMES },
+     describe: (changes) => '…', // optional: what a round brought in, in words
+   });
+   ```
+   The app's `Workspace` and `createSync` take the same values from it (spread `module.workspace`,
+   use `module.sync.format`/`names`), so the two can't drift.
+2. `keelModule('src/keel-module.ts')` from `keel/module/vite` in vite.config.ts's plugins: the
+   build gets `keel-module.js` (bundled on its own, no imports left; not precached for phones).
+3. Nothing at run time: the crate's desktop setup writes it into the data folder at every start
+   (only when it changed; not under `tauri dev`).
+
+Keel can sync an app only once it has started with a version that has the module.
+
 ### `keel/log`: the diagnostics log
 
 Short lines with a timestamp about what happened, for the user to copy into a message when

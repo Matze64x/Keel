@@ -64,6 +64,7 @@ export function pwaOptions({ manifest, srcDir = 'src/sw', filename = 'sw.ts', gl
 		registerType: 'prompt',
 		injectRegister: false,
 		manifest,
-		injectManifest: { globPatterns },
+		// (the desktop app's Keel module isn't for phones: keel/module/vite)
+		injectManifest: { globPatterns, globIgnores: ['**/keel-module.js'] },
 	};
 }

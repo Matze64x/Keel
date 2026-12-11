@@ -16,6 +16,7 @@ pub mod data_dir;
 pub mod files;
 pub mod lock;
 pub mod log_buffer;
+pub mod module;
 pub mod settings;
 pub mod store;
 
@@ -96,6 +97,8 @@ pub fn setup(app: &mut App<Wry>, config: &crate::Config) -> Result<(), Box<dyn s
         if let Some(lock) = lock::hold(&dir.path) {
             app.manage(lock);
         }
+        // (the app's merge logic, for Keel's desktop app)
+        module::setup(app.handle(), &dir.path);
         app.manage(dir);
     }
     // the window is created here (`create: false` in tauri.conf.json): the portable version

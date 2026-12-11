@@ -1,6 +1,7 @@
 // The demo app: the smallest app that uses Keel's modules the way the apps do (imported as
 // `keel/…`), for Keel's own e2e tests. `npm run demo` runs it; the tests build it (playwright.config.ts).
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { keelModule } from 'keel/module/vite';
 import { appVersion, pwaOptions } from 'keel/updates/vite';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
@@ -15,6 +16,7 @@ export default defineConfig({
 	plugins: [
 		svelte(),
 		appVersion('KEEL_DEMO'),
+		keelModule('src/keel-module.ts'),
 		VitePWA(
 			pwaOptions({
 				srcDir: 'src',

@@ -3,20 +3,13 @@
  * layouts, as the apps have them: 'single' (Discipline, CashGuard) and 'records' (Cogito, Clavile).
  */
 import { DesktopFiles } from 'keel/desktop';
-import { Workspace, type BackupPathSetting, type DataFormat, type ImportCandidate as KeelImportCandidate, type RecordsLayout, type WorkspaceStorage } from 'keel/workspace';
-import { cleared, EMPTY, hashText, isCurrentFormat, isNewer, noteToJson, parseNotes, planImport, serializeNotes, textWithoutNotes, withNotes, type ImportPlan, type NotesData } from './notes';
+import { Workspace, type BackupPathSetting, type ImportCandidate as KeelImportCandidate, type RecordsLayout, type WorkspaceStorage } from 'keel/workspace';
+import { format } from './keel-module';
+import { hashText, isCurrentFormat, noteToJson, textWithoutNotes, withNotes, type ImportPlan, type NotesData } from './notes';
 
 export type Layout = 'single' | 'records';
 
-export const format: DataFormat<NotesData, ImportPlan> = {
-	empty: EMPTY,
-	parse: parseNotes,
-	serialize: serializeNotes,
-	isNewer,
-	planImport,
-	isEmpty: (data) => data.notes.length === 0,
-	cleared,
-};
+export { format };
 
 /** The records layout with the given keys */
 export function recordsStorage(keys: { headKey: string; headTextField: string; recordPrefix: string; beforeImportKey: string; legacyKey?: string }): RecordsLayout<NotesData> {
