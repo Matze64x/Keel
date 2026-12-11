@@ -7,7 +7,7 @@
 import type { Dataset, InstalledApp, KnownApp } from './apps';
 import type { Peer, PeerApp, PeerSession } from './net.svelte';
 import type { PhoneSession } from './phones.svelte';
-import { copyKey, type Kind, type PairedSeen, type PhysicalDevice, type StoreData } from './store.svelte';
+import { copyKey, type Backup, type Kind, type PairedSeen, type PhysicalDevice, type StoreData } from './store.svelte';
 
 /** Where an app copy is, and so who can change it */
 export type Place =
@@ -29,6 +29,10 @@ export interface Copy {
 	/** Its PCs (null: not known yet, e.g. a phone that hasn't answered) */
 	readonly pcs: readonly PairedSeen[] | null;
 	readonly phones: readonly PairedSeen[];
+	/** Its Updates choice (null: not known, or its version can't tell) */
+	readonly updates: 'auto' | 'ask' | null;
+	/** A PC copy's backup file (null: a phone, or not known: its version has no keel-settings.json) */
+	readonly backup: Backup | null;
 	readonly place: Place;
 	/** Why it can't be changed now ('': it can) */
 	readonly locked: string;
@@ -64,6 +68,11 @@ export interface GridInput {
 	/** Connect is on */
 	readonly connected: boolean;
 }
+
+const pcSettings = (settings: InstalledApp['settings'] | undefined) => ({
+	updates: settings?.updates ?? null,
+	backup: settings ? { path: settings.backupPath, writtenAt: settings.backupWrittenAt } : null,
+});
 
 const STATE_LOCK: Record<InstalledApp['state'], (name: string, where: string) => string> = {
 	closed: () => '',
@@ -107,6 +116,7 @@ export function buildGrid(input: GridInput): Grid {
 			dataset: app.dataset,
 			pcs,
 			phones,
+			...pcSettings(app.settings),
 			place: { at: 'here', app },
 			locked: app.error ?? STATE_LOCK[app.state](app.name, 'this PC'),
 			...(thisPc ? { device: thisPc.id } : {}),
@@ -128,6 +138,7 @@ export function buildGrid(input: GridInput): Grid {
 				dataset: app.dataset ?? null,
 				pcs,
 				phones,
+				...pcSettings(app.settings),
 				place: { at: 'peer', peer, app },
 				locked: STATE_LOCK[app.state](nameOf(app.identifier), peer.name),
 				device: peer.id,
@@ -147,6 +158,8 @@ export function buildGrid(input: GridInput): Grid {
 			dataset: session.dataset,
 			pcs,
 			phones: [],
+			updates: session.updates,
+			backup: null,
 			place: { at: 'phone', session },
 			locked: session.outdated ? `Update ${nameOf(session.identifier)} on ${session.name} to change it from Keel.` : session.pairings === null ? 'Waiting for the phone…' : '',
 		});
@@ -165,6 +178,8 @@ export function buildGrid(input: GridInput): Grid {
 				dataset: session.dataset,
 				pcs,
 				phones: [],
+				updates: session.updates ?? null,
+				backup: null,
 				place: { at: 'peer-phone', peer, session },
 				locked: `Connected to Keel on ${peer.name}: change it there.`,
 			});
@@ -182,6 +197,8 @@ export function buildGrid(input: GridInput): Grid {
 			dataset: seen.dataset,
 			pcs: seen.pcs,
 			phones: seen.phones,
+			updates: seen.updates ?? null,
+			backup: seen.backup ?? null,
 			place: { at: 'away', seenAt: seen.seenAt },
 			locked: away(seen.kind, input.connected),
 		});
@@ -191,7 +208,7 @@ export function buildGrid(input: GridInput): Grid {
 	// only heard of
 	for (const [key, h] of heard) {
 		if (copies.has(key) || !known.some((k) => k.identifier === h.identifier)) continue;
-		put({ ...h, dataset: null, pcs: null, phones: [], place: { at: 'away', seenAt: null }, locked: away(h.kind, input.connected) });
+		put({ ...h, dataset: null, pcs: null, phones: [], updates: null, backup: null, place: { at: 'away', seenAt: null }, locked: away(h.kind, input.connected) });
 	}
 
 	// rows: the devices with a copy on them (this PC always), by name

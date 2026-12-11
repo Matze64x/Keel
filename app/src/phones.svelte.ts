@@ -4,8 +4,8 @@
  * app's lock meanwhile; let go at once when the app starts: `keel-phone-released`). A paired phone
  * that opens its app with sync on reaches Keel instead; Keel keeps the connection while it's open
  * and changes the phone through it (keel/sync's `keel` message):
- *   to the phone:   { type: 'keel', v: 1, from, add: [pairing], remove: [pcId], name?, dataset? }
- *   its answer:     { type: 'keel-done', v: 1, pairings: [{ pcId, name, fingerprint }], device?, dataset? }
+ *   to the phone:   { type: 'keel', v: 1, from, add: [pairing], remove: [pcId], name?, dataset?, updates? }
+ *   its answer:     { type: 'keel-done', v: 1, pairings: [{ pcId, name, fingerprint }], device?, dataset?, updates? }
  * (`name`, `dataset` and the answer's `device`, `dataset` since 2026-12-11: a phone from before
  * ignores them and answers without `device`). On connecting, Keel asks with an empty message what
  * the phone has. A phone from before Keel gave pairings answers `error`.
@@ -46,6 +46,8 @@ export interface PhoneSession {
 	readonly renames: boolean;
 	/** Too old to take anything from Keel */
 	readonly outdated: boolean;
+	/** Its Updates choice (null: not known yet, or a phone that can't tell it) */
+	readonly updates: 'auto' | 'ask' | null;
 }
 
 /** A change to a phone (keel/sync's `keel` message) */
@@ -54,6 +56,7 @@ export interface PhoneChange {
 	readonly remove?: readonly string[];
 	readonly name?: string;
 	readonly dataset?: Dataset;
+	readonly updates?: 'auto' | 'ask';
 }
 
 const hexOf = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
@@ -176,7 +179,7 @@ export class PhoneHub {
 				void this.#backend.invoke('keel_phone_close', { identifier: old.identifier, conn: old.conn }).catch(() => undefined);
 			}
 			this.#drop((s) => s.identifier === e.identifier && s.phoneId === e.phoneId);
-			const session: PhoneSession = { identifier: e.identifier, conn: e.conn, phoneId: e.phoneId ?? '', name: e.phoneName ?? 'Phone', pairings: null, dataset: null, renames: false, outdated: false };
+			const session: PhoneSession = { identifier: e.identifier, conn: e.conn, phoneId: e.phoneId ?? '', name: e.phoneName ?? 'Phone', pairings: null, dataset: null, renames: false, outdated: false, updates: null };
 			this.sessions = [...this.sessions, session];
 			log.info('keel', `${session.name} connected to Keel (${e.identifier})`);
 			this.onChange?.();
@@ -237,7 +240,7 @@ export class PhoneHub {
 				reject: (e) => (clearTimeout(timer), reject(e)),
 			});
 		});
-		const message = { type: 'keel', v: 1, from: this.from, add: change.add ?? [], remove: change.remove ?? [], ...(change.name ? { name: change.name } : {}), ...(change.dataset ? { dataset: change.dataset } : {}) };
+		const message = { type: 'keel', v: 1, from: this.from, add: change.add ?? [], remove: change.remove ?? [], ...(change.name ? { name: change.name } : {}), ...(change.dataset ? { dataset: change.dataset } : {}), ...(change.updates ? { updates: change.updates } : {}) };
 		try {
 			await this.#backend.invoke('keel_phone_send', { identifier: session.identifier, conn: session.conn, text: JSON.stringify(message) });
 			const answer = await reply;
@@ -248,7 +251,9 @@ export class PhoneHub {
 				renames: device !== undefined,
 				...(typeof device?.name === 'string' ? { name: device.name } : {}),
 				...('dataset' in answer ? { dataset: readDataset(answer.dataset) } : {}),
+				updates: answer.updates === 'auto' || answer.updates === 'ask' ? answer.updates : null,
 			});
+			if (change.updates && answer.updates !== change.updates) throw new Error(`Update the app on ${session.name} first: its version can’t take its Updates choice from Keel.`);
 			if ((change.name || change.dataset) && device === undefined) throw new Error(`Update the app on ${session.name} first: its version can’t be renamed from Keel.`);
 			// (it answers what it has: what it didn't take shows)
 			const has = new Set(pairings.map((p) => p.pcId));

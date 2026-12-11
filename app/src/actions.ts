@@ -197,3 +197,54 @@ export async function removePairing(ctx: Context, copy: Copy, kind: 'pc' | 'phon
 		return `${other.name} still knows this one: remove it there too.`;
 	}
 }
+
+/** Why a copy's Keel settings (Updates, backup) can't be changed from Keel now ('' if they can) */
+export function cantSet(copy: Copy, appName: string): string {
+	if (copy.locked) return copy.locked;
+	const place = copy.place;
+	if (place.at === 'phone') return place.session.pairings !== null && copy.updates === null ? `Update ${appName} on ${place.session.name} to change this from Keel.` : '';
+	if (place.at === 'peer' && place.app.settings === undefined) return `Update Keel on ${place.peer.name} to change this from here.`;
+	if ((place.at === 'here' || place.at === 'peer') && copy.backup === null) return `Update ${appName} on ${place.at === 'here' ? 'this PC' : place.peer.name} and open it once to change this here.`;
+	return '';
+}
+
+/** Sets a copy's Updates choice (automatic, or after "Update") */
+export async function setUpdates(ctx: Context, copy: Copy, appName: string, updates: 'auto' | 'ask'): Promise<void> {
+	const why = cantSet(copy, appName);
+	if (why) throw new Error(why);
+	const place = copy.place;
+	if (place.at === 'here') await ctx.invoke('keel_set_settings', { identifier: copy.identifier, updates, backupPath: null, backupOff: false });
+	else if (place.at === 'peer') await ctx.net.request(place.peer.id, { t: 'edit', identifier: copy.identifier, updates });
+	else if (place.at === 'phone') await ctx.hub.change(copy.identifier, copy.copyId, { updates });
+	else throw new Error(copy.locked || 'It can’t be changed from here.');
+}
+
+/** Sets (or, with null, turns off) a PC copy's backup file: the app writes it at its next start */
+export async function setBackup(ctx: Context, copy: Copy, appName: string, path: string | null): Promise<void> {
+	const why = cantSet(copy, appName);
+	if (why) throw new Error(why);
+	const place = copy.place;
+	if (path !== null && !path.trim()) throw new Error('Choose a file.');
+	if (place.at === 'here') await ctx.invoke('keel_set_settings', { identifier: copy.identifier, updates: null, backupPath: path, backupOff: path === null });
+	else if (place.at === 'peer') await ctx.net.request(place.peer.id, { t: 'edit', identifier: copy.identifier, backup: { path } });
+	else throw new Error('Only a PC’s copy has a backup file.');
+}
+
+/** The file name an app's backup gets in a folder (as the apps suggest it: `<app>-backup.json`) */
+export const backupFileName = (appName: string) => `${appName.toLowerCase()}-backup.json`;
+
+/**
+ * Backs up each of this PC's apps that can be changed now into `folder` (each its own file); the
+ * others are returned with why not.
+ */
+export async function backUpAllTo(ctx: Context, copies: readonly { copy: Copy; appName: string }[], folder: string, join: (a: string, b: string) => Promise<string>): Promise<string[]> {
+	const skipped: string[] = [];
+	for (const { copy, appName } of copies) {
+		try {
+			await setBackup(ctx, copy, appName, await join(folder, backupFileName(appName)));
+		} catch (e) {
+			skipped.push(`${appName}: ${e instanceof Error ? e.message : String(e)}`);
+		}
+	}
+	return skipped;
+}

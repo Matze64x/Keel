@@ -5,7 +5,7 @@
  * removed (on both sides), its name and data set renamed.
  */
 import { describe, expect, it } from 'vitest';
-import { addPcPairing, removePairing, renameDataset, renameOne, type Context } from '../src/actions';
+import { addPcPairing, backUpAllTo, cantSet, removePairing, renameDataset, renameOne, setBackup, setUpdates, type Context } from '../src/actions';
 import { buildGrid, pairingCandidates, type Copy } from '../src/model';
 import { pairApp } from '../src/net.svelte';
 import { PhoneHub } from '../src/phones.svelte';
@@ -18,18 +18,19 @@ const KNOWN = [{ name: 'Discipline', identifier: DISCIPLINE }];
 const DATASET = { id: 'ds1', name: 'Mine', renamedAt: 5 };
 const sha256 = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))), (b) => b.toString(16).padStart(2, '0')).join('');
 
-type KeelMessage = { type: string; v: number; from: string; add: { pcId: string; name: string; token: string }[]; remove: string[]; name?: string; dataset?: typeof DATASET };
+type KeelMessage = { type: string; v: number; from: string; add: { pcId: string; name: string; token: string }[]; remove: string[]; name?: string; dataset?: typeof DATASET; updates?: 'auto' | 'ask' };
 
 /** A phone (as keel/sync's phone side answers Keel): its pairings, name and data set, changed by what Keel sends */
 function phone(desk: Pc, has: { pcId: string; name: string }[], { renames = true } = {}) {
-	const state = { pairings: [...has], name: PHONE.name, dataset: DATASET };
+	const state = { pairings: [...has], name: PHONE.name, dataset: DATASET, updates: 'auto' as 'auto' | 'ask' };
 	desk.phoneReply = (m) => {
 		const message = m as KeelMessage;
 		for (const id of message.remove) state.pairings.splice(state.pairings.findIndex((p) => p.pcId === id), 1);
 		state.pairings.push(...message.add.map((p) => ({ pcId: p.pcId, name: p.name })));
 		if (renames && message.name) state.name = message.name;
 		if (renames && message.dataset) state.dataset = message.dataset;
-		return { type: 'keel-done', v: 1, pairings: [...state.pairings], ...(renames ? { device: { id: PHONE.id, name: state.name }, dataset: state.dataset } : {}) };
+		if (renames && message.updates) state.updates = message.updates;
+		return { type: 'keel-done', v: 1, pairings: [...state.pairings], ...(renames ? { device: { id: PHONE.id, name: state.name }, dataset: state.dataset, updates: state.updates } : {}) };
 	};
 	return state;
 }
@@ -208,6 +209,47 @@ describe('phones connected to Keel', () => {
 		await hub.serve([pcs.desk.discipline]);
 		expect(hub.serving).toEqual({});
 		expect(hub.problems[DISCIPLINE]).toContain('Discipline is open');
+	});
+});
+
+describe('Keel settings (Updates, backup)', () => {
+	it('this PC’s app, the laptop’s (through its Keel) and the phone (through its connection)', async () => {
+		const { desk, laptop, hub, ctx } = await connected();
+		const state = phone(desk, [{ pcId: 'dev-desk', name: 'desk' }]);
+		await phoneConnects(desk);
+		await setUpdates(ctx, copyOf(desk, hub, ctx, 'dev-desk'), 'Discipline', 'ask');
+		expect(desk.discipline.settings?.updates).toBe('ask');
+		await setBackup(ctx, copyOf(desk, hub, ctx, 'dev-laptop'), 'Discipline', '/home/l/b.json');
+		expect(laptop.discipline.settings?.backupPath).toBe('/home/l/b.json');
+		await setBackup(ctx, copyOf(desk, hub, ctx, 'dev-laptop'), 'Discipline', null);
+		expect(laptop.discipline.settings?.backupPath).toBe(null);
+		expect(copyOf(desk, hub, ctx, PHONE.id).updates).toBe('auto');
+		await setUpdates(ctx, copyOf(desk, hub, ctx, PHONE.id), 'Discipline', 'ask');
+		expect(state.updates).toBe('ask');
+		expect(copyOf(desk, hub, ctx, PHONE.id).updates).toBe('ask');
+	});
+
+	it('an app without keel-settings.json, an old phone, an open app: not changeable, and why', async () => {
+		const { desk, laptop, hub, ctx } = await connected();
+		desk.discipline = { ...desk.discipline, settings: null };
+		phone(desk, [{ pcId: 'dev-desk', name: 'desk' }], { renames: false });
+		await phoneConnects(desk);
+		expect(cantSet(copyOf(desk, hub, ctx, 'dev-desk'), 'Discipline')).toBe('Update Discipline on this PC and open it once to change this here.');
+		expect(cantSet(copyOf(desk, hub, ctx, PHONE.id), 'Discipline')).toBe('Update Discipline on iPhone to change this from Keel.');
+		laptop.discipline = { ...laptop.discipline, state: 'running' };
+		laptop.net.sendInventory();
+		await settle();
+		expect(cantSet(copyOf(desk, hub, ctx, 'dev-laptop'), 'Discipline')).toBe('Discipline is open on laptop: close it to change this.');
+	});
+
+	it('backs up this PC’s apps into one folder, each its own file; one that can’t be changed is said', async () => {
+		const { desk, hub, ctx } = await connected();
+		const skipped = await backUpAllTo(ctx, [{ copy: copyOf(desk, hub, ctx, 'dev-desk'), appName: 'Discipline' }], '/backups', async (a, b) => `${a}/${b}`);
+		expect(skipped).toEqual([]);
+		expect(desk.discipline.settings?.backupPath).toBe('/backups/discipline-backup.json');
+		desk.open = true;
+		desk.discipline = { ...desk.discipline, state: 'running' };
+		expect(await backUpAllTo(ctx, [{ copy: copyOf(desk, hub, ctx, 'dev-desk'), appName: 'Discipline' }], '/b', async (a, b) => `${a}/${b}`)).toEqual(['Discipline: Discipline is open on this PC: close it to change this.']);
 	});
 });
 

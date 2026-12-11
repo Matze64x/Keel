@@ -33,7 +33,7 @@
 
 	const store = new DeviceStore();
 	const hub = new PhoneHub();
-	const sessions = (): PeerSession[] => hub.sessions.map((s) => ({ identifier: s.identifier, phoneId: s.phoneId, name: s.name, pairings: s.pairings, dataset: s.dataset }));
+	const sessions = (): PeerSession[] => hub.sessions.map((s) => ({ identifier: s.identifier, phoneId: s.phoneId, name: s.name, pairings: s.pairings, dataset: s.dataset, updates: s.updates }));
 	const net = new KeelNet(
 		() => apps ?? [],
 		() => load(),
@@ -121,7 +121,7 @@
 				if (copy.automatic && copy.device && store.data.assignments[copy.key]?.device !== copy.device) store.assign(copy.key, copy.device, 1);
 				// (only where it is: another Keel's view of it may be older)
 				if ((copy.place.at !== 'here' && copy.place.at !== 'phone') || copy.pcs === null) continue;
-				store.see({ identifier: copy.identifier, copyId: copy.copyId, kind: copy.kind, name: copy.name, dataset: copy.dataset, pcs: copy.pcs, phones: copy.phones });
+				store.see({ identifier: copy.identifier, copyId: copy.copyId, kind: copy.kind, name: copy.name, dataset: copy.dataset, pcs: copy.pcs, phones: copy.phones, updates: copy.updates, backup: copy.backup });
 			}
 		});
 	});

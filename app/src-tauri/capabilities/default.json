@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Permissions of the main window",
   "windows": ["main"],
-  "permissions": ["core:default", "core:window:allow-destroy", "dialog:allow-message"]
+  "permissions": ["core:default", "core:window:allow-destroy", "dialog:allow-message", "dialog:allow-open", "dialog:allow-save"]
 }

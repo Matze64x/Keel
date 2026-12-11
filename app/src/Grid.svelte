@@ -6,7 +6,8 @@
 -->
 <script lang="ts">
 	import { errorMessage } from 'keel/ui';
-	import { renameDevice, type Context } from './actions';
+	import { backUpAllTo, renameDevice, type Context } from './actions';
+	import { chooseFolder, joinPath } from './dialogs';
 	import CopySettings from './CopySettings.svelte';
 	import { placeText, type Copy, type Grid } from './model';
 	import type { PhysicalDevice } from './store.svelte';
@@ -38,6 +39,21 @@
 			if (waiting.length) failures = { ...failures, [device.id]: `Renamed where it could be. ${waiting.map((c) => columnName(c.identifier)).join(', ')} will be renamed once ${waiting.length === 1 ? 'it' : 'they'} can be changed.` };
 		} catch (e) {
 			fail(device.id, e);
+		}
+		await ctx.reload();
+	}
+
+	/** This PC's apps backed up into one folder (each its own file) */
+	async function backUpAll(cells: Readonly<Record<string, Copy>>) {
+		clear('backup-all');
+		try {
+			const folder = await chooseFolder('Back up all apps to');
+			if (!folder) return;
+			const copies = Object.values(cells).map((copy) => ({ copy, appName: columnName(copy.identifier) }));
+			const skipped = await backUpAllTo(ctx, copies, folder, joinPath);
+			if (skipped.length) failures = { ...failures, 'backup-all': `Not changed: ${skipped.join(' ')}` };
+		} catch (e) {
+			fail('backup-all', e);
 		}
 		await ctx.reload();
 	}
@@ -105,6 +121,10 @@
 					<input aria-label="Device name" value={names[row.device.id] ?? row.device.name} maxlength="64" oninput={(e) => (names = { ...names, [row.device.id]: e.currentTarget.value })} />
 					<button type="submit">Rename</button>
 				</form>
+				{#if row.device.id === thisPcId}
+					<button type="button" onclick={() => void backUpAll(row.cells)}>Back up all to a folder…</button>
+					{#if failures['backup-all']}<p class="note small" role="status">{failures['backup-all']}</p>{/if}
+				{/if}
 				{#if row.device.kind === 'phone'}
 					<button type="button" class:danger={confirming === row.device.id} onclick={() => removeDevice(row.device)}>{confirming === row.device.id ? 'Remove for good' : 'Remove device'}</button>
 					<p class="muted small">Its apps go back to “Not on a device”.</p>
@@ -117,7 +137,7 @@
 			<div class="cell" class:empty={!copy} class:opened role="gridcell">
 				{#if copy}
 					<button type="button" class="summary" aria-expanded={opened} onclick={() => toggle(row.device.id)}>{@render summary(copy, row.device.name)}</button>
-					{#if opened}<CopySettings {copy} {grid} {ctx} deviceName={row.device.name} pending={pendingFor(copy.key)} />{/if}
+					{#if opened}<CopySettings {copy} {grid} {ctx} deviceName={row.device.name} pending={pendingFor(copy.key)} appName={column.name} />{/if}
 				{/if}
 			</div>
 		{/each}
@@ -152,7 +172,7 @@
 								<button type="button" disabled={!assignTo[copy.key]} onclick={() => assign(copy)}>Assign</button>
 							</div>
 							{#if failures[copy.key]}<p class="error small" role="alert">{failures[copy.key]}</p>{/if}
-							<CopySettings {copy} {grid} {ctx} deviceName={null} pending={null} />
+							<CopySettings {copy} {grid} {ctx} deviceName={null} pending={null} appName={column.name} />
 						{/if}
 					</div>
 				{/each}

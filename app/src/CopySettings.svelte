@@ -4,10 +4,11 @@
 -->
 <script lang="ts">
 	import { errorMessage } from 'keel/ui';
-	import { addPcPairing, cantRename, removePairing, renameDataset, renameOne, type Context } from './actions';
-	import { pairedName, pairingCandidates, type Copy, type Grid } from './model';
+	import { addPcPairing, backupFileName, cantRename, cantSet, removePairing, renameDataset, renameOne, setBackup, setUpdates, type Context } from './actions';
+	import { chooseBackupFile } from './dialogs';
+	import { pairedName, pairingCandidates, seenText, type Copy, type Grid } from './model';
 
-	let { copy, grid, ctx, deviceName, pending }: { copy: Copy; grid: Grid; ctx: Context; deviceName: string | null; pending: string | null } = $props();
+	let { copy, grid, ctx, deviceName, pending, appName }: { copy: Copy; grid: Grid; ctx: Context; deviceName: string | null; pending: string | null; appName: string } = $props();
 
 	let busy = $state(false);
 	let failure = $state<string | null>(null);
@@ -33,6 +34,24 @@
 
 	const locked = $derived(copy.locked !== '' || busy);
 	const renameLocked = $derived(cantRename(copy) !== '' || busy);
+	const setWhy = $derived(cantSet(copy, appName));
+	const setLocked = $derived(setWhy !== '' || busy);
+	/** Another PC's backup file is typed (its dialogs are there) */
+	// svelte-ignore state_referenced_locally
+	let typedPath = $state(copy.backup?.path ?? '');
+	const shownPath = $derived(copy.backup?.path ?? '');
+	$effect(() => {
+		typedPath = shownPath;
+	});
+
+	async function changeBackup() {
+		if (copy.place.at === 'here') {
+			const path = await chooseBackupFile(appName, copy.backup?.path ?? null, backupFileName(appName));
+			if (path) await setBackup(ctx, copy, appName, path);
+		} else {
+			await setBackup(ctx, copy, appName, typedPath.trim());
+		}
+	}
 	const candidates = $derived(pairingCandidates(grid, copy));
 	const findCopy = (id: string) => [...grid.rows.map((r) => r.cells[copy.identifier]), ...(grid.unassigned[copy.identifier] ?? [])].find((c) => c?.copyId === id) ?? null;
 
@@ -99,6 +118,49 @@
 		<input id="dataset-{copy.key}" bind:value={datasetName} maxlength="64" placeholder={copy.dataset ? '' : 'Not known yet'} disabled={renameLocked || !copy.dataset} />
 		<button type="submit" disabled={renameLocked || !copy.dataset || datasetName.trim() === '' || datasetName.trim() === copy.dataset?.name}>Rename</button>
 	</form>
+
+	<div class="field">
+		<label for="updates-{copy.key}">Updates</label>
+		<select
+			id="updates-{copy.key}"
+			value={copy.updates ?? ''}
+			disabled={setLocked || copy.updates === null}
+			onchange={(e) => {
+				const select = e.currentTarget;
+				const value = select.value as 'auto' | 'ask';
+				// (a refused change shows the choice there is again)
+				void act(() => setUpdates(ctx, copy, appName, value)).then(() => (select.value = copy.updates ?? ''));
+			}}
+		>
+			{#if copy.updates === null}<option value="">Not known</option>{/if}
+			<option value="auto">Automatic</option>
+			<option value="ask">After “Update”</option>
+		</select>
+	</div>
+
+	{#if copy.kind === 'pc'}
+		<div class="field">
+			<span class="label">Backup</span>
+			{#if copy.backup === null}
+				<p class="muted small">Not known.</p>
+			{:else if copy.backup.path === null}
+				<p class="muted small">Off.</p>
+			{:else}
+				<p class="path small">{copy.backup.path}</p>
+				<p class="muted small">{copy.backup.writtenAt ? `Last written ${seenText(copy.backup.writtenAt).replace(/^Seen /, '').toLowerCase()}` : 'Written at the app’s next start.'}</p>
+			{/if}
+			{#if copy.place.at === 'peer' && copy.backup !== null}
+				<input aria-label="Backup file on {copy.place.peer.name}" bind:value={typedPath} placeholder="Path on {copy.place.peer.name}" disabled={setLocked} />
+			{/if}
+			<div class="row">
+				<button type="button" disabled={setLocked || copy.backup === null || (copy.place.at === 'peer' && !typedPath.trim())} onclick={() => void act(changeBackup)}
+					>{copy.place.at === 'peer' ? 'Set' : copy.backup?.path ? 'Change…' : 'Choose…'}</button
+				>
+				{#if copy.backup?.path}<button type="button" disabled={setLocked} onclick={() => void act(() => setBackup(ctx, copy, appName, null))}>Turn off</button>{/if}
+			</div>
+		</div>
+	{/if}
+	{#if setWhy && setWhy !== copy.locked}<p class="where">{setWhy}</p>{/if}
 
 	<h4>PCs</h4>
 	{#if copy.pcs === null}
@@ -175,6 +237,16 @@
 		gap: 0.3rem;
 		justify-items: start;
 	}
+	.row {
+		display: flex;
+		gap: 0.4rem;
+		flex-wrap: wrap;
+	}
+	.path {
+		overflow-wrap: anywhere;
+		font-family: var(--mono, monospace);
+	}
+	.field .label,
 	.field label {
 		font-size: 0.85rem;
 		font-weight: 600;

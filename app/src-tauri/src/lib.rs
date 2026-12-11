@@ -62,9 +62,36 @@ pub struct AppView {
     dataset: Option<DatasetMirror>,
     /// Keel answers phones in its place right now
     served: bool,
+    /// Its keel-settings.json (null: none, the app isn't on a version that has it, or damaged)
+    settings: Option<KeelSettingsView>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeelSettingsView {
+    /// "auto" or "ask"
+    updates: Option<String>,
+    backup_path: Option<String>,
+    /// When the backup file was last written (ms since 1970; null: it doesn't exist yet)
+    backup_written_at: Option<u64>,
+}
+
+fn settings_view(dir: &std::path::Path) -> Option<KeelSettingsView> {
+    let map = keel::desktop::settings::read(dir).ok()??;
+    let backup_path = map.get("backupPath").and_then(|v| v.as_str()).filter(|p| !p.is_empty()).map(str::to_string);
+    // (a file that was there before it was chosen, e.g. an old export, isn't the app's backup yet)
+    let set_at = map.get("backupSetAt").and_then(|v| v.as_u64()).unwrap_or(0);
+    let backup_written_at = backup_path
+        .as_ref()
+        .and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .filter(|at| *at >= set_at);
+    Some(KeelSettingsView { updates: map.get("updates").and_then(|v| v.as_str()).map(str::to_string), backup_path, backup_written_at })
 }
 
 fn view(app: InstalledApp, served: bool) -> AppView {
+    let settings = settings_view(&app.dir);
     let state = match app.state {
         // (Keel itself holds its lock while answering phones in its place)
         _ if served => "closed",
@@ -98,6 +125,7 @@ fn view(app: InstalledApp, served: bool) -> AppView {
         pcs: sync.as_ref().map(|s| s.pcs.iter().map(|p| device(&p.id, &p.name, p.paired_at, Some(&p.fingerprint))).collect()).unwrap_or_default(),
         dataset: sync.as_ref().and_then(|s| s.dataset.clone()),
         served,
+        settings,
     }
 }
 
@@ -192,6 +220,54 @@ fn keel_rename_dataset(app: AppHandle, serving: State<'_, Serving>, identifier: 
         }
     })?;
     if known_one { Ok(()) } else { Err("Open the app once with this version first: its data set isn't known here yet.".into()) }
+}
+
+/// Changes a closed app's Keel settings (its keel-settings.json): the Updates choice ("auto" or
+/// "ask") and/or the backup file (`backup_off`: none). The app takes them at its next start.
+#[tauri::command(async)]
+fn keel_set_settings(app: AppHandle, serving: State<'_, Serving>, identifier: String, updates: Option<String>, backup_path: Option<String>, backup_off: Option<bool>) -> Result<(), String> {
+    if updates.as_deref().is_some_and(|u| u != "auto" && u != "ask") {
+        return Err("That Updates choice isn't valid.".into());
+    }
+    let backup = match (backup_path, backup_off.unwrap_or(false)) {
+        (_, true) => Some(serde_json::Value::Null),
+        (Some(path), false) if !path.trim().is_empty() && !path.chars().any(char::is_control) => {
+            // (the app writes it from wherever it was started: only a full path means one place)
+            if !std::path::Path::new(&path).is_absolute() {
+                return Err("Enter the backup file's full path.".into());
+            }
+            Some(serde_json::Value::String(path))
+        }
+        (Some(_), false) => return Err("Choose a file.".into()),
+        (None, false) => None,
+    };
+    let known = known(&identifier)?;
+    let dir = data_root(&app)?.join(known.identifier);
+    // (a version without the file wouldn't read it)
+    if keel::desktop::settings::read(&dir)?.is_none() {
+        return Err(format!("Update {} on this PC and open it once to change this here.", known.name));
+    }
+    let change = |s: &mut serde_json::Map<String, serde_json::Value>| {
+        let mut changed = false;
+        if let Some(u) = &updates {
+            changed |= s.insert("updates".into(), u.clone().into()).as_ref() != Some(&serde_json::Value::String(u.clone()));
+        }
+        if let Some(b) = &backup
+            && s.get("backupPath") != Some(b)
+        {
+            s.insert("backupPath".into(), b.clone());
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+            s.insert("backupSetAt".into(), now.into());
+            changed = true;
+        }
+        changed
+    };
+    let servers = serving.0.lock().unwrap();
+    match servers.get(&identifier) {
+        Some(server) if server.serving() => server.change_settings(change),
+        _ => manager::change_settings(known, &dir, change),
+    }
+    .map_err(|e| e.to_string())
 }
 
 /// Keel's own file: the devices, which app copies are on which, and what it last saw of each
@@ -369,7 +445,7 @@ fn keel_phone_close(serving: State<'_, Serving>, identifier: String, conn: u64) 
 pub fn run() {
     keel::desktop::builder(&KEEL)
         .manage(Serving::default())
-        .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_forget, keel_rename, keel_rename_dataset, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close])
+        .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_set_settings, keel_forget, keel_rename, keel_rename_dataset, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close])
         .run(tauri::generate_context!())
         .expect("error while running Keel");
 }

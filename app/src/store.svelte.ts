@@ -50,7 +50,18 @@ export interface CopySeen {
 	readonly pcs: readonly PairedSeen[];
 	/** (a PC's copy: its phones) */
 	readonly phones: readonly PairedSeen[];
+	/** Its Updates choice (since step 5; null or missing: not known) */
+	readonly updates?: 'auto' | 'ask' | null;
+	/** (a PC's copy) its backup file (since step 5; null or missing: not known) */
+	readonly backup?: Backup | null;
 	readonly seenAt: number;
+}
+
+export interface Backup {
+	/** null: off */
+	readonly path: string | null;
+	/** When the file was last written (ms since 1970; null: not yet) */
+	readonly writtenAt: number | null;
 }
 
 export interface PendingName {
@@ -83,6 +94,8 @@ function entries<T>(value: unknown, valid: (v: Record<string, unknown>) => boole
 const str = (v: unknown, max = 200) => typeof v === 'string' && v.length <= max;
 const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
 const paired = (v: unknown) => Array.isArray(v) && v.every((p) => isObject(p) && str(p.id) && str(p.name));
+const optional = (v: unknown, valid: (v: unknown) => boolean) => v === undefined || v === null || valid(v);
+const backup = (v: unknown) => isObject(v) && (v.path === null || str(v.path, 100_000)) && (v.writtenAt === null || num(v.writtenAt));
 const dataset = (v: unknown) => v === null || (isObject(v) && str(v.id) && str(v.name) && num(v.renamedAt));
 
 /** Reads stored or received data; anything malformed is left out */
@@ -92,7 +105,7 @@ export function parsed(value: unknown): StoreData {
 		v: 1,
 		devices: entries(value.devices, (d) => str(d.id) && str(d.name) && (d.kind === 'pc' || d.kind === 'phone') && num(d.at)),
 		assignments: entries(value.assignments, (a) => (a.device === null || str(a.device)) && num(a.at)),
-		seen: entries(value.seen, (c) => str(c.identifier) && str(c.copyId) && (c.kind === 'pc' || c.kind === 'phone') && str(c.name) && num(c.seenAt) && dataset(c.dataset) && paired(c.pcs) && paired(c.phones)),
+		seen: entries(value.seen, (c) => str(c.identifier) && str(c.copyId) && (c.kind === 'pc' || c.kind === 'phone') && str(c.name) && num(c.seenAt) && dataset(c.dataset) && paired(c.pcs) && paired(c.phones) && optional(c.updates, (u) => u === 'auto' || u === 'ask') && optional(c.backup, backup)),
 		pendingNames: entries(value.pendingNames, (p) => str(p.name) && num(p.at)),
 	};
 }

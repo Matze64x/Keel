@@ -742,8 +742,11 @@ copies aren't found); the apps' identifiers are in `keel::known::APPS`, Keel's o
   it's connected to this Keel (keel/sync's `keel` message). Everything else is shown as Keel saw it
   last, read-only. The settings: the device's name (one per device: copies that can't be changed
   then get it the next time they can), the data set's name, the PCs and phones it's paired with
-  (Remove takes the pairing from both sides when both can be changed) and "Add a PC pairing" (the
-  side that's dialed accepts first; a phone gets the PC with a new token that PC accepts).
+  (Remove takes the pairing from both sides when both can be changed), "Add a PC pairing" (the
+  side that's dialed accepts first; a phone gets the PC with a new token that PC accepts), the
+  Updates choice and a PC copy's backup file (its keel-settings.json, `KeelSettings`: the app takes
+  it at its next start; "Back up all to a folder…" on this PC's row gives each app
+  `<folder>/<app>-backup.json`).
   app/src/actions.ts.
 - Keel ↔ Keel messages: app/src/net.svelte.ts.
 
@@ -800,6 +803,29 @@ key). Installed copies update themselves from this repository's releases.
   Update / Download with their status, the Updates choice Automatic / Manual with "On this device
   only.", none in a portable copy), Copy log (with its notice) and `OpenSourceLicenses`.
   `updates.automatic` reads the app's setting.
+
+#### `KeelSettings`: the settings Keel's desktop app changes
+
+The Updates choice and (desktop) the backup file are Keel's settings rather than the app's: Keel's
+desktop app shows and changes them for every app and device. On desktop they live in
+`keel-settings.json` in the app's data folder (`{ "updates": "auto" | "ask", "backupPath": … }`,
+unknown fields kept; the crate's `desktop::settings`, commands `keel_settings_read`/`_write`), which
+Keel changes while the app is closed; a phone's Updates choice is changed over sync (keel/sync's
+`keel` message, the `settings` sync option).
+
+```ts
+export const keelSettings = new KeelSettings({
+	own: { get: () => ({ updates: settings.updates, backupPath: settings.backupPath }), set: (v) => ((settings.updates = v.updates), (settings.backupPath = v.backupPath)) },
+});
+await keelSettings.load(); // before workspace.start() and updates.start(): both read it then
+// Updates: isAutomatic: () => keelSettings.updates === 'auto', setAutomatic: (auto) => void keelSettings.setUpdates(auto ? 'auto' : 'ask')
+// Workspace: backupPath: keelSettings.backupPathSetting
+// createSync({ …, settings: keelSettings.forSync(updates) }) — Keel's change goes through Updates (the service worker's policy)
+```
+
+The app's own settings stay where they were and are kept in step (`own`): a start reads them
+synchronously, and they're the upgrade path. The first desktop start with this version writes the
+file from them; a later start takes the file's values (Keel may have changed them) into them.
 
 ### `keel-licenses`: the third-party notices
 

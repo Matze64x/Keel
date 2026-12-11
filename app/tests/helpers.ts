@@ -43,6 +43,7 @@ export class Pc {
 			pcs: [],
 			dataset: null,
 			served: false,
+			settings: { updates: 'auto', backupPath: null, backupWrittenAt: null },
 		};
 		const backend: Backend = (this.backend = {
 			invoke: async <T>(command: string, args: Record<string, unknown> = {}) => this.#invoke(command, args) as T,
@@ -143,6 +144,15 @@ export class Pc {
 				if (this.open) throw new Error('Discipline is open. Close it to change its devices here.');
 				this.discipline = { ...this.discipline, deviceName: args['name'] as string };
 				return null;
+			case 'keel_set_settings': {
+				if (this.open) throw new Error('Discipline is open. Close it to change its devices here.');
+				const old = this.discipline.settings!;
+				this.discipline = {
+					...this.discipline,
+					settings: { ...old, ...(args['updates'] ? { updates: args['updates'] as 'auto' | 'ask' } : {}), ...(args['backupOff'] ? { backupPath: null } : args['backupPath'] ? { backupPath: args['backupPath'] as string } : {}) },
+				};
+				return null;
+			}
 			case 'keel_rename_dataset':
 				if (this.open) throw new Error('Discipline is open. Close it to change its devices here.');
 				this.discipline = { ...this.discipline, dataset: args['dataset'] as InstalledApp['dataset'] };

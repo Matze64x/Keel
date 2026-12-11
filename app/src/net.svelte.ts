@@ -25,7 +25,7 @@ import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { log } from 'keel/log';
 import { errorMessage } from 'keel/ui';
-import type { Dataset, InstalledApp } from './apps';
+import type { Dataset, InstalledApp, KeelSettingsView } from './apps';
 
 const VERSION = 1;
 /** How long an answer may take (changing an app's file takes a moment) */
@@ -80,6 +80,8 @@ export interface PeerApp {
 	/** The same with their names (since 2026-12-11) */
 	readonly phoneNames?: readonly { readonly id: string; readonly name: string }[];
 	readonly dataset?: Dataset | null;
+	/** Its Keel settings (since step 5: missing from an older Keel) */
+	readonly settings?: KeelSettingsView | null;
 	/** Its Keel can take a phone (`link-phone`): not one from before that */
 	readonly givesPhones?: boolean;
 }
@@ -91,6 +93,8 @@ export interface PeerSession {
 	readonly name: string;
 	readonly pairings: readonly { readonly pcId: string; readonly name: string }[] | null;
 	readonly dataset: Dataset | null;
+	/** Its Updates choice (null: not known, or a phone that can't tell it) */
+	readonly updates?: 'auto' | 'ask' | null;
 }
 
 /** A connected Keel: its PC and apps */
@@ -121,7 +125,7 @@ export interface OtherPc {
 type Message =
 	| { t: 'inventory'; v: number; name: string; ip: string | null; apps: PeerApp[]; sessions?: PeerSession[] }
 	| { t: 'devices'; v: number; data: unknown }
-	| { t: 'edit'; v: number; req: string; identifier: string; name?: string; dataset?: Dataset }
+	| { t: 'edit'; v: number; req: string; identifier: string; name?: string; dataset?: Dataset; updates?: 'auto' | 'ask'; backup?: { path: string | null } }
 	| { t: 'rename-keel'; v: number; req: string; name: string }
 	| { t: 'link'; v: number; req: string; identifier: string; pc: OtherPc }
 	| { t: 'unlink'; v: number; req: string; identifier: string; pcId: string }
@@ -160,6 +164,7 @@ function normalized(app: Partial<PeerApp>): PeerApp {
 		phones: Array.isArray(app.phones) ? app.phones : [],
 		phoneNames: Array.isArray(app.phoneNames) ? app.phoneNames : undefined,
 		dataset: app.dataset ?? null,
+		settings: app.settings,
 		givesPhones: Array.isArray(app.phones),
 	};
 }
@@ -180,6 +185,7 @@ export function peerApp(app: InstalledApp): PeerApp {
 		phones: app.phones.map((p) => p.id),
 		phoneNames: app.phones.map((p) => ({ id: p.id, name: p.name })),
 		dataset: app.dataset,
+		settings: app.settings,
 	};
 }
 
@@ -452,7 +458,7 @@ export class KeelNet {
 						: m.t === 'unlink-phone'
 							? `unpair ${m.identifier} from the phone ${m.phoneId}`
 							: m.t === 'edit'
-								? `rename ${m.name ? `this PC “${m.name}”` : `the data set “${m.dataset?.name}”`} in ${m.identifier}`
+								? `change ${m.name ? `this PC’s name to “${m.name}”` : m.dataset ? `the data set’s name to “${m.dataset.name}”` : m.updates ? `Updates to ${m.updates}` : `the backup to ${m.backup?.path ?? 'off'}`} in ${m.identifier}`
 								: `rename this PC “${m.name}”`;
 		try {
 			if (m.t === 'link') await this.#invoke('keel_link_pc', { identifier: m.identifier, pc: m.pc });
@@ -462,6 +468,14 @@ export class KeelNet {
 			else if (m.t === 'edit') {
 				if (m.name) await this.#invoke('keel_rename', { identifier: m.identifier, name: m.name });
 				if (m.dataset) await this.#invoke('keel_rename_dataset', { identifier: m.identifier, dataset: m.dataset });
+				if (m.updates || m.backup) {
+					await this.#invoke('keel_set_settings', {
+						identifier: m.identifier,
+						updates: m.updates ?? null,
+						backupPath: m.backup?.path ?? null,
+						backupOff: m.backup !== undefined && m.backup.path === null,
+					});
+				}
 			} else await this.rename(m.name);
 			log.info('keel', `At the request of Keel on ${from}: ${what}`);
 			c.send({ t: 'done', v: VERSION, req: m.req, ok: true });
@@ -483,7 +497,7 @@ export class KeelNet {
 			| { t: 'unlink'; identifier: string; pcId: string }
 			| { t: 'link-phone'; identifier: string; phone: OtherPhone }
 			| { t: 'unlink-phone'; identifier: string; phoneId: string }
-			| { t: 'edit'; identifier: string; name?: string; dataset?: Dataset }
+			| { t: 'edit'; identifier: string; name?: string; dataset?: Dataset; updates?: 'auto' | 'ask'; backup?: { path: string | null } }
 			| { t: 'rename-keel'; name: string },
 	): Promise<void> {
 		const c = [...this.#connections.values()].find((x) => x.peerId === peerId);

@@ -32,6 +32,15 @@ export interface InstalledApp {
 	readonly dataset: Dataset | null;
 	/** Keel answers phones in its place right now */
 	readonly served: boolean;
+	/** Its keel-settings.json (null: none, it isn't on a version that has it) */
+	readonly settings: KeelSettingsView | null;
+}
+
+export interface KeelSettingsView {
+	readonly updates: 'auto' | 'ask' | null;
+	readonly backupPath: string | null;
+	/** When the backup file was last written (ms since 1970; null: not yet) */
+	readonly backupWrittenAt: number | null;
 }
 
 export interface Dataset {
