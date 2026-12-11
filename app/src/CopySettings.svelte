@@ -134,7 +134,7 @@
 		>
 			{#if copy.updates === null}<option value="">Not known</option>{/if}
 			<option value="auto">Automatic</option>
-			<option value="ask">After “Update”</option>
+			<option value="ask">Manual</option>
 		</select>
 	</div>
 
