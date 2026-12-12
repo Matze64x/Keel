@@ -152,6 +152,12 @@ fn blob_name(text: &str) -> String {
     Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Whether the app's store exists (Keel's desktop app works only on one the app made: an empty one
+/// it made would keep the app from moving its data out of IndexedDB)
+pub fn exists(dir: &Path) -> bool {
+    store_dir(dir).join(INDEX_FILE).is_file()
+}
+
 /// Whether there's a store, and removes the blobs no key refers to (left by a crash mid-commit).
 pub fn open(dir: &Path) -> Result<Opened, String> {
     let _busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());

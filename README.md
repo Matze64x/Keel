@@ -578,6 +578,8 @@ that, the app hands it its data format, merge, keys and names as one self-contai
      describe: (changes) => '…', // optional: what a round brought in, in words
    });
    ```
+   Give the types explicitly (`defineKeelModule<Data, ImportPlan, ChangeSummary>(…)`): inferred,
+   the data type falls back to `object` and the app's `Workspace` spread no longer type-checks.
    The app's `Workspace` and `createSync` take the same values from it (spread `module.workspace`,
    use `module.sync.format`/`names`), so the two can't drift.
 2. `keelModule('src/keel-module.ts')` from `keel/module/vite` in vite.config.ts's plugins: the

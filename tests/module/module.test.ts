@@ -42,6 +42,10 @@ describe('keel/module', () => {
 		expect(checkKeelModule({ ...demoModule, sync: { ...demoModule.sync, format: {} } })).toMatch(/sync options/);
 		expect(checkKeelModule({ ...demoModule, files: {} })).toMatch(/file names/);
 		expect(checkKeelModule(demoModule)).toBe(demoModule);
+		expect(checkKeelModule({ ...demoModule, syncProtocol: 99 })).toMatch(/newer protocol: update Keel/);
+		expect(checkKeelModule({ ...demoModule, syncProtocol: 0 })).toMatch(/older protocol: update the app/);
+		// (a module from before the field: protocol 1)
+		expect(checkKeelModule({ ...demoModule, syncProtocol: undefined })).not.toBeTypeOf('string');
 	});
 });
 

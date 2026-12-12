@@ -157,6 +157,9 @@ pub struct PcNetConfig {
     pub save: SaveState,
     /// Announce and find PCs with mDNS (off in tests)
     pub discovery: bool,
+    /// A PC asking to sync gets a popup here; false (Keel standing in for a closed app, with nobody
+    /// to answer): it's told "busy" and asks the app later
+    pub answers_asks: bool,
 }
 
 // ------------------------------------------------------------------------------------- TLS
@@ -358,6 +361,7 @@ struct Shared {
     fingerprint: String,
     state: Arc<Mutex<SyncState>>,
     save: SaveState,
+    answers_asks: bool,
     events: Events,
     connector: TlsConnector,
     acceptor: TlsAcceptor,
@@ -528,6 +532,7 @@ impl PcNet {
             fingerprint: fingerprint(&config.certificate),
             state: config.state,
             save: config.save,
+            answers_asks: config.answers_asks,
             events,
             connector,
             acceptor,
@@ -835,7 +840,7 @@ async fn incoming(shared: Arc<Shared>, tcp: TcpStream, source: IpAddr, pending: 
             if reason == Some("unpaired") && first.get("ask").and_then(Value::as_bool) == Some(true) {
                 let address = first.get("port").and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok()).filter(|p| *p != 0).map(|p| SocketAddr::new(source, p).to_string());
                 let cooling = shared.ask_cooldown.lock().unwrap().get(&source).is_some_and(|until| Instant::now() < *until);
-                let claimed = if cooling || ask_too_soon(&shared) { None } else { claim_pairing(&shared) };
+                let claimed = if cooling || !shared.answers_asks || ask_too_soon(&shared) { None } else { claim_pairing(&shared) };
                 let Some((attempt, commands)) = claimed else {
                     log::info!("PC {name} ({id}) from {source} asks to sync: refused for now (busy)");
                     let _ = write_json(&mut tls, json!({ "t": "denied", "reason": "busy" })).await;
@@ -1532,7 +1537,7 @@ mod tests {
             let state = Arc::new(Mutex::new(state(id, name)));
             let (tx, events) = std_mpsc::channel();
             let tx = Mutex::new(tx);
-            let config = PcNetConfig { names: NAMES, certificate: cert.certificate, private_key: cert.private_key, state: Arc::clone(&state), save: Arc::new(|_| Ok(())), discovery: false };
+            let config = PcNetConfig { names: NAMES, certificate: cert.certificate, private_key: cert.private_key, state: Arc::clone(&state), save: Arc::new(|_| Ok(())), discovery: false, answers_asks: true };
             let net = PcNet::start(runtime.handle(), "127.0.0.1".parse().unwrap(), config, Arc::new(move |e| { let _ = tx.lock().unwrap().send(e); })).unwrap();
             // (as if the Settings dialog were open)
             net.set_pairing_allowed(true);
@@ -1841,7 +1846,7 @@ mod tests {
             let state = Arc::new(Mutex::new(state(id, name)));
             let (tx, events) = std_mpsc::channel();
             let tx = Mutex::new(tx);
-            let config = PcNetConfig { names: NAMES, certificate: cert.certificate, private_key: cert.private_key, state: Arc::clone(&state), save: Arc::new(|_| Ok(())), discovery: true };
+            let config = PcNetConfig { names: NAMES, certificate: cert.certificate, private_key: cert.private_key, state: Arc::clone(&state), save: Arc::new(|_| Ok(())), discovery: true, answers_asks: true };
             let net = PcNet::start(rt.handle(), ip, config, Arc::new(move |e| { let _ = tx.lock().unwrap().send(e); })).unwrap();
             net.set_pairing_allowed(true);
             Pc { net, events, state, id: id.into() }

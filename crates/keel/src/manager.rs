@@ -148,6 +148,8 @@ pub struct PhoneServer {
     state: Arc<Mutex<SyncState>>,
     /// Holds the lock; stops the endpoint and lets go when told to or when the app wants to start
     watcher: Option<std::thread::JoinHandle<()>>,
+    /// The app's connections to other PCs, in its place (None: not asked for, or it couldn't start)
+    pcs: Arc<Mutex<Option<crate::sync::pcs::PcNet>>>,
     /// Where phones reach it ("ip:port", the app's own)
     pub address: SocketAddr,
     /// The app's id, name and the fingerprint phones check (as in its QR code)
@@ -194,6 +196,50 @@ impl PhoneServer {
         apply_settings(&self.dir, change)
     }
 
+    /// The app's data files (`desktop::store`), while answering in its place: only a store the app
+    /// made (else the app hasn't run with a version that has one). Each holds the lock meanwhile, so
+    /// letting go for the app waits for a write in progress.
+    pub fn workspace_open(&self) -> Result<crate::desktop::store::Opened, String> {
+        self.with_store(crate::desktop::store::open)
+    }
+
+    pub fn workspace_read(&self, keys: &[String], prefixes: &[String]) -> Result<crate::desktop::store::Read, String> {
+        self.with_store(|dir| crate::desktop::store::read(dir, keys, prefixes))
+    }
+
+    pub fn workspace_commit(&self, check: &crate::desktop::store::Check, ops: &[crate::desktop::store::Op]) -> Result<(), String> {
+        self.with_store(|dir| crate::desktop::store::commit(dir, check, ops))
+    }
+
+    fn with_store<T>(&self, f: impl FnOnce(&Path) -> Result<T, String>) -> Result<T, String> {
+        let locked = self.locked.lock().unwrap();
+        if locked.is_none() {
+            return Err(ChangeError::Running(self.app.name).to_string());
+        }
+        if !crate::desktop::store::exists(&self.dir) {
+            return Err(format!("Update {} on this PC and open it once: its version keeps its data where Keel can't sync it.", self.app.name));
+        }
+        f(&self.dir)
+    }
+
+    /// Sends to another PC connected for the app (`pc_events`' connections)
+    pub fn pc_send(&self, conn: u64, text: String) {
+        if let Some(pcs) = self.pcs.lock().unwrap().as_ref() {
+            pcs.send(conn, text);
+        }
+    }
+
+    pub fn pc_close(&self, conn: u64) {
+        if let Some(pcs) = self.pcs.lock().unwrap().as_ref() {
+            pcs.close(conn);
+        }
+    }
+
+    /// Where other PCs reach the app here (None: not serving them)
+    pub fn pc_address(&self) -> Option<SocketAddr> {
+        self.pcs.lock().unwrap().as_ref().map(|p| p.local_addr())
+    }
+
     /// Closes a phone's connections (it was removed: `change` first)
     pub fn forget_phone(&self, phone_id: &str) {
         let _ = self.commands.send(Command::Forget { phone_id: phone_id.into() });
@@ -203,6 +249,9 @@ impl PhoneServer {
 impl Drop for PhoneServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        if let Some(pcs) = self.pcs.lock().unwrap().take() {
+            pcs.stop();
+        }
         let _ = self.commands.send(Command::Stop);
         if let Some(watcher) = self.watcher.take() {
             let _ = watcher.join();
@@ -211,10 +260,19 @@ impl Drop for PhoneServer {
 }
 
 /// Starts answering phones in a closed app's place (see `PhoneServer`). Its events: connections,
-/// messages, closings (never pairings: no pairing code is given out here).
+/// messages, closings (never pairings: no pairing code is given out here). With `pc_events`, also
+/// the app's other PCs: it listens on the app's TCP port, announces the app with mDNS and dials
+/// its paired PCs, with the app's key (its events: connections and messages; pairing and asking
+/// are left to the app itself).
 /// `released` is called once if it stops by itself: the app starts (or its endpoint ended), not when
 /// it's dropped.
-pub fn serve_phones(app: &'static KnownApp, dir: &Path, events: Box<dyn Fn(EndpointEvent) + Send>, released: Box<dyn FnOnce() + Send>) -> Result<PhoneServer, ChangeError> {
+pub fn serve_phones(
+    app: &'static KnownApp,
+    dir: &Path,
+    events: Box<dyn Fn(EndpointEvent) + Send>,
+    pc_events: Option<crate::sync::pcs::Events>,
+    released: Box<dyn FnOnce() + Send>,
+) -> Result<PhoneServer, ChangeError> {
     let locked = lock::lock_closed(dir).map_err(|state| match state {
         AppState::Running => ChangeError::Running(app.name),
         _ => ChangeError::Unknown(app.name),
@@ -234,6 +292,7 @@ pub fn serve_phones(app: &'static KnownApp, dir: &Path, events: Box<dyn Fn(Endpo
     let ip = crate::sync::lan_ip().ok_or_else(|| ChangeError::Failed("This PC isn't on a local network.".into()))?;
     let socket = UdpSocket::bind(SocketAddr::new(ip, state.port)).map_err(|e| ChangeError::Failed(format!("Can't use {}'s port {}: {e}", app.name, state.port)))?;
     let address = socket.local_addr().map_err(|e| ChangeError::Failed(e.to_string()))?;
+    let pc_keys = (certificate.clone(), private_key.clone());
     let cert = DtlsCert { certificate, private_key };
     let server_fingerprint = crate::sync::fingerprint_hex(&cert);
     let (device_id, name, ice_ufrag, ice_pass) = (state.device_id.clone(), state.name.clone(), state.ice_ufrag.clone(), state.ice_pass.clone());
@@ -258,7 +317,34 @@ pub fn serve_phones(app: &'static KnownApp, dir: &Path, events: Box<dyn Fn(Endpo
         .map_err(|e| ChangeError::Failed(e.to_string()))?;
     let stop = Arc::new(AtomicBool::new(false));
     let locked = Arc::new(Mutex::new(Some(locked)));
-    let (watch_stop, watch_commands, watch_dir, watch_locked) = (stop.clone(), commands.clone(), dir.to_path_buf(), locked.clone());
+    let pcs = Arc::new(Mutex::new(pc_events.and_then(|events| {
+        // (what it learns, e.g. a PC's new address, is saved while Keel holds the app's lock)
+        let (save_locked, save_dir) = (locked.clone(), dir.to_path_buf());
+        let config = crate::sync::pcs::PcNetConfig {
+            names: app.config.sync,
+            certificate: pc_keys.0,
+            private_key: pc_keys.1,
+            state: shared.clone(),
+            // (try_lock: PcNet saves while holding the state, and `change` takes the lock before the
+            // state: waiting here could deadlock; busy means a change or letting go is under way)
+            save: Arc::new(move |s: &SyncState| match save_locked.try_lock() {
+                Ok(guard) if guard.is_some() => s.save(&state_path(&save_dir)),
+                Ok(_) => Err(std::io::Error::other("the app has its sync state back")),
+                Err(_) => Err(std::io::Error::other("busy: saved with the next change")),
+            }),
+            discovery: true,
+            // (a PC asking to sync asks the app itself: nobody here would answer)
+            answers_asks: false,
+        };
+        match crate::sync::pcs::PcNet::start(tauri::async_runtime::handle().inner(), ip, config, events) {
+            Ok(pcs) => Some(pcs),
+            Err(e) => {
+                log::warn!("can't serve {}'s other PCs: {e}", app.name);
+                None
+            }
+        }
+    })));
+    let (watch_stop, watch_commands, watch_dir, watch_locked, watch_pcs) = (stop.clone(), commands.clone(), dir.to_path_buf(), locked.clone(), pcs.clone());
     let watcher = std::thread::Builder::new()
         .name("keel-phones-lock".into())
         .spawn(move || {
@@ -278,13 +364,16 @@ pub fn serve_phones(app: &'static KnownApp, dir: &Path, events: Box<dyn Fn(Endpo
             // the port first, then the lock: the app binds its port once it holds the lock (a change
             // in progress finishes first)
             let _ = thread.join();
+            if let Some(pcs) = watch_pcs.lock().unwrap().take() {
+                pcs.stop();
+            }
             drop(watch_locked.lock().unwrap().take());
             if wanted && !watch_stop.load(Ordering::Relaxed) {
                 released();
             }
         })
         .map_err(|e| ChangeError::Failed(e.to_string()))?;
-    Ok(PhoneServer { app, dir: dir.to_path_buf(), commands, stop, locked, state: shared, watcher: Some(watcher), address, device_id, name, fingerprint: server_fingerprint, ice_ufrag, ice_pass })
+    Ok(PhoneServer { app, dir: dir.to_path_buf(), commands, stop, locked, state: shared, watcher: Some(watcher), pcs, address, device_id, name, fingerprint: server_fingerprint, ice_ufrag, ice_pass })
 }
 
 #[cfg(test)]
@@ -350,12 +439,12 @@ mod tests {
         state.save(&state_path(&dir)).unwrap();
         let app = &APPS[0];
         // never ran with the lock: not served
-        assert!(matches!(serve_phones(app, &dir, Box::new(|_| {}), Box::new(|| {})), Err(ChangeError::Unknown("Discipline"))));
+        assert!(matches!(serve_phones(app, &dir, Box::new(|_| {}), None, Box::new(|| {})), Err(ChangeError::Unknown("Discipline"))));
         // an older version (its lock never marked): not served, it wouldn't ask for its port back
         std::fs::write(dir.join(lock::LOCK_FILE), b"").unwrap();
-        assert!(matches!(serve_phones(app, &dir, Box::new(|_| {}), Box::new(|| {})), Err(ChangeError::Failed(m)) if m.starts_with("Update Discipline")));
+        assert!(matches!(serve_phones(app, &dir, Box::new(|_| {}), None, Box::new(|| {})), Err(ChangeError::Failed(m)) if m.starts_with("Update Discipline")));
         drop(lock::hold(&dir));
-        let server = serve_phones(app, &dir, Box::new(|_| {}), Box::new(|| panic!("released when dropped"))).unwrap();
+        let server = serve_phones(app, &dir, Box::new(|_| {}), None, Box::new(|| panic!("released when dropped"))).unwrap();
         // the phones' view of the key is the same as the PCs' (one fingerprint per app)
         assert_eq!(server.fingerprint, crate::sync::state::fingerprint(&cert.certificate));
         assert_eq!(server.device_id, "00000000000000aa");
@@ -371,7 +460,7 @@ mod tests {
         assert_eq!(lock::state(&dir), AppState::Closed);
         // the app starting makes it let go at once: the app gets its lock (and its port) in time
         let (tx, rx) = mpsc::channel();
-        let server = serve_phones(app, &dir, Box::new(|_| {}), Box::new(move || tx.send(()).unwrap())).unwrap();
+        let server = serve_phones(app, &dir, Box::new(|_| {}), None, Box::new(move || tx.send(()).unwrap())).unwrap();
         let port = server.address;
         let started = std::time::Instant::now();
         let held = lock::hold(&dir).expect("the app got its lock");
@@ -381,7 +470,7 @@ mod tests {
         assert!(matches!(server.change(|_| true), Err(ChangeError::Running("Discipline"))));
         assert!(UdpSocket::bind(port).is_ok(), "the port is free again");
         // (and Keel doesn't answer again while the app starts or runs)
-        assert!(matches!(serve_phones(app, &dir, Box::new(|_| {}), Box::new(|| {})), Err(ChangeError::Running("Discipline"))));
+        assert!(matches!(serve_phones(app, &dir, Box::new(|_| {}), None, Box::new(|| {})), Err(ChangeError::Running("Discipline"))));
         drop(server);
         drop(held);
         // Keel's settings of a closed app

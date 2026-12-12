@@ -336,6 +336,7 @@ fn start_pcs(app: &AppHandle, inner: &mut Inner, ip: IpAddr) -> Option<PcNet> {
         state: Arc::clone(&inner.state),
         save: Arc::new(move |s: &SyncState| s.save(&path)),
         discovery: true,
+        answers_asks: true,
     };
     let pcs = match PcNet::start(tauri::async_runtime::handle().inner(), ip, config, events) {
         Ok(pcs) => pcs,

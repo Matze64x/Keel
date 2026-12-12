@@ -16,6 +16,7 @@
  * The app builds its `Workspace` and `createSync` options from the same values, so they can't drift.
  * The module's shape is read by every later Keel: change it only additively (or raise `keelModule`).
  */
+import { SYNC_PROTOCOL } from '../sync/protocol';
 import type { SyncNames } from '../sync/options';
 import type { SyncFormat } from '../sync/types';
 import type { DataFormat, WorkspaceStorage } from '../workspace/types';
@@ -41,11 +42,16 @@ export interface KeelModule<D extends object = object, Plan extends { readonly n
 	readonly sync: { readonly format: SyncFormat<D, S>; readonly names: SyncNames };
 	/** What a round brought in, in words (e.g. "Entries: 3 added."), for Keel's log; default: the count */
 	describe?(changes: S): string;
+	/**
+	 * The sync protocol of the keel/sync the app was built with (`defineKeelModule` adds it; missing:
+	 * a module from before 2026-12-12, protocol 1): Keel syncs in the app's place only with the same
+	 */
+	readonly syncProtocol?: number;
 }
 
-/** The app's module, checked by its types (returns it as it is) */
+/** The app's module, checked by its types, with the sync protocol of the app's keel/sync */
 export function defineKeelModule<D extends object, Plan extends { readonly next: D }, S>(module: KeelModule<D, Plan, S>): KeelModule<D, Plan, S> {
-	return module;
+	return { ...module, syncProtocol: SYNC_PROTOCOL };
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
@@ -61,6 +67,10 @@ export function checkKeelModule(value: unknown): KeelModule | string {
 	const version = value['keelModule'];
 	if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) return 'It isn’t a Keel module.';
 	if (version > KEEL_MODULE_VERSION) return 'It was built for a newer Keel: update Keel.';
+	const protocol = value['syncProtocol'] ?? 1;
+	if (typeof protocol !== 'number') return 'Its sync protocol isn’t a number.';
+	if (protocol > SYNC_PROTOCOL) return 'It syncs with a newer protocol: update Keel.';
+	if (protocol < SYNC_PROTOCOL) return 'It syncs with an older protocol: update the app on this PC.';
 	const { workspace: w, files: f, sync: s } = value;
 	if (!isObject(w) || !isObject(w['format']) || !isObject(w['storage']) || !fn(w, 'hash') || !str(w, 'basePrefix', 'channel', 'defaultFileName')) return 'Its workspace options are incomplete.';
 	const format = w['format'];
