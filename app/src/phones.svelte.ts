@@ -9,6 +9,9 @@
  * (`name`, `dataset` and the answer's `device`, `dataset` since 2026-12-11: a phone from before
  * ignores them and answers without `device`). On connecting, Keel asks with an empty message what
  * the phone has. A phone from before Keel gave pairings answers `error`.
+ *
+ * The phone's sync on the same connection runs in Keel too (`StandIns`: the app's data, synced in
+ * its place), when given.
  */
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen as tauriListen } from '@tauri-apps/api/event';
@@ -16,6 +19,8 @@ import { log } from 'keel/log';
 import { errorMessage } from 'keel/ui';
 import type { Dataset, InstalledApp } from './apps';
 import type { Backend } from './net.svelte';
+import type { DeviceInfo } from 'keel/sync';
+import type { StandInApp, StandIns } from './stand-ins.svelte';
 
 /** How long a phone may take to answer */
 export const ANSWER_MS = 20_000;
@@ -85,6 +90,8 @@ export class PhoneHub {
 	from = 'PC';
 	/** Called when a session started, changed or ended */
 	onChange: (() => void) | null = null;
+	/** The app's backup file (its keel-settings.json), for syncing its data in its place */
+	backupPathOf: (identifier: string) => string | null = () => null;
 
 	readonly #answers = new Map<number, { resolve: (reply: Record<string, unknown>) => void; reject: (e: Error) => void }>();
 	/** Changes to one phone, one after the other */
@@ -93,15 +100,29 @@ export class PhoneHub {
 	/** Counts `stopAll`s: a serve that started before one doesn't count any more */
 	#generation = 0;
 	readonly #backend: Backend;
+	readonly #standIns: StandIns | null;
+	/** This PC in each served app (as phones and PCs know it) */
+	#selves: Record<string, DeviceInfo> = {};
 
-	constructor(backend: Backend = { invoke: tauriInvoke, listen: tauriListen }) {
+	#standInApp(app: InstalledApp): StandInApp {
+		return { identifier: app.identifier, name: app.name, self: this.#selves[app.identifier]!, backupPath: () => this.backupPathOf(app.identifier) };
+	}
+
+	constructor(backend: Backend = { invoke: tauriInvoke, listen: tauriListen }, standIns: StandIns | null = null) {
 		this.#backend = backend;
+		this.#standIns = standIns;
 	}
 
 	async start(): Promise<() => void> {
 		const stops = await Promise.all([
 			this.#backend.listen<PhoneEvent>('keel-phone', ({ payload }) => this.#event(payload)),
 			this.#backend.listen<string>('keel-phone-released', ({ payload }) => this.#released(payload)),
+			// (the app's other PCs, connected to Keel in its place: only their sync, which runs in `StandIns`)
+			this.#backend.listen<PhoneEvent>('keel-pc', ({ payload: e }) => {
+				if (e.event === 'connected') this.#standIns?.connected(e.identifier, e.conn, e.phoneId ?? '', 'pc');
+				else if (e.event === 'message') this.#standIns?.message(e.identifier, e.conn, e.text ?? '', 'pc');
+				else this.#standIns?.closed(e.identifier, e.conn, 'pc');
+			}),
 		]);
 		return () => {
 			stops.forEach((stop) => stop());
@@ -115,16 +136,21 @@ export class PhoneHub {
 
 	/** Answers phones for each of these apps that's closed and synced (and not yet answered for) */
 	async serve(apps: readonly InstalledApp[]): Promise<void> {
+		// (an app served already whose data Keel couldn't sync: tried again)
+		for (const app of apps) if (this.serving[app.identifier] && this.#selves[app.identifier]) void this.#standIns?.start(this.#standInApp(app));
 		await Promise.all(
 			apps
 				.filter((a) => a.state === 'closed' && a.deviceId !== null && !a.error && !this.serving[a.identifier] && !this.#starting.has(a.identifier))
 				.map(async (app) => {
 					this.#starting.add(app.identifier);
 					const generation = this.#generation;
+					// (the app's other PCs may connect before the answer below arrives)
+					this.#standIns?.prepare(app.identifier);
 					try {
-						const info = await this.#backend.invoke<{ address: string }>('keel_phones_serve', { identifier: app.identifier });
+						const info = await this.#backend.invoke<{ address: string; deviceId: string; name: string }>('keel_phones_serve', { identifier: app.identifier });
 						// (Connect was turned off meanwhile)
 						if (generation !== this.#generation) {
+							await this.#standIns?.stop(app.identifier);
 							await this.#backend.invoke('keel_phones_stop', { identifier: app.identifier }).catch(() => undefined);
 							return;
 						}
@@ -132,7 +158,10 @@ export class PhoneHub {
 						const { [app.identifier]: _, ...rest } = this.problems;
 						this.problems = rest;
 						log.info('keel', `Answering phones for ${app.name} at ${info.address}`);
+						this.#selves = { ...this.#selves, [app.identifier]: { id: info.deviceId, name: info.name, kind: 'pc' } };
+						void this.#standIns?.start(this.#standInApp(app));
 					} catch (e) {
+						void this.#standIns?.stop(app.identifier);
 						const problem = errorMessage(e);
 						if (this.problems[app.identifier] !== problem) log.warn('keel', `Can’t answer phones for ${app.name}: ${problem}`);
 						this.problems = { ...this.problems, [app.identifier]: problem };
@@ -150,6 +179,8 @@ export class PhoneHub {
 		this.serving = {};
 		this.problems = {};
 		this.#drop(() => true);
+		// (Keel still holds the apps' locks: a backup that's due is written)
+		await Promise.all(identifiers.map((identifier) => this.#standIns?.stop(identifier, { flush: true })));
 		await Promise.all(identifiers.map((identifier) => this.#backend.invoke('keel_phones_stop', { identifier }).catch(() => undefined)));
 	}
 
@@ -159,6 +190,7 @@ export class PhoneHub {
 		const { [identifier]: _, ...rest } = this.serving;
 		this.serving = rest;
 		this.#drop((s) => s.identifier === identifier);
+		void this.#standIns?.stop(identifier);
 	}
 
 	#drop(which: (s: PhoneSession) => boolean): void {
@@ -183,6 +215,7 @@ export class PhoneHub {
 			this.sessions = [...this.sessions, session];
 			log.info('keel', `${session.name} connected to Keel (${e.identifier})`);
 			this.onChange?.();
+			this.#standIns?.connected(e.identifier, e.conn, session.phoneId);
 			// (what it has)
 			void this.change(e.identifier, session.phoneId, {}).catch(() => undefined);
 			return;
@@ -190,11 +223,14 @@ export class PhoneHub {
 		const session = this.sessions.find((s) => s.conn === e.conn && s.identifier === e.identifier);
 		if (!session) return;
 		if (e.event === 'closed') {
+			this.#standIns?.closed(e.identifier, e.conn);
 			log.info('keel', `${session.name} disconnected from Keel (${e.identifier})`);
 			this.#drop((s) => s.conn === e.conn && s.identifier === e.identifier);
 			return;
 		}
 		const text = e.text ?? '';
+		// (the phone's sync: everything but the answers to Keel's own messages)
+		if (!text.startsWith('{"type":"keel-done"')) this.#standIns?.message(e.identifier, e.conn, text);
 		if (text.startsWith('{"type":"hello"')) {
 			// (its data set, also from a phone that can't tell it in its answer)
 			try {

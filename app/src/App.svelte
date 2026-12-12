@@ -17,6 +17,7 @@
 	import { ipOf, KeelNet, type PeerSession } from './net.svelte';
 	import OtherPcs from './OtherPcs.svelte';
 	import { PhoneHub } from './phones.svelte';
+	import { StandIns } from './stand-ins.svelte';
 	import { settings } from './settings.svelte';
 	import { DeviceStore } from './store.svelte';
 	import { updates } from './updates.svelte';
@@ -32,7 +33,10 @@
 	let switchFailure = $state<string | null>(null);
 
 	const store = new DeviceStore();
-	const hub = new PhoneHub();
+	// (the apps' data, synced in their place while they're closed)
+	const standIns = new StandIns({ invoke });
+	const hub = new PhoneHub(undefined, standIns);
+	hub.backupPathOf = (identifier) => apps?.find((a) => a.identifier === identifier)?.settings?.backupPath ?? null;
 	const sessions = (): PeerSession[] => hub.sessions.map((s) => ({ identifier: s.identifier, phoneId: s.phoneId, name: s.name, pairings: s.pairings, dataset: s.dataset, updates: s.updates }));
 	const net = new KeelNet(
 		() => apps ?? [],
@@ -163,7 +167,9 @@
 	}
 
 	const serving = $derived(Object.keys(hub.serving).map((id) => known.find((k) => k.identifier === id)?.name ?? id));
-	const problems = $derived(Object.entries(hub.problems).map(([id, p]) => `${known.find((k) => k.identifier === id)?.name ?? id}: ${p}`));
+	const problems = $derived(
+		[...Object.entries(hub.problems), ...Object.entries(standIns.states).flatMap(([id, s]) => (s.problem ? [[id, s.problem] as const] : []))].map(([id, p]) => `${known.find((k) => k.identifier === id)?.name ?? id}: ${p}`),
+	);
 	const peersConnected = $derived(net.connected.length);
 </script>
 

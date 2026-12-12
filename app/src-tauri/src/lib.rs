@@ -412,12 +412,27 @@ fn keel_phones_serve(app: AppHandle, serving: State<'_, Serving>, identifier: St
         };
         let _ = emitter.emit("keel-phone", payload);
     });
+    // (the app's other PCs, in its place: their sync runs in Keel's window too)
+    let pc_emitter = app.clone();
+    let pc_id = identifier.clone();
+    let pc_events: keel::sync::pcs::Events = std::sync::Arc::new(move |event: keel::sync::pcs::PcEvent| {
+        use keel::sync::pcs::PcEvent;
+        let e = |event, conn, phone_id: Option<String>, phone_name: Option<String>, text: Option<String>| PhoneEvent { identifier: pc_id.clone(), event, conn, phone_id, phone_name, text };
+        let payload = match event {
+            PcEvent::Connected { conn, peer_id, peer_name } => e("connected", conn, Some(peer_id), Some(peer_name), None),
+            PcEvent::Message { conn, text } => e("message", conn, None, None, Some(text)),
+            PcEvent::Closed { conn } => e("closed", conn, None, None, None),
+            // (pairing and asking are the app's own)
+            _ => return,
+        };
+        let _ = pc_emitter.emit("keel-pc", payload);
+    });
     let released_emitter = app.clone();
     let released_id = identifier.clone();
     let released = Box::new(move || {
         let _ = released_emitter.emit("keel-phone-released", released_id);
     });
-    let server = manager::serve_phones(known, &dir, events, released).map_err(|e| e.to_string())?;
+    let server = manager::serve_phones(known, &dir, events, Some(pc_events), released).map_err(|e| e.to_string())?;
     let served = info(&server);
     serving.0.lock().unwrap().insert(identifier, server);
     Ok(served)
@@ -437,17 +452,64 @@ fn keel_phone_send(serving: State<'_, Serving>, identifier: String, conn: u64, t
 }
 
 #[tauri::command(async)]
+fn keel_pc_send(serving: State<'_, Serving>, identifier: String, conn: u64, text: String) -> Result<(), String> {
+    serving.0.lock().unwrap().get(&identifier).ok_or("Not standing in for that app.")?.pc_send(conn, text);
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn keel_pc_close(serving: State<'_, Serving>, identifier: String, conn: u64) {
+    if let Some(server) = serving.0.lock().unwrap().get(&identifier) {
+        server.pc_close(conn);
+    }
+}
+
+#[tauri::command(async)]
 fn keel_phone_close(serving: State<'_, Serving>, identifier: String, conn: u64) {
     if let Some(server) = serving.0.lock().unwrap().get(&identifier) {
         server.close(conn);
     }
 }
 
+/// The app's Keel module (its merge logic, `keel/module`) as the app last wrote it; null: none yet
+#[tauri::command(async)]
+fn keel_module_read(app: AppHandle, identifier: String) -> Result<Option<String>, String> {
+    let known = known(&identifier)?;
+    let path = keel::desktop::module::module_path(&data_root(&app)?.join(known.identifier));
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("Can't read {}: {e}", path.display())),
+    }
+}
+
+fn with_server<T>(serving: &Serving, identifier: &str, f: impl FnOnce(&PhoneServer) -> Result<T, String>) -> Result<T, String> {
+    let servers = serving.0.lock().unwrap();
+    let server = servers.get(identifier).ok_or("Keel doesn't stand in for that app now.")?;
+    f(server)
+}
+
+/// The app's data files while Keel stands in for it (keel/workspace's file store in the app's folder)
+#[tauri::command(async)]
+fn keel_workspace_open(serving: State<'_, Serving>, identifier: String) -> Result<keel::desktop::store::Opened, String> {
+    with_server(&serving, &identifier, |s| s.workspace_open())
+}
+
+#[tauri::command(async)]
+fn keel_workspace_read(serving: State<'_, Serving>, identifier: String, keys: Vec<String>, prefixes: Vec<String>) -> Result<keel::desktop::store::Read, String> {
+    with_server(&serving, &identifier, |s| s.workspace_read(&keys, &prefixes))
+}
+
+#[tauri::command(async)]
+fn keel_workspace_commit(serving: State<'_, Serving>, identifier: String, check: keel::desktop::store::Check, ops: Vec<keel::desktop::store::Op>) -> Result<(), String> {
+    with_server(&serving, &identifier, |s| s.workspace_commit(&check, &ops))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     keel::desktop::builder(&KEEL)
         .manage(Serving::default())
-        .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_set_settings, keel_forget, keel_rename, keel_rename_dataset, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close])
+        .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_set_settings, keel_forget, keel_rename, keel_rename_dataset, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close, keel_module_read, keel_workspace_open, keel_workspace_read, keel_workspace_commit, keel_pc_send, keel_pc_close])
         .run(tauri::generate_context!())
         .expect("error while running Keel");
 }

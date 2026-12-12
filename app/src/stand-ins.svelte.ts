@@ -1,0 +1,234 @@
+/**
+ * Keel syncing a closed app's data in its place: while Keel answers phones for an app (PhoneHub),
+ * it loads the app's Keel module (keel/module: its data format, merge, keys and names, which the
+ * app writes into its data folder at every start) and runs the same keel/workspace and keel/sync
+ * code the app runs, on the app's own data files (keel/workspace's file store, through Keel's
+ * `keel_workspace_*` commands, which hold the app's lock). Phones can't tell Keel from the app.
+ *
+ * Only a store the app made is used: an app on a version without one is told to update (Keel never
+ * makes one: the app would then skip moving its data out of IndexedDB).
+ */
+import { DesktopFiles } from 'keel/desktop';
+import { log } from 'keel/log';
+import { checkKeelModule, type KeelModule } from 'keel/module';
+import { SyncManager, type DeviceInfo } from 'keel/sync';
+
+/** Which connection: a phone's (keel::manager's endpoint) or another PC's (its PcNet) */
+export type PeerKind = 'phone' | 'pc';
+import { errorMessage } from 'keel/ui';
+import { FileBackend, Workspace, type StoreInvoke } from 'keel/workspace';
+import type { Backend } from './net.svelte';
+
+/** Loads a module's text and gives its default export */
+export type ModuleLoader = (text: string) => Promise<unknown>;
+
+/** In the window: a module from its text, through a blob URL (the CSP allows `blob:` scripts) */
+export const loadFromBlob: ModuleLoader = async (text) => {
+	const url = URL.createObjectURL(new Blob([text], { type: 'text/javascript' }));
+	try {
+		return ((await import(/* @vite-ignore */ url)) as { default?: unknown }).default;
+	} finally {
+		URL.revokeObjectURL(url);
+	}
+};
+
+export interface StandInState {
+	/** Why Keel can't sync the app's data (null: it does) */
+	readonly problem: string | null;
+	/** When a round with a device last finished here (ms since 1970) */
+	readonly lastSync: number | null;
+}
+
+interface Handlers {
+	receive(text: string): void;
+	closed(): void;
+}
+
+interface StandIn {
+	readonly module: KeelModule;
+	readonly workspace: Workspace<object, { readonly next: object }, number>;
+	readonly manager: SyncManager<object, unknown>;
+	/** By kind and connection number (phones and PCs count their connections apart) */
+	readonly connections: Map<string, Handlers>;
+}
+
+const key = (kind: PeerKind, conn: number) => `${kind}:${conn}`;
+
+/** An app's stand-in: announced before Keel starts serving the app (connections may come before it's loaded), then started */
+interface Entry {
+	readonly ready: Promise<StandIn | null>;
+	resolve(standIn: StandIn | null): void;
+	started: boolean;
+}
+
+function entry(): Entry {
+	let resolve!: (standIn: StandIn | null) => void;
+	const ready = new Promise<StandIn | null>((r) => (resolve = r));
+	return { ready, resolve, started: false };
+}
+
+export interface StandInApp {
+	readonly identifier: string;
+	readonly name: string;
+	/** This PC in that app (its id and name, as phones know it) */
+	readonly self: DeviceInfo;
+	/** The app's backup file (its keel-settings.json; null: none) */
+	backupPath(): string | null;
+}
+
+export class StandIns {
+	/** By identifier, for the apps Keel stands in for */
+	states = $state.raw<Readonly<Record<string, StandInState>>>({});
+	/** Each app's stand-in (resolves to null if it couldn't start); none: connections are closed */
+	readonly #apps = new Map<string, Entry>();
+	readonly #backend: Pick<Backend, 'invoke'>;
+	readonly #load: ModuleLoader;
+
+	constructor(backend: Pick<Backend, 'invoke'>, load: ModuleLoader = loadFromBlob) {
+		this.#backend = backend;
+		this.#load = load;
+	}
+
+	/**
+	 * Keel is about to serve the app: connections that come before `start` wait for it (the other
+	 * PCs dial as soon as the app's port is open, before Keel's window hears it's served).
+	 */
+	prepare(identifier: string): void {
+		if (!this.#apps.has(identifier)) this.#apps.set(identifier, entry());
+	}
+
+	/**
+	 * Starts syncing the app's data (Keel now serves it). Never throws: a problem shows in `states`,
+	 * and the next `start` tries again.
+	 */
+	start(app: StandInApp): Promise<StandIn | null> {
+		let current = this.#apps.get(app.identifier);
+		if (current?.started) return current.ready;
+		if (!current) this.#apps.set(app.identifier, (current = entry()));
+		current.started = true;
+		const starting = current;
+		void this.#start(app, starting).then((standIn) => starting.resolve(standIn));
+		return starting.ready;
+	}
+
+	async #start(app: StandInApp, mine: Entry): Promise<StandIn | null> {
+		const { identifier } = app;
+		const current = () => this.#apps.get(identifier) === mine;
+		try {
+			const text = await this.#backend.invoke<string | null>('keel_module_read', { identifier });
+			if (text === null) throw new Error(`Update ${app.name} on this PC and open it once: its version doesn’t hand Keel what syncing its data needs.`);
+			let loaded: unknown;
+			try {
+				loaded = await this.#load(text);
+			} catch (e) {
+				throw new Error(`${app.name}’s Keel module can’t be loaded (${errorMessage(e)}): open ${app.name} once to write it anew.`);
+			}
+			const module = checkKeelModule(loaded);
+			if (typeof module === 'string') throw new Error(`${app.name}’s Keel module: ${module}`);
+			const invoke: StoreInvoke = (command, args = {}) => this.#backend.invoke(`keel_${command}`, { identifier, ...args });
+			const workspace = new Workspace<object, { readonly next: object }, number>({
+				...(module.workspace as KeelModule<object>['workspace']),
+				now: () => Date.now(),
+				files: new DesktopFiles(module.files),
+				backupPath: { get: () => app.backupPath(), set: () => undefined },
+				backend: (keys) => new FileBackend(keys, { invoke, fallback: null }),
+			});
+			await workspace.load();
+			const manager = new SyncManager<object, unknown>(
+				{
+					workspace,
+					format: module.sync.format as KeelModule<object>['sync']['format'],
+					names: module.sync.names,
+					report: ({ peer, changes }) => {
+						const what = module.describe?.(changes) ?? `${module.sync.format.total(changes)} change(s)`;
+						log.info('keel', `${app.name}: synced with ${peer.name} in its place (${what})`);
+						if (this.#apps.has(identifier)) this.#set(identifier, { lastSync: Date.now() });
+					},
+				},
+				() => app.self,
+			);
+			// (stopped meanwhile)
+			if (!current()) {
+				manager.stop();
+				return null;
+			}
+			this.#set(identifier, { problem: null, lastSync: null });
+			log.info('keel', `Syncing ${app.name}’s data in its place`);
+			return { module, workspace, manager, connections: new Map() };
+		} catch (e) {
+			// (stopped meanwhile, e.g. the app started: not a problem to show)
+			if (!current()) return null;
+			const problem = errorMessage(e);
+			if (this.states[identifier]?.problem !== problem) log.warn('keel', `Can’t sync ${app.name}’s data in its place: ${problem}`);
+			this.#set(identifier, { problem, lastSync: null });
+			// (its connections are closed; the next `start` tries again)
+			this.#apps.delete(identifier);
+			return null;
+		}
+	}
+
+	#set(identifier: string, changes: Partial<StandInState>): void {
+		const before = this.states[identifier] ?? { problem: null, lastSync: null };
+		this.states = { ...this.states, [identifier]: { ...before, ...changes } };
+	}
+
+	/**
+	 * Stops syncing the app's data: Keel let go of it (the app starts: its lock is the app's now,
+	 * nothing more is written) or is about to (Connect off: `flush` writes a backup that's due).
+	 */
+	async stop(identifier: string, { flush = false } = {}): Promise<void> {
+		const running = this.#apps.get(identifier);
+		this.#apps.delete(identifier);
+		const { [identifier]: _, ...rest } = this.states;
+		this.states = rest;
+		if (!running) return;
+		if (!running.started) running.resolve(null);
+		const standIn = await running.ready;
+		if (!standIn) return;
+		for (const c of new Set(standIn.connections.values())) c.closed();
+		standIn.connections.clear();
+		standIn.manager.stop();
+		// (the app catches up on a backup it missed at its next start)
+		if (flush) await standIn.workspace.flushBackup().catch(() => undefined);
+	}
+
+	/** A phone or another PC connected to Keel for the app: its sync runs here */
+	connected(identifier: string, conn: number, peerId: string, kind: PeerKind = 'phone'): void {
+		// (Keel can't sync the app's data: another PC isn't kept waiting for an answer; a phone stays
+		// connected for Keel's own messages, its pairings and settings)
+		const close = () => void (kind === 'pc' && this.#backend.invoke('keel_pc_close', { identifier, conn }).catch(() => undefined));
+		const current = this.#apps.get(identifier);
+		if (!current) return close();
+		void current.ready.then((standIn) => {
+			if (!standIn) return close();
+			// one message after the other: separate invokes could overtake each other
+			let chain: Promise<unknown> = Promise.resolve();
+			// (a newer connection to the same device replaces an older one: never two sessions with one base)
+			const old = standIn.connections.get(`peer:${peerId}`);
+			old?.closed();
+			const handlers = standIn.manager.attach(
+				{
+					peerId,
+					send: (text) => void (chain = chain.then(() => this.#backend.invoke(`keel_${kind}_send`, { identifier, conn, text })).catch(() => undefined)),
+					close: () => void (chain = chain.then(() => this.#backend.invoke(`keel_${kind}_close`, { identifier, conn })).catch(() => undefined)),
+				},
+				kind === 'phone',
+			);
+			standIn.connections.set(key(kind, conn), handlers);
+			standIn.connections.set(`peer:${peerId}`, handlers);
+		});
+	}
+
+	message(identifier: string, conn: number, text: string, kind: PeerKind = 'phone'): void {
+		void this.#apps.get(identifier)?.ready.then((standIn) => standIn?.connections.get(key(kind, conn))?.receive(text));
+	}
+
+	closed(identifier: string, conn: number, kind: PeerKind = 'phone'): void {
+		void this.#apps.get(identifier)?.ready.then((standIn) => {
+			const handlers = standIn?.connections.get(key(kind, conn));
+			if (!standIn || !handlers) return;
+			handlers.closed();
+			for (const [k, h] of standIn.connections) if (h === handlers) standIn.connections.delete(k);
+		});
+	}
+}
