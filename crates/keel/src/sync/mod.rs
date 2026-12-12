@@ -10,6 +10,7 @@
 
 pub mod endpoint;
 pub mod framing;
+pub mod local;
 pub mod pcs;
 pub mod state;
 pub mod test_endpoint;

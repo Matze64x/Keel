@@ -126,13 +126,22 @@ export class KeelSettings {
 	 * What `createSync`'s `settings` option takes: Keel's change of a phone's Updates choice goes
 	 * through the app's `Updates` (which tells the service worker), not around it.
 	 */
-	forSync(updates: { setAutomatic(auto: boolean): Promise<void> }): { readonly updates: UpdatesChoice; setUpdates(updates: UpdatesChoice): Promise<void> } {
+	forSync(updates: { setAutomatic(auto: boolean): Promise<void> }): {
+		readonly updates: UpdatesChoice;
+		setUpdates(updates: UpdatesChoice): Promise<void>;
+		readonly backupPath: string | null;
+		setBackupPath(path: string | null): Promise<void>;
+	} {
 		const settings = this;
 		return {
 			get updates() {
 				return settings.updates;
 			},
 			setUpdates: (choice) => updates.setAutomatic(choice === 'auto'),
+			get backupPath() {
+				return settings.backupPath;
+			},
+			setBackupPath: (path) => settings.setBackupPath(path),
 		};
 	}
 

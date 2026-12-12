@@ -84,6 +84,8 @@ macro_rules! __sync_commands {
                 $crate::sync::sync_pc_answer,
                 $crate::sync::sync_pc_ask_again,
                 $crate::sync::sync_phone_answer,
+                $crate::sync::local::keel_local_send,
+                $crate::sync::local::keel_local_linked,
             ]
             [$($command),*]
         )

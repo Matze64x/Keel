@@ -7,3 +7,4 @@
  */
 export { requestPersistentStorage, saveFile, type FileContents } from './files';
 export { dataLocation, DesktopFiles, fileExists, fileNameOf, isDesktop, onWindowClose, readFile, readFileBytes, writeFile, writeFileBytes, type DesktopFilesOptions } from './tauri';
+export { backupPathProblem } from './paths';

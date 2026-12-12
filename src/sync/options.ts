@@ -54,5 +54,8 @@ export interface SyncOptions<D extends object, S> {
 	readonly settings?: {
 		readonly updates: 'auto' | 'ask';
 		setUpdates(updates: 'auto' | 'ask'): Promise<void>;
+		/** Desktop: the backup file, set by Keel's desktop app while the app runs (2026-12-12) */
+		readonly backupPath?: string | null;
+		setBackupPath?(path: string | null): Promise<void>;
 	};
 }

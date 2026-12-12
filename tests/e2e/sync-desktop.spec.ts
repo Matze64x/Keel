@@ -81,6 +81,10 @@ async function installFakeTauri(page: Page) {
 				// the phone's side runs in the test
 				sync_send: ({ conn, text }) => (window as never as { __toPhone: (conn: number, text: string) => Promise<void> }).__toPhone(conn as number, text as string),
 				sync_close: ({ conn }) => void fake.calls.push(`close ${conn}`),
+				// (Keel's desktop app's link)
+				keel_local_send: ({ text }) => void fake.calls.push(`keel ${text as string}`),
+				// (Keel linked before the window listened: set by a test before loading)
+				keel_local_linked: () => (window as never as { __keelLinked?: boolean }).__keelLinked === true,
 				'plugin:event|listen': ({ event, handler }) => (listeners.set(handler as number, event as string), handler),
 				'plugin:event|unlisten': ({ eventId }) => void listeners.delete(eventId as number),
 			};
@@ -461,3 +465,29 @@ test('a device that synced before shows when', async ({ page }) => {
 	await turnOn(page);
 	await expect(await openDevices(page)).toContainText('synced 5 min ago');
 });
+
+test('Keel’s desktop app on this PC switches sync and sets the backup file; the app tells it its state', async ({ page }) => {
+	const calls = async () => (await fake(page)).calls.filter((c) => c.startsWith('keel ')).map((c) => JSON.parse(c.slice(5)) as Record<string, unknown>);
+	await emit(page, 'keel-local', { event: 'connected' });
+	await expect.poll(calls).toEqual([{ t: 'status', v: 1, enabled: false, updates: 'auto', backupPath: null }]);
+	await emit(page, 'keel-local', { event: 'message', text: JSON.stringify({ t: 'connect', on: true }) });
+	await expect(syncSwitch(page)).toBeChecked();
+	await expect.poll(async () => (await calls()).at(-1)).toMatchObject({ t: 'status', enabled: true });
+	await emit(page, 'keel-local', { event: 'message', text: JSON.stringify({ t: 'settings', backupPath: '/home/me/Backups/demo.json' }) });
+	await expect.poll(async () => (await calls()).at(-1)).toMatchObject({ t: 'status', enabled: true, backupPath: '/home/me/Backups/demo.json' });
+	// (turned off by the user in the app: Keel hears it)
+	await emit(page, 'keel-local', { event: 'message', text: JSON.stringify({ t: 'connect', on: false }) });
+	await expect(syncSwitch(page)).not.toBeChecked();
+	await expect.poll(async () => (await calls()).at(-1)).toMatchObject({ t: 'status', enabled: false });
+});
+
+test('Keel linked before the window listened: the app tells it its state once it starts', async ({ page }) => {
+	await page.addInitScript(() => Object.assign(window, { __keelLinked: true }));
+	await page.reload();
+	await expect.poll(async () => (await fake(page)).calls.filter((c) => c.startsWith('keel ')).map((c) => JSON.parse(c.slice(5)) as Record<string, unknown>)).toEqual([{ t: 'status', v: 1, enabled: false, updates: 'auto', backupPath: null }]);
+	// (and takes only a whole path from Keel)
+	await emit(page, 'keel-local', { event: 'message', text: JSON.stringify({ t: 'settings', backupPath: 'backup.json' }) });
+	await expect.poll(async () => (await fake(page)).calls.filter((c) => c.startsWith('keel ')).length).toBe(2);
+	expect((await fake(page)).calls.filter((c) => c.startsWith('keel ')).map((c) => JSON.parse(c.slice(5)) as Record<string, unknown>).at(-1)).toMatchObject({ backupPath: null });
+});
+

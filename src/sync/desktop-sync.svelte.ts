@@ -11,8 +11,15 @@
  * `sync-closed`, `sync-paired`, `sync-address`, `sync-pcs-found`, `sync-pc-pairing`,
  * `sync-pc-refused`) keep their names and arguments: the desktop app bundles this code with its
  * Rust side, both must match.
+ *
+ * Keel's desktop app on this PC (2026-12-12) is linked to the running app (the crate's
+ * `sync::local`: event `keel-local`, command `keel_local_send`) and sends lines of JSON:
+ *   to the app:    { t: 'connect', on }   Keel's Connect switch: the app's sync follows it
+ *                  { t: 'settings', updates?, backupPath? }   changed in Keel
+ *   to Keel:       { t: 'status', v: 1, enabled, updates, backupPath }   on connecting and after each change
  */
 import { log } from '../log';
+import { backupPathProblem } from '../desktop/paths';
 import { errorMessage } from '../ui/errors';
 import { notices } from '../ui/notice-list.svelte';
 import { SyncManager } from './manager.svelte';
@@ -172,6 +179,7 @@ export class DesktopSync<D extends object, S> {
 				void this.refreshPhones();
 				this.onPaired?.(payload.phoneName);
 			}),
+			listen<{ event: 'connected' | 'message' | 'closed'; text?: string }>('keel-local', ({ payload }) => inOrder(() => void this.#fromKeel(payload.event, payload.text))),
 			// (late events of a stopped instance don't count once networking is off)
 			listen<string | null>('sync-address', ({ payload }) => {
 				if (!this.enabled) return;
@@ -208,6 +216,8 @@ export class DesktopSync<D extends object, S> {
 			log.info('sync', `Sync ready on ${this.info.name}`);
 			for (const handle of waiting.splice(0)) handle();
 			waiting = null;
+			// (Keel may have linked before this window listened: its welcome event is gone)
+			if (!this.keelLinked && (await invoke<boolean>('keel_local_linked').catch(() => false))) await this.#fromKeel('connected');
 			void this.#mirrorDataset();
 			await Promise.all([this.refreshPhones(), this.refreshPcs()]);
 		} catch (e) {
@@ -337,6 +347,55 @@ export class DesktopSync<D extends object, S> {
 		await this.refreshPcs();
 	}
 
+	/** Keel's desktop app on this PC is linked: it switches sync and changes the settings it manages */
+	keelLinked = $state(false);
+
+	async #fromKeel(event: 'connected' | 'message' | 'closed', text?: string): Promise<void> {
+		if (event !== 'message') {
+			this.keelLinked = event === 'connected';
+			if (this.keelLinked) log.info('sync', 'Keel’s desktop app is linked');
+			if (this.keelLinked) await this.#tellKeel();
+			return;
+		}
+		let message: { t?: unknown; on?: unknown; updates?: unknown; backupPath?: unknown };
+		try {
+			message = JSON.parse(text ?? '') as typeof message;
+		} catch {
+			return;
+		}
+		try {
+			if (message.t === 'connect' && typeof message.on === 'boolean') {
+				if (message.on !== (this.info?.enabled ?? false)) {
+					log.info('sync', `Keel turns sync ${message.on ? 'on' : 'off'}`);
+					await this.setEnabled(message.on);
+				}
+			} else if (message.t === 'settings') {
+				const settings = this.#options.settings;
+				if ((message.updates === 'auto' || message.updates === 'ask') && settings && message.updates !== settings.updates) {
+					log.info('sync', `Keel sets Updates to ${message.updates === 'auto' ? 'Automatic' : 'Manual'}`);
+					await settings.setUpdates(message.updates);
+				}
+				if (typeof message.backupPath === 'string' && backupPathProblem(message.backupPath)) {
+					log.warn('sync', `Keel’s backup file isn’t taken: ${backupPathProblem(message.backupPath)}`);
+				} else if ((typeof message.backupPath === 'string' || message.backupPath === null) && settings?.setBackupPath && message.backupPath !== settings.backupPath) {
+					log.info('sync', `Keel sets the backup file: ${message.backupPath ?? 'none'}`);
+					await settings.setBackupPath(message.backupPath);
+				}
+			}
+		} catch (e) {
+			log.warn('sync', `Can’t do what Keel asked: ${errorMessage(e)}`);
+		}
+		await this.#tellKeel();
+	}
+
+	/** This app's state, for Keel's grid (nothing if Keel isn't linked) */
+	async #tellKeel(): Promise<void> {
+		if (!this.keelLinked) return;
+		const settings = this.#options.settings;
+		const status = { t: 'status', v: 1, enabled: this.info?.enabled ?? false, updates: settings?.updates ?? null, backupPath: settings?.backupPath ?? null };
+		await invoke('keel_local_send', { text: JSON.stringify(status) }).catch(() => undefined);
+	}
+
 	/** Turns networking on (listening, announcing this PC, connecting to paired PCs) or off. */
 	async setEnabled(enabled: boolean): Promise<void> {
 		const switched = this.#settings.then(() => invoke<DesktopInfo>('sync_set_enabled', { enabled }));
@@ -355,6 +414,7 @@ export class DesktopSync<D extends object, S> {
 			this.askedList = [];
 			this.asking = null;
 		}
+		void this.#tellKeel();
 		await this.refreshPcs();
 	}
 

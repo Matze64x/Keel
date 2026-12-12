@@ -801,6 +801,13 @@ copies aren't found); the apps' identifiers are in `keel::known::APPS`, Keel's o
   keel/workspace and keel/sync as the app does. Only data files the app made are used; an app on a
   version without them (or without a module) shows "Update X on this PC and open it once", and its
   other PCs are disconnected rather than kept waiting.
+- **Apps running on this PC** (app/src/links.svelte.ts, the crate's `sync::local`): each running app
+  listens on 127.0.0.1 and leaves its port and a token in `keel-local.json` in its data folder;
+  Keel links to it and sends `{ t: 'connect', on }` (Keel's Connect switch: Keel turns on the app's
+  sync once the app told its state, and off again only where it turned it on) and
+  `{ t: 'settings', updates?, backupPath? }` (the grid changes a running app's Updates choice and
+  backup file through the link; a backup path must be whole). The app answers
+  `{ t: 'status', v: 1, enabled, updates, backupPath }` (keel/sync's DesktopSync).
 - **A copy is changed only while it's connected**: this PC's while its app is closed; another PC's
   while its Keel is connected and the app is closed there (that Keel changes it); a phone's while
   it's connected to this Keel (keel/sync's `keel` message). Everything else is shown as Keel saw it

@@ -99,6 +99,9 @@ pub fn setup(app: &mut App<Wry>, config: &crate::Config) -> Result<(), Box<dyn s
         }
         // (the app's merge logic, for Keel's desktop app)
         module::setup(app.handle(), &dir.path);
+        // (Keel's desktop app talks to the running app through this)
+        #[cfg(feature = "sync")]
+        crate::sync::local::setup(app.handle(), &dir.path);
         app.manage(dir);
     }
     // the window is created here (`create: false` in tauri.conf.json): the portable version
