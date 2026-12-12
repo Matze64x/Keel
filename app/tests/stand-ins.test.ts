@@ -5,8 +5,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { PeerSession, type SyncStore } from 'keel/sync/core';
-import demoModule from '../../demo/src/keel-module';
-import type { NotesData } from '../../demo/src/notes';
+import demoModule from './fixtures/keel-module';
+import type { NotesData } from './fixtures/notes';
 import { StandIns } from '../src/stand-ins.svelte';
 import { settle } from './helpers';
 
