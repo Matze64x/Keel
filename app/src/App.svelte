@@ -18,6 +18,7 @@
 	import OtherPcs from './OtherPcs.svelte';
 	import { PhoneHub } from './phones.svelte';
 	import { StandIns } from './stand-ins.svelte';
+	import { Links } from './links.svelte';
 	import { settings } from './settings.svelte';
 	import { DeviceStore } from './store.svelte';
 	import { updates } from './updates.svelte';
@@ -46,9 +47,12 @@
 	);
 	store.onChange = () => net.sendDevices();
 	hub.onChange = () => net.sendInventory();
+	// (the apps running on this PC: Connect and settings reach them through their link)
+	const links = new Links();
 	const ctx: Context = {
 		net,
 		hub,
+		links,
 		store,
 		invoke: async <T,>(command: string, args?: Record<string, unknown>) => {
 			try {
@@ -71,6 +75,7 @@
 			apps = loaded;
 			loadError = null;
 			net.sendInventory();
+			void links.sync(loaded);
 			if (net.enabled) await hub.serve(loaded);
 		} catch (e) {
 			if (n === loads) loadError = errorMessage(e);
@@ -83,9 +88,11 @@
 	$effect(() => {
 		const stop = net.start();
 		const stopHub = hub.start();
+		const stopLinks = links.start();
 		return () => {
 			void stop.then((f) => f());
 			void stopHub.then((f) => f());
+			void stopLinks.then((f) => f());
 			void store.flush();
 		};
 	});
@@ -95,6 +102,7 @@
 		const enabled = net.enabled;
 		// (only the switch counts here: what these read and write mustn't run this again)
 		return untrack(() => {
+			void links.setConnect(enabled);
 			if (!enabled) {
 				void hub.stopAll().then(() => load());
 				return;
@@ -111,7 +119,7 @@
 	});
 
 	const thisPc = $derived(net.info ? { id: net.info.deviceId, name: net.info.name } : null);
-	const grid = $derived(buildGrid({ known, thisPc, thisIp: ipOf(net.info?.address ?? null), apps: apps ?? [], peers: net.peers, sessions: hub.sessions, store: store.data, connected: net.enabled }));
+	const grid = $derived(buildGrid({ known, thisPc, thisIp: ipOf(net.info?.address ?? null), apps: apps ?? [], peers: net.peers, sessions: hub.sessions, store: store.data, connected: net.enabled, links: links.linked }));
 
 	// what's live is kept: the PCs as devices, their apps on them, what each copy looks like now
 	$effect(() => {

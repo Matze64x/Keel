@@ -4,6 +4,7 @@
  * change between two copies (a pairing) is made on both sides: the side that must accept first
  * (the one that's dialed) before the side that dials, and undone there if the second fails.
  */
+import type { Links } from './links.svelte';
 import type { Dataset } from './apps';
 import { changeableNow, type Copy } from './model';
 import { ipOf, NoAnswerError, type KeelNet, type OtherPc } from './net.svelte';
@@ -14,6 +15,8 @@ export interface Context {
 	readonly net: KeelNet;
 	readonly hub: PhoneHub;
 	readonly store: DeviceStore;
+	/** The running apps Keel is linked to */
+	readonly links?: Links;
 	/** This PC's desktop side (Keel's commands, app/src-tauri) */
 	readonly invoke: <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 	/** Reads this PC's apps anew (after a change here) */
@@ -220,6 +223,8 @@ export async function removePairing(ctx: Context, copy: Copy, kind: 'pc' | 'phon
 
 /** Why a copy's Keel settings (Updates, backup) can't be changed from Keel now ('' if they can) */
 export function cantSet(copy: Copy, appName: string): string {
+	// (an app running here that Keel is linked to: its settings change through the link)
+	if (copy.place.at === 'here' && copy.place.linked) return copy.place.app.error ?? (copy.backup === null ? `Update ${appName} on this PC to change this here.` : '');
 	if (copy.locked) return copy.locked;
 	const place = copy.place;
 	if (place.at === 'phone') return place.session.pairings !== null && copy.updates === null ? `Update ${appName} on ${place.session.name} to change this from Keel.` : '';
@@ -233,7 +238,8 @@ export async function setUpdates(ctx: Context, copy: Copy, appName: string, upda
 	const why = cantSet(copy, appName);
 	if (why) throw new Error(why);
 	const place = copy.place;
-	if (place.at === 'here') await ctx.invoke('keel_set_settings', { identifier: copy.identifier, updates, backupPath: null, backupOff: false });
+	if (place.at === 'here' && place.linked && ctx.links) await ctx.links.setSettings(copy.identifier, { updates });
+	else if (place.at === 'here') await ctx.invoke('keel_set_settings', { identifier: copy.identifier, updates, backupPath: null, backupOff: false });
 	else if (place.at === 'peer') await ctx.net.request(place.peer.id, { t: 'edit', identifier: copy.identifier, updates });
 	else if (place.at === 'phone') await ctx.hub.change(copy.identifier, copy.copyId, { updates });
 	else throw new Error(copy.locked || 'It can’t be changed from here.');
@@ -245,7 +251,8 @@ export async function setBackup(ctx: Context, copy: Copy, appName: string, path:
 	if (why) throw new Error(why);
 	const place = copy.place;
 	if (path !== null && !path.trim()) throw new Error('Choose a file.');
-	if (place.at === 'here') await ctx.invoke('keel_set_settings', { identifier: copy.identifier, updates: null, backupPath: path, backupOff: path === null });
+	if (place.at === 'here' && place.linked && ctx.links) await ctx.links.setSettings(copy.identifier, { backupPath: path });
+	else if (place.at === 'here') await ctx.invoke('keel_set_settings', { identifier: copy.identifier, updates: null, backupPath: path, backupOff: path === null });
 	else if (place.at === 'peer') await ctx.net.request(place.peer.id, { t: 'edit', identifier: copy.identifier, backup: { path } });
 	else throw new Error('Only a PC’s copy has a backup file.');
 }

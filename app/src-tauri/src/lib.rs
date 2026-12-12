@@ -363,6 +363,19 @@ fn keel_link_phone(app: AppHandle, serving: State<'_, Serving>, identifier: Stri
 #[derive(Default)]
 struct Serving(Mutex<HashMap<String, PhoneServer>>);
 
+/// The links to the running apps (keel::sync::local), by identifier, with a number per link
+#[derive(Default)]
+struct Links(Mutex<HashMap<String, (u64, keel::sync::local::LocalClient)>>);
+
+#[derive(Serialize, Clone)]
+struct LinkEvent {
+    identifier: String,
+    link: u64,
+    /// "message" or "closed"
+    event: &'static str,
+    text: Option<String>,
+}
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct ServingInfo {
@@ -505,11 +518,49 @@ fn keel_workspace_commit(serving: State<'_, Serving>, identifier: String, check:
     with_server(&serving, &identifier, |s| s.workspace_commit(&check, &ops))
 }
 
+/// Links to a running app (its `keel-local.json`): events `keel-link` until it closes. Returns the
+/// link's number (a link that's there already is kept).
+#[tauri::command(async)]
+fn keel_link_open(app: AppHandle, links: State<'_, Links>, identifier: String) -> Result<u64, String> {
+    let known = known(&identifier)?;
+    if let Some((number, _)) = links.0.lock().unwrap().get(&identifier) {
+        return Ok(*number);
+    }
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (emitter, id) = (app.clone(), identifier.clone());
+    let events = Box::new(move |e: keel::sync::local::LocalEvent| {
+        if e.event == "closed" {
+            let links = emitter.state::<Links>();
+            let mut map = links.0.lock().unwrap();
+            if map.get(&id).is_some_and(|(n, _)| *n == number) {
+                map.remove(&id);
+            }
+        }
+        let _ = emitter.emit("keel-link", LinkEvent { identifier: id.clone(), link: number, event: e.event, text: e.text });
+    });
+    let client = keel::sync::local::LocalClient::connect(&data_root(&app)?.join(known.identifier), events)?;
+    links.0.lock().unwrap().insert(identifier, (number, client));
+    Ok(number)
+}
+
+#[tauri::command(async)]
+fn keel_link_send(links: State<'_, Links>, identifier: String, text: String) -> Result<(), String> {
+    links.0.lock().unwrap().get(&identifier).ok_or("Keel isn't linked to that app.")?.1.send(&text)
+}
+
+#[tauri::command(async)]
+fn keel_link_close(links: State<'_, Links>, identifier: String) {
+    let link = links.0.lock().unwrap().remove(&identifier);
+    drop(link);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     keel::desktop::builder(&KEEL)
         .manage(Serving::default())
-        .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_set_settings, keel_forget, keel_rename, keel_rename_dataset, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close, keel_module_read, keel_workspace_open, keel_workspace_read, keel_workspace_commit, keel_pc_send, keel_pc_close])
+        .manage(Links::default())
+        .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_set_settings, keel_forget, keel_rename, keel_rename_dataset, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close, keel_module_read, keel_workspace_open, keel_workspace_read, keel_workspace_commit, keel_pc_send, keel_pc_close, keel_link_open, keel_link_send, keel_link_close])
         .run(tauri::generate_context!())
         .expect("error while running Keel");
 }

@@ -4,6 +4,7 @@
  * live (this PC's apps, the connected Keels' apps, the phones connected to Keel) and from what
  * Keel saw before (the store). Pure: no side effects.
  */
+import type { AppStatus } from './links.svelte';
 import type { Dataset, InstalledApp, KnownApp } from './apps';
 import type { Peer, PeerApp, PeerSession } from './net.svelte';
 import type { PhoneSession } from './phones.svelte';
@@ -11,7 +12,8 @@ import { copyKey, type Backup, type Kind, type PairedSeen, type PcAddressSeen, t
 
 /** Where an app copy is, and so who can change it */
 export type Place =
-	| { readonly at: 'here'; readonly app: InstalledApp }
+	/** `linked`: the app runs and Keel is linked to it (its settings change through the link) */
+	| { readonly at: 'here'; readonly app: InstalledApp; readonly linked?: boolean }
 	| { readonly at: 'peer'; readonly peer: Peer; readonly app: PeerApp }
 	| { readonly at: 'phone'; readonly session: PhoneSession }
 	| { readonly at: 'peer-phone'; readonly peer: Peer; readonly session: PeerSession }
@@ -71,6 +73,8 @@ export interface GridInput {
 	readonly store: StoreData;
 	/** Connect is on */
 	readonly connected: boolean;
+	/** The running apps Keel is linked to, with their state (null: not told yet) */
+	readonly links?: Readonly<Record<string, AppStatus | null>>;
 }
 
 /** How others reach a PC copy (its app's pairing code, without secrets) */
@@ -118,6 +122,9 @@ export function buildGrid(input: GridInput): Grid {
 		if (!app.deviceId) continue;
 		const pcs = app.pcs.map((p) => ({ id: p.id, name: p.name }));
 		const phones = app.phones.map((p) => ({ id: p.id, name: p.name }));
+		// (a running app Keel is linked to: its settings change through the link; they're shown from its keel-settings.json, which it keeps current)
+		const status = app.state === 'running' ? input.links?.[app.identifier] : undefined;
+		const linked = status !== undefined && status !== null;
 		put({
 			identifier: app.identifier,
 			copyId: app.deviceId,
@@ -128,7 +135,7 @@ export function buildGrid(input: GridInput): Grid {
 			phones,
 			...pcSettings(app.settings),
 			address: addressOf(app, input.thisIp),
-			place: { at: 'here', app },
+			place: { at: 'here', app, ...(linked ? { linked } : {}) },
 			locked: app.error ?? STATE_LOCK[app.state](app.name, 'this PC'),
 			...(thisPc ? { device: thisPc.id } : {}),
 		});
