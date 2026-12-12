@@ -794,6 +794,13 @@ copies aren't found); the apps' identifiers are in `keel::known::APPS`, Keel's o
   starts, it asks for its lock (`keel.want`) and Keel lets go at once, port first). A paired phone
   that opens the app with sync on reaches Keel instead and stays connected while it's open
   (app/src/phones.svelte.ts).
+- **Syncing a closed app's data in its place** (app/src/stand-ins.svelte.ts): while Keel serves a
+  closed app, it also serves the app's other PCs (TCP port, mDNS, dialing its paired PCs, with its
+  key; asks are answered "busy": the app answers them itself), loads the app's Keel module
+  (`keel-module.js`, see keel/module) and syncs phones and PCs with the app's own data files, with
+  keel/workspace and keel/sync as the app does. Only data files the app made are used; an app on a
+  version without them (or without a module) shows "Update X on this PC and open it once", and its
+  other PCs are disconnected rather than kept waiting.
 - **A copy is changed only while it's connected**: this PC's while its app is closed; another PC's
   while its Keel is connected and the app is closed there (that Keel changes it); a phone's while
   it's connected to this Keel (keel/sync's `keel` message). Everything else is shown as Keel saw it
