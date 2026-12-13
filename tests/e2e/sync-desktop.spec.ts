@@ -27,11 +27,15 @@ const LAPTOP_ID = '0000000000000011';
 
 interface Fake {
 	phones: { id: string; name: string; pairedAt: number }[];
-	pcs: { id: string; name: string; pairedAt: number; refused?: boolean }[];
+	pcs: { id: string; name: string; pairedAt: number; refused?: boolean; addresses?: unknown[]; connectedAddress?: string | null; waitingAddress?: string | null }[];
 	found: { id: string; name: string }[];
+	blocked: { id: string; name: string; kind: string; blockedAt: number }[];
 	calls: string[];
 	name: string;
 	enabled: boolean;
+	startup: string;
+	lastEnabled: boolean;
+	refuseRequests: boolean;
 	emit(event: string, payload: unknown): void;
 }
 
@@ -43,14 +47,28 @@ async function installFakeTauri(page: Page) {
 			let nextId = 1;
 			const fake = {
 				phones: [] as { id: string; name: string; pairedAt: number }[],
-				pcs: [] as { id: string; name: string; pairedAt: number; refused?: boolean }[],
+				pcs: [] as { id: string; name: string; pairedAt: number; refused?: boolean; addresses?: unknown[] }[],
 				found: [] as { id: string; name: string }[],
+				blocked: [] as { id: string; name: string; kind: string; blockedAt: number }[],
 				calls: [] as string[],
 				name: 'Desk',
 				enabled: false,
+				// (the choice saved on the PC's side: a test sets it before reloading)
+				startup: sessionStorage.getItem('fake-startup') ?? 'off',
+				lastEnabled: false,
+				refuseRequests: false,
 				emit: (event: string, payload: unknown) => listeners.forEach((name, id) => name === event && callbacks[id]?.({ event, id, payload })),
 			};
-			const info = () => ({ deviceId: pcId, name: fake.name, enabled: fake.enabled, address: fake.enabled ? '10.0.0.2:47680' : null });
+			const info = () => ({
+				deviceId: pcId,
+				name: fake.name,
+				enabled: fake.enabled,
+				address: fake.enabled ? '10.0.0.2:47680' : null,
+				addresses: fake.enabled ? ['10.0.0.2:47680'] : [],
+				refuseRequests: fake.refuseRequests,
+				startup: fake.startup,
+				lastEnabled: fake.lastEnabled,
+			});
 			const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
 				data_location: () => ['/home/me/.local/share/keel.demo', false],
 				sync_start: () => (fake.calls.push('start'), info()),
@@ -70,6 +88,15 @@ async function installFakeTauri(page: Page) {
 				sync_pc_pairing_allowed: ({ allowed }) => void fake.calls.push(`allowed ${allowed}`),
 				sync_pc_pair_cancel: () => void fake.calls.push('cancel'),
 				sync_pc_answer: ({ code, answer }) => void fake.calls.push(`answer ${code} ${answer}`),
+				sync_pc_address_set: ({ peerId, address, priority, pinned }) => void fake.calls.push(`address ${peerId} ${address} ${priority} ${pinned}`),
+				sync_pc_address_remove: ({ peerId, address }) => void fake.calls.push(`remove address ${peerId} ${address}`),
+				sync_blocked: () => JSON.parse(JSON.stringify(fake.blocked)),
+				sync_unblock: ({ id }) => {
+					fake.calls.push(`unblock ${id}`);
+					fake.blocked = fake.blocked.filter((b) => b.id !== id);
+				},
+				sync_set_refuse_requests: ({ refuse }) => (fake.calls.push(`refuse ${refuse}`), (fake.refuseRequests = refuse as boolean), info()),
+				sync_set_startup: ({ startup }) => (fake.calls.push(`startup ${startup}`), (fake.startup = startup as string), info()),
 				sync_pc_ask_again: ({ peerId }) => {
 					fake.calls.push(`ask again ${peerId}`);
 					fake.pcs = fake.pcs.map((p) => (p.id === peerId ? { ...p, refused: false } : p));
@@ -288,15 +315,20 @@ test('pairing with another PC: both compare the code, then it is listed', async 
 	await expect(onNetwork).toContainText('Laptop');
 });
 
-test('a PC that knows this one asks to sync: the popup shows its code anywhere; Refuse and Accept answer with that code', async ({ page }) => {
+test('a PC that knows this one asks to sync: the popup shows its code anywhere; Ignore, Block and Accept answer with that code', async ({ page }) => {
 	await turnOn(page);
 	await emit(page, 'sync-pc-ask', { state: 'asked', code: '123 4567', peerId: LAPTOP_ID, peerName: 'Laptop' });
 	let popup = page.getByRole('dialog', { name: 'Sync with Laptop?' });
 	await expect(popup).toContainText('Laptop wants to sync Demo with this PC.');
 	await expect(popup.getByLabel('Code')).toHaveText('123 4567');
-	await popup.getByRole('button', { name: 'Refuse' }).click();
+	await popup.getByRole('button', { name: 'Ignore' }).click();
 	await expect(popup).toBeHidden();
 	await expect.poll(async () => (await fake(page)).calls).toContain('answer 123 4567 ignore');
+
+	await emit(page, 'sync-pc-ask', { state: 'asked', code: '444 5555', peerId: LAPTOP_ID, peerName: 'Laptop' });
+	popup = page.getByRole('dialog', { name: 'Sync with Laptop?' });
+	await popup.getByRole('button', { name: 'Block' }).click();
+	await expect.poll(async () => (await fake(page)).calls).toContain('answer 444 5555 block');
 
 	await emit(page, 'sync-pc-ask', { state: 'asked', code: '765 4321', peerId: LAPTOP_ID, peerName: 'Laptop' });
 	popup = page.getByRole('dialog', { name: 'Sync with Laptop?' });
@@ -491,3 +523,66 @@ test('Keel linked before the window listened: the app tells it its state once it
 	expect((await fake(page)).calls.filter((c) => c.startsWith('keel ')).map((c) => JSON.parse(c.slice(5)) as Record<string, unknown>).at(-1)).toMatchObject({ backupPath: null });
 });
 
+test('a PC’s details: where it’s connected and its addresses, with priority, keep and remove', async ({ page }) => {
+	await page.evaluate((id) => {
+		(window as never as { fake: Fake }).fake.pcs.push({
+			id,
+			name: 'Laptop',
+			pairedAt: 0,
+			connectedAddress: '100.64.0.9:47680',
+			waitingAddress: '10.9.9.9:47680',
+			addresses: [
+				{ address: '192.168.1.30:47680', kind: 'home', priority: 10, customPriority: false, pinned: false, lastUsed: 5 },
+				{ address: '100.64.0.9:47680', kind: 'tailscale', priority: 20, customPriority: false, pinned: true, lastUsed: 0 },
+			],
+		});
+	}, LAPTOP_ID);
+	await turnOn(page);
+	const dialog = await openDevices(page);
+	const row = dialog.getByRole('listitem').filter({ hasText: 'Laptop' }).first();
+	await row.getByRole('button', { name: 'Details' }).click();
+	const details = dialog.getByRole('group', { name: 'Details of Laptop' });
+	await expect(details).toContainText('Connected over 100.64.0.9:47680 (Tailscale).');
+	await expect(details).toContainText('It also has 10.9.9.9:47680, but all 8 are marked Keep');
+	const home = details.getByRole('listitem').filter({ hasText: '192.168.1.30:47680' });
+	await expect(home).toContainText('Home network');
+	// (out of range: refused, and the field shows the saved value again)
+	await home.getByLabel('Priority').fill('300');
+	await home.getByLabel('Priority').press('Enter');
+	await expect(details.getByRole('alert')).toHaveText('The priority is a whole number from 0 to 255.');
+	await expect(details.getByRole('listitem').filter({ hasText: '192.168.1.30:47680' }).getByLabel('Priority')).toHaveValue('');
+	await home.getByLabel('Priority').fill('30');
+	await home.getByLabel('Priority').press('Enter');
+	await expect.poll(async () => (await fake(page)).calls).toContain(`address ${LAPTOP_ID} 192.168.1.30:47680 30 false`);
+	await home.getByLabel('Keep').check();
+	await expect.poll(async () => (await fake(page)).calls).toContain(`address ${LAPTOP_ID} 192.168.1.30:47680 null true`);
+	const tailscale = details.getByRole('listitem').filter({ hasText: '100.64.0.9:47680' });
+	await expect(tailscale).toContainText('Tailscale, never used');
+	await tailscale.getByRole('button', { name: 'Remove' }).click();
+	await expect.poll(async () => (await fake(page)).calls).toContain(`remove address ${LAPTOP_ID} 100.64.0.9:47680`);
+});
+
+test('requests from new devices: turned off here, and a blocked device unblocked', async ({ page }) => {
+	await page.evaluate(() => (window as never as { fake: Fake }).fake.blocked.push({ id: '00000000000000c3', name: 'Stranger', kind: 'pc', blockedAt: 1 }));
+	await turnOn(page);
+	const dialog = await openDevices(page);
+	await dialog.getByText('Requests from new devices (1 blocked)').click();
+	await dialog.getByLabel('Ask me when an unpaired device wants to sync').uncheck();
+	await expect.poll(async () => (await fake(page)).calls).toContain('refuse true');
+	const blocked = dialog.getByRole('list', { name: 'Blocked devices' });
+	await expect(blocked).toContainText('Stranger');
+	await blocked.getByRole('button', { name: 'Unblock' }).click();
+	await expect.poll(async () => (await fake(page)).calls).toContain('unblock 00000000000000c3');
+	await expect(dialog.getByText('No device blocked.')).toBeVisible();
+});
+
+test('sync when the app starts: the choice is saved, and "on" turns it on at the start', async ({ page }) => {
+	const dialog = await openDevices(page);
+	await dialog.getByRole('radiogroup', { name: 'Sync when Demo starts' }).getByText('On', { exact: true }).click();
+	await expect.poll(async () => (await fake(page)).calls).toContain('startup on');
+	// the next start, with that choice saved
+	await page.evaluate(() => sessionStorage.setItem('fake-startup', 'on'));
+	await page.reload();
+	await expect.poll(async () => (await fake(page)).calls).toContain('enabled true');
+	await expect(syncSwitch(page)).toBeChecked();
+});

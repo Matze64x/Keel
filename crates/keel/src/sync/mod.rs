@@ -157,6 +157,10 @@ pub struct SyncInfo {
     addresses: Vec<String>,
     /// Requests to sync from devices that aren't paired are refused without asking
     refuse_requests: bool,
+    /// Whether sync is on when the app starts: "on", "off" or "last"
+    startup: String,
+    /// Sync was on when it was last switched (the window turns it on at a start for "last")
+    last_enabled: bool,
     /// The data set as mirrored in sync.json (Keel's desktop app may have renamed it meanwhile)
     dataset: Option<state::DatasetMirror>,
 }
@@ -404,7 +408,7 @@ fn start_pcs(app: &AppHandle, inner: &mut Inner) -> Option<PcNet> {
 fn info(inner: &Inner) -> SyncInfo {
     let s = inner.state.lock().unwrap();
     let addresses: Vec<String> = inner.running.as_ref().map(|r| r.addresses.iter().map(SocketAddr::to_string).collect()).unwrap_or_default();
-    SyncInfo { device_id: s.device_id.clone(), name: s.name.clone(), enabled: inner.enabled, address: addresses.first().cloned(), addresses, refuse_requests: s.refuse_requests, dataset: s.dataset.clone() }
+    SyncInfo { device_id: s.device_id.clone(), name: s.name.clone(), enabled: inner.enabled, address: addresses.first().cloned(), addresses, refuse_requests: s.refuse_requests, startup: s.startup.clone().unwrap_or_else(|| "off".into()), last_enabled: s.last_enabled, dataset: s.dataset.clone() }
 }
 
 fn pcs_of(inner: &Inner) -> Result<&PcNet, String> {
@@ -444,6 +448,13 @@ pub fn sync_set_enabled(app: AppHandle, service: State<'_, SyncService>, enabled
         serve(&app, inner);
     } else if !enabled {
         stop_serving(inner);
+    }
+    // (remembered for "as last time" at the next start; not saving it only costs that)
+    if inner.state.lock().unwrap().last_enabled != enabled {
+        let _ = change_state(inner, |s| {
+            s.last_enabled = enabled;
+            Ok(())
+        });
     }
     Ok(info(inner))
 }
@@ -796,6 +807,21 @@ pub fn sync_set_refuse_requests(service: State<'_, SyncService>, refuse: bool) -
     with_inner(&service, |inner| {
         change_state(inner, |s| {
             s.refuse_requests = refuse;
+            Ok(())
+        })?;
+        Ok(info(inner))
+    })
+}
+
+/// Whether sync is on when the app starts: "on", "off" or "last" (as it was last)
+#[tauri::command(async)]
+pub fn sync_set_startup(service: State<'_, SyncService>, startup: String) -> Result<SyncInfo, String> {
+    if !matches!(startup.as_str(), "on" | "off" | "last") {
+        return Err("Unknown choice.".into());
+    }
+    with_inner(&service, |inner| {
+        change_state(inner, |s| {
+            s.startup = Some(startup);
             Ok(())
         })?;
         Ok(info(inner))

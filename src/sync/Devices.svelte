@@ -1,14 +1,18 @@
 <!--
 	Settings' Devices section: pairing (a PC shows a QR code, a phone scans it; PCs compare a code),
-	the paired devices with whether they're connected, removing one, and this device's name. Turning
-	sync on and off is the header's switch (SyncSwitch). Texts name the app (`sync.names.appName`).
+	the paired devices with whether they're connected, removing one, a PC's details (its addresses:
+	priority, keep, remove), requests from new devices and the blocked ones (PCs), this device's name
+	and whether sync is on at the start. Turning sync on and off is the header's switch (SyncSwitch).
+	Texts name the app (`sync.names.appName`).
 -->
 <script lang="ts" generics="D extends object, S">
 	import { onDestroy, onMount } from 'svelte';
 	import { errorMessage } from '../ui/errors';
+	import Segmented from '../ui/Segmented.svelte';
+	import { addressKind, priorityOf, splitAddress } from './addresses';
 	import { DesktopSync, type PairingQr } from './desktop-sync.svelte';
 	import { parsePairingCode } from './pairing-code';
-	import type { PhoneSync } from './phone-sync.svelte';
+	import { addressesOf, type PhoneSync, type SyncStartup } from './phone-sync.svelte';
 	import QrScanner from './QrScanner.svelte';
 
 	let {
@@ -60,6 +64,8 @@
 	const unrelated = $derived(sync.manager.unrelated);
 	let message = $state<string | null>(null);
 	let failure = $state<string | null>(null);
+	/** Counts failed changes: the controls are drawn anew from the saved state (not left as clicked) */
+	let failures = $state(0);
 	/** The device whose removal waits for a second click */
 	let confirming = $state<string | null>(null);
 
@@ -70,6 +76,7 @@
 			message = (await action()) ?? null;
 		} catch (e) {
 			failure = errorMessage(e);
+			failures += 1;
 		}
 	}
 
@@ -99,7 +106,11 @@
 	}
 
 	// other PCs can start pairing with this one while this section is open
-	onMount(() => desktop?.setPairingAllowed(true));
+	onMount(() => {
+		desktop?.setPairingAllowed(true);
+		// (a device may have been blocked from the popup meanwhile)
+		void desktop?.refreshBlocked().catch(() => undefined);
+	});
 	onDestroy(() => {
 		if (!desktop) return;
 		desktop.setPairingAllowed(false);
@@ -171,13 +182,81 @@
 		});
 	}
 
+	// ---- a PC's details: its addresses
+	/** The PC whose details are open */
+	let open = $state<string | null>(null);
+
+	interface AddressRow {
+		readonly address: string;
+		readonly kind: 'home' | 'tailscale' | null;
+		readonly priority: number | null;
+		readonly customPriority: boolean;
+		readonly pinned: boolean;
+		readonly lastUsed: number;
+	}
+
+	function toggle(id: string) {
+		open = open === id ? null : id;
+		// (where it's connected now changes without an event)
+		if (open && desktop) void desktop.refreshPcs();
+	}
+
+	function phoneRows(pcId: string): AddressRow[] {
+		const pairing = phone?.pairings.find((p) => p.pcId === pcId);
+		if (!pairing) return [];
+		return addressesOf(pairing).map((a) => {
+			const split = splitAddress(a.address);
+			return { address: a.address, kind: split ? addressKind(split.ip) : null, priority: priorityOf(a), customPriority: a.priority !== undefined, pinned: a.pinned === true, lastUsed: a.lastUsed };
+		});
+	}
+
+	function setAddress(pcId: string, row: AddressRow, changes: { priority?: number | null; pinned?: boolean }) {
+		const priority = changes.priority !== undefined ? changes.priority : row.customPriority ? row.priority : null;
+		const pinned = changes.pinned ?? row.pinned;
+		void act(async () => {
+			if (desktop) await desktop.setPcAddress(pcId, row.address, priority, pinned);
+			else await phone!.setAddress(pcId, row.address, priority ?? undefined, pinned);
+		});
+	}
+
+	function removeAddress(pcId: string, address: string) {
+		void act(async () => {
+			if (desktop) await desktop.removePcAddress(pcId, address);
+			else await phone!.removeAddress(pcId, address);
+		});
+	}
+
+	/** The priority field: empty is the default */
+	function priorityChanged(pcId: string, row: AddressRow, field: HTMLInputElement) {
+		// (a number field reports text it can't read, e.g. "1e", as empty: that's no "default")
+		if (field.validity.badInput) {
+			failure = 'The priority is a whole number from 0 to 255.';
+			failures += 1;
+			return;
+		}
+		const text = field.value;
+		const value = text.trim() === '' ? null : Number(text);
+		if (value === (row.customPriority ? row.priority : null)) return;
+		setAddress(pcId, row, { priority: value });
+	}
+
+	// ---- whether sync is on at the start
+	const startup = $derived<SyncStartup>(desktop ? (desktop.info?.startup ?? 'off') : (phone?.startup ?? 'off'));
+
+	function setStartup(choice: SyncStartup) {
+		void act(async () => {
+			if (desktop) await desktop.setStartup(choice);
+			else await phone!.setStartup(choice);
+		});
+	}
+
 	const minutes = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 	const STATUS: Record<string, string> = $derived({
 		starting: 'Starting…',
 		unpaired: '',
 		connecting: 'Connecting…',
 		connected: 'Connected.',
-		unreachable: `No paired PC reachable. Is ${appName} running on one, on the same network?`,
+		unreachable: `No paired PC reachable. Is ${appName} running on one, and is this device on the same network or on Tailscale?`,
 		'other-tab': 'Another tab syncs.',
 		off: '',
 	});
@@ -200,6 +279,45 @@
 	{/if}
 {/snippet}
 
+{#snippet details(pcId: string, pcName: string, rows: AddressRow[], connectedAddress: string | null, waiting: string | null | undefined)}
+	<div class="details" id="details-{pcId}" role="group" aria-label="Details of {pcName}">
+		{#if connectedAddress}<p class="muted small">Connected over {connectedAddress}{addressKind(connectedAddress.replace(/:\d+$/, '')) === 'tailscale' ? ' (Tailscale)' : ''}.</p>{/if}
+		<h5>Addresses</h5>
+		{#if rows.length === 0}
+			<p class="muted small">None known yet: it tells them when it connects.</p>
+		{:else}
+			<p class="muted small">Tried by priority, lowest first (home network 10, Tailscale 20 unless you set one). A kept address isn’t replaced when there are 8.</p>
+			<ul class="addresses">
+				{#each rows as row (`${row.address}:${failures}`)}
+					<li>
+						<span class="address-line">
+							<span class="address">{row.address}</span>
+							<span class="muted small">{row.kind === 'tailscale' ? 'Tailscale' : row.kind === 'home' ? 'Home network' : 'Not tried'}{row.lastUsed === 0 ? ', never used' : ''}</span>
+						</span>
+						<label class="small inline">
+							Priority
+							<input
+								type="number"
+								min="0"
+								max="255"
+								inputmode="numeric"
+								placeholder={String(row.customPriority ? '' : (row.priority ?? ''))}
+								value={row.customPriority ? row.priority : ''}
+								disabled={!canChange}
+								onchange={(e) => priorityChanged(pcId, row, e.currentTarget)}
+							/>
+						</label>
+						<label class="small inline"><input type="checkbox" checked={row.pinned} disabled={!canChange} onchange={(e) => setAddress(pcId, row, { pinned: e.currentTarget.checked })} /> Keep</label>
+						<button type="button" class="end" disabled={!canChange} onclick={() => removeAddress(pcId, row.address)}>Remove</button>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+		{#if waiting}<p class="muted small">It also has {waiting}, but all 8 are marked Keep: remove one to add this one.</p>{/if}
+		{#if failure}<p class="error small" role="alert">{failure}</p>{/if}
+	</div>
+{/snippet}
+
 <section class="devices" aria-labelledby="devices-heading">
 	<h3 id="devices-heading">Devices</h3>
 	{#if !enabled}<p class="muted">Turn on sync at the top to pair.</p>{/if}
@@ -207,7 +325,7 @@
 		{#if desktop.problem}
 			<p class="error" role="alert">Syncing can’t start: {desktop.problem}</p>
 		{:else if desktop.enabled && desktop.info && !desktop.info.address}
-			<p class="muted">Not on a local network.</p>
+			<p class="muted">Not on the home network or Tailscale.</p>
 		{/if}
 
 		<h4>Phones</h4>
@@ -249,8 +367,10 @@
 						<span class="name">{p.name}</span>
 						<span class="state" class:on={connected.has(p.id)}>{p.refused ? 'Refused this PC' : stateOf(p.id)}</span>
 						{#if p.refused}<button type="button" disabled={!desktop.enabled} onclick={() => void act(() => desktop.askAgain(p.id))}>Ask again</button>{/if}
+						<button type="button" aria-expanded={open === p.id} aria-controls="details-{p.id}" onclick={() => toggle(p.id)}>Details</button>
 						<button type="button" class:danger={confirming === p.id} onclick={() => remove(p.id, (id) => desktop.forgetPc(id))}>{confirming === p.id ? 'Remove for good' : 'Remove'}</button>
 						{@render problem(p.id)}
+						{#if open === p.id}{@render details(p.id, p.name, (p.addresses ?? []).map((a) => ({ ...a, kind: a.kind ?? null })), p.connectedAddress ?? null, p.waitingAddress)}{/if}
 					</li>
 				{/each}
 			</ul>
@@ -281,6 +401,32 @@
 		{#if desktop.pcPairingResult}
 			<p class={desktop.pcPairingResult.ok ? 'ok' : 'error'} role={desktop.pcPairingResult.ok ? 'status' : 'alert'}>{desktop.pcPairingResult.message}</p>
 		{/if}
+
+		<details class="requests">
+			<summary>Requests from new devices{desktop.blocked.length ? ` (${desktop.blocked.length} blocked)` : ''}</summary>
+			{#key failures}
+				<label class="check">
+					<input type="checkbox" checked={!(desktop.info?.refuseRequests ?? false)} onchange={(e) => void act(() => desktop.setRefuseRequests(!e.currentTarget.checked))} />
+					Ask me when an unpaired device wants to sync
+				</label>
+			{/key}
+			<p class="muted small">Off: such requests are refused without asking. Pairing with a code and paired devices aren’t affected.</p>
+			<h5>Blocked</h5>
+			{#if desktop.blocked.length === 0}
+				<p class="muted small">No device blocked.</p>
+			{:else}
+				<ul aria-label="Blocked devices">
+					{#each desktop.blocked as b (b.id)}
+						<li>
+							<span class="name">{b.name}</span>
+							<span class="state">{b.kind === 'phone' ? 'Phone' : 'PC'}</span>
+							<button type="button" onclick={() => void act(() => desktop.unblock(b.id))}>Unblock</button>
+						</li>
+					{/each}
+				</ul>
+				<p class="muted small">A phone is recognized by its app’s id: one whose app data was cleared can ask again.</p>
+			{/if}
+		</details>
 	{:else if phone}
 		{#if STATUS[phone.status]}<p class="muted" aria-live="polite">{STATUS[phone.status]}</p>{/if}
 		{#if phone.status !== 'connected' && phone.status !== 'other-tab' && phone.problem}<p class="muted small">{phone.problem}</p>{/if}
@@ -305,8 +451,10 @@
 						<span class="name">{p.name}</span>
 						<span class="state" class:on={connected.has(p.pcId)}>{p.refused ? 'Refused this device' : !p.token ? 'Not accepted yet' : stateOf(p.pcId)}</span>
 						{#if p.refused}<button type="button" disabled={!canChange} onclick={() => void act(() => phone.askAgain(p.pcId))}>Ask again</button>{/if}
+						<button type="button" aria-expanded={open === p.pcId} aria-controls="details-{p.pcId}" onclick={() => toggle(p.pcId)}>Details</button>
 						<button type="button" class:danger={confirming === p.pcId} disabled={!canChange} onclick={() => remove(p.pcId)}>{confirming === p.pcId ? 'Remove for good' : 'Remove'}</button>
 						{@render problem(p.pcId)}
+						{#if open === p.pcId}{@render details(p.pcId, p.name, phoneRows(p.pcId), connected.has(p.pcId) ? `${p.ip}:${p.port}` : null, p.waitingAddress)}{/if}
 					</li>
 				{/each}
 			</ul>
@@ -347,6 +495,20 @@
 		<input id="device-name" type="text" autocomplete="off" maxlength="64" disabled={!canChange} bind:value={name} />
 		<button type="submit" disabled={!canChange}>Save</button>
 	</form>
+	<div class="startup">
+		<span class="label">Sync when {appName} starts</span>
+		{#key failures}<Segmented
+			label="Sync when {appName} starts"
+			options={[
+				{ value: 'on', label: 'On' },
+				{ value: 'off', label: 'Off' },
+				{ value: 'last', label: 'As last time' },
+			]}
+			disabled={!canChange}
+			bind:value={() => startup, (v) => setStartup(v)}
+		/>{/key}
+		<p class="muted small">On this device only.</p>
+	</div>
 </section>
 
 <style>
@@ -470,5 +632,75 @@
 	button.danger {
 		border-color: var(--negative);
 		color: var(--negative);
+	}
+	h5 {
+		margin: 0.4rem 0 0;
+		font-size: 0.9rem;
+	}
+	.details {
+		flex-basis: 100%;
+		display: grid;
+		gap: 0.35rem;
+		padding: 0.5rem 0 0.5rem 0.75rem;
+		border-inline-start: 2px solid var(--border);
+	}
+	.details p,
+	.requests p {
+		margin: 0;
+	}
+	.addresses {
+		gap: 0.6rem;
+	}
+	.addresses li {
+		gap: 0.3rem 0.9rem;
+	}
+	.address-line {
+		flex-basis: 100%;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0 0.6rem;
+	}
+	label.inline {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+		white-space: nowrap;
+	}
+	.end {
+		margin-inline-start: auto;
+	}
+	.address {
+		font-variant-numeric: tabular-nums;
+		overflow-wrap: anywhere;
+	}
+	.addresses input[type='number'] {
+		width: 4.5rem;
+	}
+	.requests {
+		display: grid;
+		gap: 0.4rem;
+		margin-top: 0.5rem;
+	}
+	.requests summary {
+		cursor: pointer;
+		min-height: var(--tap, auto);
+		display: flex;
+		align-items: center;
+	}
+	.check {
+		display: flex;
+		gap: 0.5rem;
+		align-items: center;
+	}
+	.startup {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 0.35rem;
+		margin-top: 0.5rem;
+	}
+	.startup .label {
+		color: var(--muted);
 	}
 </style>

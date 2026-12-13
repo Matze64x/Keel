@@ -74,7 +74,14 @@ const ASK_AGAIN_MS = 6 * 60_000;
 export interface StoredSync {
 	readonly device: { readonly id: string; readonly name: string };
 	readonly pairings: readonly Pairing[];
+	/** Whether sync is on when the app starts (missing: "off", as it always was before 2026-12-13) */
+	readonly startup?: SyncStartup;
+	/** Sync was on when it was last switched (for `startup` "last") */
+	readonly lastEnabled?: boolean;
 }
+
+/** Whether sync is on when the app starts: on, off, or as it was last */
+export type SyncStartup = 'on' | 'off' | 'last';
 
 /** Pauses between connection attempts while no PC answers or syncing fails (the last one repeats).
  * Short: a try on the local network costs next to nothing, and the PC (or the phone's Wi-Fi after
@@ -140,6 +147,10 @@ export class PhoneSync<D extends object, S> {
 	#failures = new Map<string, string>();
 	/** The last connection attempt logged something (then the pause after it is logged too) */
 	#attemptLogged = false;
+	/** Whether sync is on when the app starts */
+	startup = $state<SyncStartup>('off');
+	/** Sync was on when it was last switched */
+	#lastEnabled = false;
 
 	constructor(options: SyncOptions<D, S>) {
 		this.names = checkNames(options.names);
@@ -153,7 +164,8 @@ export class PhoneSync<D extends object, S> {
 	}
 
 	async #save(): Promise<void> {
-		await set(this.names.storageKey, { device: this.device!, pairings: this.pairings } satisfies StoredSync);
+		const stored: StoredSync = { device: this.device!, pairings: this.pairings, ...(this.startup !== 'off' ? { startup: this.startup } : {}), ...(this.#lastEnabled ? { lastEnabled: true } : {}) };
+		await set(this.names.storageKey, stored);
 	}
 
 	/** Reads this device and its pairings; the first start makes the device id (once, even with several tabs starting). */
@@ -162,6 +174,23 @@ export class PhoneSync<D extends object, S> {
 		const stored = (await get<StoredSync>(this.names.storageKey))!;
 		this.device = stored.device;
 		this.pairings = stored.pairings;
+		this.startup = stored.startup === 'on' || stored.startup === 'last' ? stored.startup : 'off';
+		this.#lastEnabled = stored.lastEnabled === true;
+	}
+
+	/** Turns sync on at the start if the user chose so (in the tab that syncs) */
+	#applyStartup(): void {
+		if (this.startup === 'on' || (this.startup === 'last' && this.#lastEnabled)) {
+			log.info('sync', `Sync on at the start (${this.startup === 'on' ? 'always' : 'as last time'})`);
+			this.setEnabled(true);
+		}
+	}
+
+	/** Whether sync is on when the app starts (in the tab that syncs) */
+	async setStartup(startup: SyncStartup): Promise<void> {
+		this.#mayChange();
+		this.startup = startup;
+		await this.#save();
 	}
 
 	#backoff(): number {
@@ -226,11 +255,13 @@ export class PhoneSync<D extends object, S> {
 				// (the tab that had the lock may have changed them)
 				await this.#load();
 				this.canChange = true;
+				this.#applyStartup();
 				void this.#loop();
 				return new Promise<void>((resolve) => (releaseLock = resolve));
 			});
 		} else {
 			this.canChange = true;
+			this.#applyStartup();
 			void this.#loop();
 		}
 		return () => {
@@ -261,6 +292,11 @@ export class PhoneSync<D extends object, S> {
 		if (enabled !== this.enabled) log.info('sync', `Sync turned ${enabled ? `on (${this.pairings.length} PC${this.pairings.length === 1 ? '' : 's'} paired)` : 'off'}`);
 		if (enabled) this.#failures.clear();
 		this.enabled = enabled;
+		// (remembered for "as last time")
+		if (this.#lastEnabled !== enabled) {
+			this.#lastEnabled = enabled;
+			void this.#save().catch(() => undefined);
+		}
 		this.#retry = 0;
 		this.#pause = 0;
 		if (!enabled) {

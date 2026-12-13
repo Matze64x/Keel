@@ -1,14 +1,14 @@
 <!--
 	The header's sync switch: turns all networking on and off, and says how syncing goes
 	(off, on, how many devices are connected, or a problem; details on hover and in Settings).
-	On a PC it also shows a device asking to sync with this one (Accept / Refuse, once the code
+	On a PC it also shows a device asking to sync with this one (Accept / Ignore / Block, once the code
 	matches the one the other device shows), and this PC asking another one.
 -->
 <script lang="ts" generics="D extends object, S">
 	import { errorMessage } from '../ui/errors';
 	import Modal from '../ui/Modal.svelte';
 	import { showError } from '../ui/notice-list.svelte';
-	import { DesktopSync } from './desktop-sync.svelte';
+	import { DesktopSync, type AskAnswer } from './desktop-sync.svelte';
 	import type { PhoneSync } from './phone-sync.svelte';
 
 	let { sync }: { sync: DesktopSync<D, S> | PhoneSync<D, S> } = $props();
@@ -47,10 +47,10 @@
 	/** The code the user closed without answering (shown again only for another one) */
 	let hidden = $state<string | null>(null);
 
-	async function answer(accept: boolean) {
+	async function answer(choice: AskAnswer) {
 		answering = true;
 		try {
-			await desktop!.answerAsk(accept ? 'accept' : 'ignore');
+			await desktop!.answerAsk(choice);
 		} catch (e) {
 			showError(`Couldn’t answer: ${errorMessage(e)}`);
 		} finally {
@@ -99,9 +99,11 @@
 			{:else if asked.sameName}
 				<p class="warning">You have another device named {asked.peerName}: this may not be it. Check the code carefully.</p>
 			{/if}
+			<p class="muted small">Ignore: it may ask again later. Block: it’s refused without asking until you unblock it (Settings → Devices).</p>
 			<div class="buttons">
-				<button type="button" class="primary" disabled={answering} onclick={() => void answer(true)}>Accept</button>
-				<button type="button" disabled={answering} onclick={() => void answer(false)}>Refuse</button>
+				<button type="button" class="danger" disabled={answering} onclick={() => void answer('block')}>Block</button>
+				<button type="button" disabled={answering} onclick={() => void answer('ignore')}>Ignore</button>
+				<button type="button" class="primary" disabled={answering} onclick={() => void answer('accept')}>Accept</button>
 			</div>
 		</div>
 	</Modal>
@@ -131,6 +133,17 @@
 	}
 	.warning {
 		color: var(--warning);
+	}
+	.muted {
+		color: var(--muted);
+	}
+	.small {
+		font-size: 0.85rem;
+	}
+	button.danger {
+		border-color: var(--negative);
+		color: var(--negative);
+		margin-inline-end: auto;
 	}
 	.buttons {
 		display: flex;

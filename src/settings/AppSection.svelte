@@ -1,13 +1,14 @@
 <!--
 	Settings → App, the same in every app: the version, the update controls (Check for updates /
-	Update / Download, and the Updates choice where the app updates itself), Copy log and the
-	open-source licenses. SettingsDialog shows it as its last section; on its own, the app writes the heading.
+	Update / Download, and the Updates choice where the app updates itself), Copy log, the
+	open-source licenses, and the log to read (collapsed). SettingsDialog shows it as its last section; on its own, the app writes the heading.
 
 	`updates`: the app's Updates (keel/updates); the log is keel/log's.
 -->
 <script lang="ts">
 	import { log } from '../log';
 	import OpenSourceLicenses from '../ui/OpenSourceLicenses.svelte';
+	import LogView from './LogView.svelte';
 	import Segmented from '../ui/Segmented.svelte';
 	import { notices } from '../ui/notice-list.svelte';
 	import { APP_VERSION, type Updates } from '../updates/updates.svelte';
@@ -57,6 +58,7 @@
 		<button type="button" onclick={() => void copyLog()}>Copy log</button>
 		<OpenSourceLicenses />
 	</div>
+	<LogView />
 </div>
 
 <style>

@@ -138,6 +138,8 @@ for (const app of Object.keys(APP_NAMES) as (keyof typeof APP_NAMES)[]) {
 							addresses: [{ address: '192.168.1.20:47680', lastUsed: NOW / 1000, lastSeen: NOW / 1000 }],
 						},
 					],
+					// (since 2026-12-13: for "sync when the app starts: as last time")
+					lastEnabled: true,
 				}),
 			);
 			// then the sync starts: the phone introduces itself with the app's format version
@@ -184,6 +186,24 @@ for (const app of Object.keys(APP_NAMES) as (keyof typeof APP_NAMES)[]) {
 			expect(phone.pairings[0]!.addresses!.map((a) => a.address)).toContain('100.64.0.7:47680');
 			expect('waitingAddress' in phone.pairings[0]!).toBe(false);
 			expect((await get<{ pairings: { addresses: unknown[] }[] }>(names.storageKey))!.pairings[0]!.addresses).toHaveLength(8);
+		});
+
+		it('turns sync on at the start if the user chose so (always, or as last time)', async () => {
+			await set(names.storageKey, { device: { id: PHONE_ID, name: 'My iPhone' }, pairings: [storedPairing], startup: 'last', lastEnabled: true });
+			const { phone } = await phoneOf(app);
+			await vi.waitFor(() => expect(phone.enabled).toBe(true));
+			expect(phone.startup).toBe('last');
+			phone.setEnabled(false);
+			await vi.waitFor(async () => expect((await get<{ lastEnabled?: boolean }>(names.storageKey))!.lastEnabled).toBeUndefined());
+			await phone.setStartup('on');
+			expect((await get<{ startup?: string }>(names.storageKey))!.startup).toBe('on');
+		});
+
+		it('keeps sync off at the start without a choice (as always)', async () => {
+			await set(names.storageKey, { device: { id: PHONE_ID, name: 'My iPhone' }, pairings: [storedPairing], lastEnabled: true });
+			const { phone } = await phoneOf(app);
+			await vi.waitFor(() => expect(phone.canChange).toBe(true));
+			expect(phone.enabled).toBe(false);
 		});
 
 		it('keeps the last-synced times under its key', async () => {

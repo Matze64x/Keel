@@ -96,3 +96,26 @@ test('"Copy log" hands the text over as a ClipboardItem (written in the tap, as 
 	expect(copied[0]).toMatch(/^Keel demo log, copied /);
 	expect(copied[0]).toContain(' info  test  Before copying\n');
 });
+
+test('the log can be read in Settings: newest first, only problems, a search, and cleared', async ({ page }) => {
+	await open(page);
+	const log = logOf(page);
+	await log.info('test', 'An ordinary line');
+	await page.evaluate(() => (window as never as { __keelLog: { warn(a: string, m: string): void } }).__keelLog.warn('test', 'Something went wrong'));
+	await page.getByRole('button', { name: 'Settings' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Settings' });
+	await dialog.getByText('Log', { exact: true }).click();
+	const lines = dialog.getByRole('list', { name: 'Log lines, newest first' });
+	await expect(lines.getByRole('listitem').first()).toContainText('Something went wrong');
+	await expect(lines).toContainText('An ordinary line');
+	await dialog.getByRole('radiogroup', { name: 'Lines' }).getByText('Problems').click();
+	await expect(lines).not.toContainText('An ordinary line');
+	await expect(lines).toContainText('Something went wrong');
+	await dialog.getByRole('radiogroup', { name: 'Lines' }).getByText('All').click();
+	await dialog.getByLabel('Search the log').fill('ordinary');
+	await expect(lines.getByRole('listitem')).toHaveCount(1);
+	await dialog.getByLabel('Search the log').fill('');
+	await dialog.getByRole('button', { name: 'Clear', exact: true }).click();
+	await dialog.getByRole('button', { name: 'Clear for good' }).click();
+	await expect(dialog.getByText('The log is empty.')).toBeVisible();
+});

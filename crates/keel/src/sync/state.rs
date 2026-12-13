@@ -152,6 +152,13 @@ pub struct SyncState {
     /// setting; added 2026-12-13)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub refuse_requests: bool,
+    /// Whether sync is on when the app starts: "on", "off" or "last" (as it was last); None: "off"
+    /// (as before 2026-12-13, when it was always off at a start)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup: Option<String>,
+    /// Sync was on when it was last switched, by the user or by Keel's desktop app (for `startup` "last")
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub last_enabled: bool,
     /// Fields a newer version wrote: kept as they are when this version saves (Keel's desktop app
     /// changes every app's file, whatever Keel version the app is on)
     #[serde(flatten)]
@@ -238,6 +245,8 @@ impl SyncState {
             removed: Vec::new(),
             blocked: Vec::new(),
             refuse_requests: false,
+            startup: None,
+            last_enabled: false,
             other: serde_json::Map::new(),
         }
     }
@@ -456,6 +465,18 @@ mod tests {
         assert_eq!(state.pcs[0].addresses.0.iter().map(|a| a.address.as_str()).collect::<Vec<_>>(), ["192.168.1.20:47680"]);
         assert!(state.pcs[1].addresses.0.is_empty());
         assert!(state.other.is_empty() && !serde_json::to_string(&state).unwrap().contains("lastAddress"));
+    }
+
+    #[test]
+    fn the_startup_choice_is_optional() {
+        let mut state = SyncState::create(&[1], &[2], 47680);
+        let text = serde_json::to_string(&state).unwrap();
+        assert!(!text.contains("startup") && !text.contains("lastEnabled"), "nothing until chosen");
+        state.startup = Some("last".into());
+        state.last_enabled = true;
+        let back = SyncState::parse(&serde_json::to_string(&state).unwrap(), 47680).unwrap();
+        assert_eq!((back.startup.as_deref(), back.last_enabled), (Some("last"), true));
+        assert!(back.other.is_empty());
     }
 
     #[test]

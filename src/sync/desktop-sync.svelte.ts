@@ -19,6 +19,8 @@
  *   to Keel:       { t: 'status', v: 1, enabled, updates, backupPath }   on connecting and after each change
  */
 import { log } from '../log';
+import type { AddressKind } from './addresses';
+import type { SyncStartup } from './phone-sync.svelte';
 import { backupPathProblem } from '../desktop/paths';
 import { errorMessage } from '../ui/errors';
 import { notices } from '../ui/notice-list.svelte';
@@ -37,6 +39,10 @@ export interface DesktopInfo {
 	readonly addresses?: readonly string[];
 	/** Requests to sync from devices that aren't paired are refused without asking (missing before 2026-12-13) */
 	readonly refuseRequests?: boolean;
+	/** Whether sync is on when the app starts (missing before 2026-12-13: always off) */
+	readonly startup?: SyncStartup;
+	/** Sync was on when it was last switched (for `startup` "last") */
+	readonly lastEnabled?: boolean;
 	/** The data set as mirrored in sync.json (Keel's desktop app may have renamed it); missing before 2026-12-11 */
 	readonly dataset?: Dataset | null;
 }
@@ -55,6 +61,35 @@ export interface PairedPc {
 	readonly pairedAt: number;
 	/** It refused this PC: not asked again until "Ask again" (missing before 2026-12-11) */
 	readonly refused?: boolean;
+	/** Where it can be reached (missing before 2026-12-13) */
+	readonly addresses?: readonly PcAddressInfo[];
+	/** An address it has that wasn't kept: all its addresses are pinned */
+	readonly waitingAddress?: string | null;
+	/** The address it's connected over now */
+	readonly connectedAddress?: string | null;
+}
+
+/** A paired PC's address, as the crate describes it */
+export interface PcAddressInfo {
+	/** "ip:port" */
+	readonly address: string;
+	readonly kind: AddressKind | null;
+	/** The priority it's tried with (lower first) */
+	readonly priority: number | null;
+	/** The user set the priority (else the kind's default) */
+	readonly customPriority: boolean;
+	readonly pinned: boolean;
+	/** Unix seconds, 0: never */
+	readonly lastUsed: number;
+}
+
+/** A device the user blocked: its requests are refused without asking */
+export interface BlockedDevice {
+	readonly id: string;
+	readonly name: string;
+	readonly kind: 'phone' | 'pc';
+	/** Unix seconds */
+	readonly blockedAt: number;
 }
 
 /**
@@ -135,6 +170,8 @@ export class DesktopSync<D extends object, S> {
 	readonly manager: SyncManager<D, S>;
 	info = $state.raw<DesktopInfo | null>(null);
 	phones = $state.raw<readonly PairedPhone[]>([]);
+	/** The devices the user blocked */
+	blocked = $state.raw<readonly BlockedDevice[]>([]);
 	pcs = $state.raw<readonly PairedPc[]>([]);
 	/** PCs on the network (paired ones too) */
 	found = $state.raw<readonly FoundPc[]>([]);
@@ -227,8 +264,14 @@ export class DesktopSync<D extends object, S> {
 			waiting = null;
 			// (Keel may have linked before this window listened: its welcome event is gone)
 			if (!this.keelLinked && (await invoke<boolean>('keel_local_linked').catch(() => false))) await this.#fromKeel('connected');
+			// on at the start, if the user chose so: unless Keel is linked (then its Connect switch decides)
+			const startup = this.info.startup ?? 'off';
+			if (!this.keelLinked && !this.info.enabled && (startup === 'on' || (startup === 'last' && this.info.lastEnabled))) {
+				log.info('sync', `Sync on at the start (${startup === 'on' ? 'always' : 'as last time'})`);
+				await this.setEnabled(true).catch(() => undefined);
+			}
 			void this.#mirrorDataset();
-			await Promise.all([this.refreshPhones(), this.refreshPcs()]);
+			await Promise.all([this.refreshPhones(), this.refreshPcs(), this.refreshBlocked().catch(() => undefined)]);
 		} catch (e) {
 			this.problem = e instanceof Error ? e.message : String(e);
 			log.error('sync', `Sync can’t start: ${this.problem}`);
@@ -350,6 +393,7 @@ export class DesktopSync<D extends object, S> {
 		if (shown.kind === 'phone') await invoke('sync_phone_answer', { conn: shown.conn, code: shown.code, answer });
 		else await invoke('sync_pc_answer', { code: shown.code, answer });
 		void (shown.kind === 'phone' ? this.refreshPhones() : this.refreshPcs());
+		if (answer === 'block') void this.refreshBlocked();
 	}
 
 	/** Asks a PC that refused this one again */
@@ -433,6 +477,39 @@ export class DesktopSync<D extends object, S> {
 		const { paired, found } = await invoke<{ paired: PairedPc[]; found: FoundPc[] }>('sync_pcs');
 		this.pcs = paired;
 		this.found = found;
+	}
+
+	/** The user's priority (null: the kind's default) and pin of a paired PC's address */
+	async setPcAddress(peerId: string, address: string, priority: number | null, pinned: boolean): Promise<void> {
+		if (priority !== null && !(Number.isInteger(priority) && priority >= 0 && priority <= 255)) throw new Error('The priority is a whole number from 0 to 255.');
+		await invoke('sync_pc_address_set', { peerId, address, priority, pinned });
+		await this.refreshPcs();
+	}
+
+	/** Removes a paired PC's address (it comes back if the PC tells it again: then it really has it) */
+	async removePcAddress(peerId: string, address: string): Promise<void> {
+		await invoke('sync_pc_address_remove', { peerId, address });
+		await this.refreshPcs();
+	}
+
+	async refreshBlocked(): Promise<void> {
+		this.blocked = await invoke<BlockedDevice[]>('sync_blocked');
+	}
+
+	async unblock(id: string): Promise<void> {
+		await invoke('sync_unblock', { id });
+		log.info('sync', `Unblocked ${this.blocked.find((b) => b.id === id)?.name ?? id}`);
+		await this.refreshBlocked();
+	}
+
+	/** Whether requests to sync from devices that aren't paired are refused without asking */
+	async setRefuseRequests(refuse: boolean): Promise<void> {
+		this.info = await invoke<DesktopInfo>('sync_set_refuse_requests', { refuse });
+	}
+
+	/** Whether sync is on when the app starts */
+	async setStartup(startup: SyncStartup): Promise<void> {
+		this.info = await invoke<DesktopInfo>('sync_set_startup', { startup });
 	}
 
 	#pairingEvent(event: PairingEvent): void {

@@ -89,6 +89,7 @@ macro_rules! __sync_commands {
                 $crate::sync::sync_blocked,
                 $crate::sync::sync_unblock,
                 $crate::sync::sync_set_refuse_requests,
+                $crate::sync::sync_set_startup,
                 $crate::sync::local::keel_local_send,
                 $crate::sync::local::keel_local_linked,
             ]

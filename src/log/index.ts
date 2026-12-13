@@ -232,23 +232,29 @@ export class Log {
 		}
 	}
 
+	/**
+	 * The entries, oldest first, with the desktop app's Rust side's merged in by time; `pc`: why
+	 * those can't be read (null: they're in, or there are none)
+	 */
+	async read(): Promise<{ entries: readonly LogEntry[]; pc: string | null }> {
+		const rust = await this.#rustEntries();
+		const own = this.#entries;
+		if (!Array.isArray(rust)) return { entries: [...own], pc: rust };
+		// merged by time (each list is in order already; on a tie this page's line first)
+		const merged: LogEntry[] = [];
+		let i = 0;
+		let j = 0;
+		while (i < own.length || j < rust.length) {
+			if (j >= rust.length || (i < own.length && own[i]!.time <= rust[j]!.time)) merged.push(own[i++]!);
+			else merged.push(rust[j++]!);
+		}
+		return { entries: merged, pc: null };
+	}
+
 	/** The whole log as plain text: a header (app, version, where it runs, time zone), then one line per entry */
 	async text(): Promise<string> {
 		const options = this.#options;
-		const rust = await this.#rustEntries();
-		const own = this.#entries;
-		let entries: readonly LogEntry[] = own;
-		if (Array.isArray(rust) && rust.length > 0) {
-			// merged by time (each list is in order already; on a tie this page's line first)
-			const merged: LogEntry[] = [];
-			let i = 0;
-			let j = 0;
-			while (i < own.length || j < rust.length) {
-				if (j >= rust.length || (i < own.length && own[i]!.time <= rust[j]!.time)) merged.push(own[i++]!);
-				else merged.push(rust[j++]!);
-			}
-			entries = merged;
-		}
+		const { entries, pc: rust } = await this.read();
 		const header = [
 			`${options?.appName ?? 'App'} log, copied ${formatTime(Date.now())}`,
 			`Version: ${options?.version ?? 'unknown'}`,
