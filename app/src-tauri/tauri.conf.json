@@ -1,5 +1,6 @@
 {
   "productName": "Keel",
+  "mainBinaryName": "keel",
   "version": "0.1.0",
   "identifier": "matze64x.keel",
   "build": {

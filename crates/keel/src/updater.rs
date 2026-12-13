@@ -165,11 +165,14 @@ pub fn mode<R: Runtime>(app: &AppHandle<R>) -> Mode {
     let exe = tauri::utils::platform::current_exe().ok();
     let home = app.path().home_dir().ok();
     let version = app.package_info().version.to_string();
+    // (the program's name: tauri.conf.json's mainBinaryName where the crate is named otherwise,
+    // e.g. Keel's desktop app, crate keel-app, program keel)
+    let binary = app.config().main_binary_name.clone().unwrap_or_else(|| app.package_info().crate_name.to_string());
     let copy = Installation {
         os: Os::CURRENT,
         arch: std::env::consts::ARCH,
         exe: exe.as_deref(),
-        binary: app.package_info().crate_name,
+        binary: &binary,
         version: &version,
         portable: app.try_state::<DataDir>().is_some_and(|dir| dir.portable),
         home: home.as_deref(),
