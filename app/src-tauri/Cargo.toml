@@ -19,14 +19,21 @@ path = "src/main.rs"
 tauri-build = { version = "2.7.6", features = [] }
 
 [dependencies]
-tauri = { version = "2.12.7", features = [] }
+tauri = { version = "2.12.7", features = ["tray-icon"] }
 # (also for its permissions in capabilities/: tauri-build finds them only in direct dependencies)
 tauri-plugin-dialog = "2"
+# (starts Keel, hidden, when the user logs in: "Start with the PC")
+tauri-plugin-autostart = "2"
 serde = { version = "1", features = ["derive"] }
 # (always the Keel in this repository)
 keel = { path = "../../crates/keel", features = ["manager", "updater"] }
 # (generate_context! needs it directly once tauri.conf.json has `plugins`)
 serde_json = "1"
+log = "0.4"
+
+# (to look for the tray's library first: without it Tauri's tray aborts Keel, `tray_possible`)
+[target.'cfg(target_os = "linux")'.dependencies]
+libloading = "0.7"
 
 [dev-dependencies]
 tempfile = "3"

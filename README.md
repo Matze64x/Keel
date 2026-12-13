@@ -819,6 +819,14 @@ copies aren't found); the apps' identifiers are in `keel::known::APPS`, Keel's o
   while it's closed, Keel's stand-in does, on the same connections (none is dropped: the
   conversation starts over). The app never serves its own ports then; with Keel's Connect off it
   shows why and waits (`paused`/`resume`); without Keel at all it can turn the setting off itself.
+- **In the background** (Settings; `keel-app.json` in Keel's data folder): "Keep running when the
+  window is closed" (a tray icon with Open and Quit; on Linux only where libayatana-appindicator3
+  is installed, else the setting says so), "Connect when Keel starts", and "Start with the PC"
+  (the system's autostart, `--background`). Keel started with `--background` never shows its
+  window and turns Connect on; starting it again without it shows the window. Keel also writes its
+  program's path into each app's keel-settings.json (`keelProgram`): an app Keel syncs for that
+  finds no Keel starts it so, once per run and never after it has linked (the user may have quit
+  it). Quit from the tray lets the window save first (the stand-ins' backups, the device list).
 - **Apps running on this PC** (app/src/links.svelte.ts, the crate's `sync::local`): Keel listens on
   127.0.0.1 and writes `keel-link.json` (port and token) into its data folder and that file's path
   into each app's keel-settings.json (`keelLink`); each running app links to it by itself (both

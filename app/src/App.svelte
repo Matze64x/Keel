@@ -9,6 +9,7 @@
 	import { AppSection } from 'keel/settings';
 	import { AppHeader, errorMessage, Modal, ThemeSetting } from 'keel/ui';
 	import { invoke } from '@tauri-apps/api/core';
+	import { listen } from '@tauri-apps/api/event';
 	import { untrack } from 'svelte';
 	import { cantRename, renameOne, type Context } from './actions';
 	import { knownApps, listApps, type InstalledApp, type KnownApp } from './apps';
@@ -16,6 +17,7 @@
 	import { buildGrid } from './model';
 	import { ipOf, KeelNet, type PeerSession } from './net.svelte';
 	import OtherPcs from './OtherPcs.svelte';
+	import Background from './Background.svelte';
 	import { PhoneHub } from './phones.svelte';
 	import { StandIns } from './stand-ins.svelte';
 	import { Links } from './links.svelte';
@@ -95,6 +97,22 @@
 
 	$effect(() => {
 		const stop = net.start();
+		// Connect when Keel starts, if the user chose so, or it started hidden (with the PC, or by an
+		// app Keel syncs for: else it would do nothing)
+		void stop.then(() => invoke<{ connect: boolean; startedInBackground: boolean }>('keel_background')).then(
+			(v) => (v.connect || v.startedInBackground) && untrack(() => void connect(true)),
+			() => undefined,
+		);
+		// Quit from the tray: what's due is saved first (a backup the stand-ins owe, then Keel's device
+		// list, with what stopping them changed)
+		const stopQuit = listen('keel-quit', () =>
+			untrack(
+				() =>
+					void Promise.allSettled([nets.sync(apps ?? [], false), hub.stopAll()])
+						.then(() => store.flush())
+						.then(() => invoke('keel_quit')),
+			),
+		);
 		const stopHub = hub.start();
 		const stopLinks = links.start();
 		const stopNets = nets.start();
@@ -103,6 +121,7 @@
 			void stopHub.then((f) => f());
 			void stopLinks.then((f) => f());
 			void stopNets.then((f) => f());
+			void stopQuit.then((f) => f());
 			void store.flush();
 		};
 	});
@@ -257,6 +276,7 @@
 	<Modal title="Settings" onclose={() => (settingsOpen = false)}>
 		<div class="settings">
 			<ThemeSetting bind:value={settings.theme} />
+			<Background />
 			<AppSection {updates} />
 		</div>
 	</Modal>

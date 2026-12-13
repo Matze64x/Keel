@@ -33,6 +33,10 @@ pub struct Config {
     pub portable_dir: &'static str,
 }
 
+/// What a desktop app is started with to run hidden, in the background (Keel's desktop app: at
+/// login, or started by an app Keel syncs for); a second instance started so leaves the first as it is
+pub const BACKGROUND_ARG: &str = "--background";
+
 /// A Tauri builder with Keel's parts: the single-instance plugin (registered first, as it must
 /// be), the dialog plugin, sync's state (feature `sync`), Keel's commands, and the setup (the data
 /// folder, the main window, and with feature `updater` the updater). The app adds its own plugins and state, and runs it with its
@@ -44,8 +48,14 @@ pub struct Config {
 pub fn builder(config: &'static crate::Config) -> Builder<Wry> {
     let builder = Builder::default()
         // a second instance would keep its own copy of the data; focus the running one instead
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // (one started hidden, e.g. by an app for Keel, leaves the running one as it is)
+            if args.iter().any(|a| a == BACKGROUND_ARG) {
+                return;
+            }
             if let Some(window) = main_label(app).and_then(|label| app.get_webview_window(&label)) {
+                // (shown too: Keel's desktop app may run hidden, in the background)
+                let _ = window.show();
                 let _ = window.unminimize();
                 let _ = window.set_focus();
             }
@@ -110,6 +120,10 @@ pub fn setup(app: &mut App<Wry>, config: &crate::Config) -> Result<(), Box<dyn s
     let mut window = WebviewWindowBuilder::from_config(app.handle(), &window_config)?;
     if let Some(dir) = webview_dir {
         window = window.data_directory(dir);
+    }
+    // (started hidden, in the background: never shown, not even for a moment)
+    if std::env::args().any(|a| a == BACKGROUND_ARG) {
+        window = window.visible(false);
     }
     window.build()?;
     // Tauri's updater (configured by tauri.conf.json's plugins.updater: without a sound one, updates

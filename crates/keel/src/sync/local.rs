@@ -27,6 +27,8 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 pub const LINK_FILE: &str = "keel-link.json";
 /// Where an app finds Keel's link file: this field of its `keel-settings.json` (a path)
 pub const LINK_SETTING: &str = "keelLink";
+/// Keel's program (a path), which an app Keel syncs for starts when Keel isn't running
+pub const PROGRAM_SETTING: &str = "keelProgram";
 /// How long a connection has to introduce itself (and to be welcomed)
 const HELLO_TIME: Duration = Duration::from_secs(5);
 /// How often an app tries to reach Keel while it isn't linked
@@ -194,6 +196,16 @@ fn link_file_of(dir: &Path) -> Option<PathBuf> {
     settings.get(LINK_SETTING).and_then(serde_json::Value::as_str).map(PathBuf::from)
 }
 
+/// Keel's program, if Keel syncs for this app (`keelSyncs`) and said where it is: an app that
+/// can't reach Keel starts it then (None: it doesn't sync for the app, or the program is gone)
+fn keel_to_start(dir: &Path) -> Option<PathBuf> {
+    let settings = crate::desktop::settings::read(dir).ok().flatten()?;
+    if settings.get("keelSyncs").and_then(serde_json::Value::as_bool) != Some(true) {
+        return None;
+    }
+    settings.get(PROGRAM_SETTING).and_then(serde_json::Value::as_str).map(PathBuf::from).filter(|p| p.is_file())
+}
+
 /// The app's side at the start: links to Keel whenever it runs, and passes its messages to the
 /// window. Never fails: without Keel, the app runs on by itself.
 pub fn setup<R: Runtime>(app: &AppHandle<R>, dir: &Path) {
@@ -204,18 +216,43 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>, dir: &Path) {
     let identifier = app.config().identifier.clone();
     let spawned = std::thread::Builder::new().name("keel-local".into()).spawn(move || {
         let mut last_failure = String::new();
+        // (Keel is started once at most, and only if it never linked: the user may quit it)
+        let mut started_keel = false;
+        let mut ever_linked = false;
         loop {
-            if let Some(file) = link_file_of(&dir) {
-                match connect_to_keel(&file, &identifier) {
+            let linked_now = match link_file_of(&dir) {
+                Some(file) => match connect_to_keel(&file, &identifier) {
                     Ok((writer, reader)) => {
                         last_failure.clear();
+                        ever_linked = true;
                         linked(&app, &current, writer, reader);
+                        true
                     }
-                    Err(e) if e != last_failure => {
-                        log::info!("Keel's link: {e}");
-                        last_failure = e;
+                    Err(e) => {
+                        if e != last_failure {
+                            log::info!("Keel's link: {e}");
+                            last_failure = e;
+                        }
+                        false
                     }
-                    Err(_) => {}
+                },
+                None => false,
+            };
+            // (Keel syncs for this app but isn't running: it's started, hidden; its single instance
+            // keeps a second one from running)
+            if !linked_now
+                && !started_keel
+                && !ever_linked
+                && let Some(program) = keel_to_start(&dir)
+            {
+                started_keel = true;
+                match std::process::Command::new(&program).arg(crate::desktop::BACKGROUND_ARG).spawn() {
+                    Ok(mut child) => {
+                        log::info!("Keel's link: started Keel ({})", program.display());
+                        // (reaped when it ends, also before this app does)
+                        std::thread::spawn(move || child.wait());
+                    }
+                    Err(e) => log::warn!("Keel's link: can't start Keel ({}): {e}", program.display()),
                 }
             }
             std::thread::sleep(RETRY);
@@ -509,6 +546,20 @@ mod tests {
         assert!(file.exists());
         drop(server);
         assert!(!file.exists());
+    }
+
+    #[test]
+    fn an_app_starts_keel_only_if_keel_syncs_for_it_and_its_program_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("keel");
+        std::fs::write(&program, b"").unwrap();
+        let settings = |pairs: serde_json::Value| crate::desktop::settings::write(dir.path(), pairs.as_object().unwrap()).unwrap();
+        settings(serde_json::json!({ PROGRAM_SETTING: program }));
+        assert_eq!(keel_to_start(dir.path()), None, "Keel doesn't sync for it");
+        settings(serde_json::json!({ PROGRAM_SETTING: program, "keelSyncs": true }));
+        assert_eq!(keel_to_start(dir.path()), Some(program.clone()));
+        settings(serde_json::json!({ PROGRAM_SETTING: dir.path().join("gone"), "keelSyncs": true }));
+        assert_eq!(keel_to_start(dir.path()), None, "uninstalled");
     }
 
     #[test]

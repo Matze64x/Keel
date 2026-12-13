@@ -144,10 +144,18 @@ fn keel_apps(app: AppHandle, serving: State<'_, Serving>) -> Result<Vec<AppView>
     // (else linking to running apps waits for the next look: keel_link_open says why)
     if let Ok(link) = link_server(&app) {
         let link = serde_json::Value::from(link.to_string_lossy().into_owned());
+        // (and Keel's program: an app Keel syncs for starts it when it isn't running)
+        let program = keel_program().map(|p| serde_json::Value::from(p.to_string_lossy().into_owned()));
         for installed in manager::installed(&root) {
             let change = |s: &mut serde_json::Map<String, serde_json::Value>| {
-                let changed = s.get(keel::sync::local::LINK_SETTING) != Some(&link);
+                let mut changed = s.get(keel::sync::local::LINK_SETTING) != Some(&link);
                 s.insert(keel::sync::local::LINK_SETTING.into(), link.clone());
+                if let Some(program) = &program
+                    && s.get(keel::sync::local::PROGRAM_SETTING) != Some(program)
+                {
+                    s.insert(keel::sync::local::PROGRAM_SETTING.into(), program.clone());
+                    changed = true;
+                }
                 changed
             };
             let servers = serving.0.lock().unwrap();
@@ -159,6 +167,14 @@ fn keel_apps(app: AppHandle, serving: State<'_, Serving>) -> Result<Vec<AppView>
     }
     let served: Vec<String> = serving.0.lock().unwrap().iter().filter(|(_, s)| s.serving()).map(|(id, _)| id.clone()).collect();
     Ok(manager::installed(&root).into_iter().map(|a| { let served = served.iter().any(|id| id == a.app.identifier); view(a, served) }).collect())
+}
+
+/// Keel's program. On Linux, a program replaced while it runs (a package upgrade) is
+/// "<path> (deleted)": the new one is at the path.
+fn keel_program() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let text = exe.to_string_lossy();
+    Some(text.strip_suffix(" (deleted)").map(std::path::PathBuf::from).unwrap_or(exe.clone()))
 }
 
 /// Every app Keel knows (installed here or not), in Keel's order
@@ -737,13 +753,229 @@ fn keel_link_send(links: State<'_, Links>, identifier: String, text: String) -> 
 #[tauri::command(async)]
 fn keel_link_close(_identifier: String) {}
 
+// ------------------------------------------------------------------------------------- in the background
+
+/// Keel's own choices, in `keel-app.json` in its data folder
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase")]
+struct Prefs {
+    /// Closing the window keeps Keel running (in the tray), so it syncs for the apps
+    #[serde(default)]
+    background: bool,
+    /// Connect is turned on when Keel starts (else it's off at every start)
+    #[serde(default)]
+    connect: bool,
+}
+
+const PREFS_FILE: &str = "keel-app.json";
+
+/// One change of the choices at a time (each reads the file, changes one choice, writes it)
+static PREFS_CHANGE: Mutex<()> = Mutex::new(());
+
+fn prefs_path(app: &AppHandle) -> Option<std::path::PathBuf> {
+    app.try_state::<keel::desktop::DataDir>().map(|d| d.path.join(PREFS_FILE))
+}
+
+fn read_prefs(app: &AppHandle) -> Prefs {
+    prefs_path(app).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+fn change_prefs(app: &AppHandle, change: impl FnOnce(&mut Prefs)) -> Result<(), String> {
+    let _changing = PREFS_CHANGE.lock().unwrap();
+    let path = prefs_path(app).ok_or("Keel has no data folder.")?;
+    let mut prefs = read_prefs(app);
+    change(&mut prefs);
+    let text = serde_json::to_string_pretty(&prefs).map_err(|e| e.to_string())?;
+    keel::desktop::write_atomic(&path, text.as_bytes()).map_err(|e| format!("Can't save {}: {e}", path.display()))
+}
+
+/// Started hidden, in the background (at login, or by an app Keel syncs for)
+fn started_in_background() -> bool {
+    std::env::args().any(|a| a == keel::desktop::BACKGROUND_ARG)
+}
+
+/// The tray icon, while Keel runs in the background
+#[derive(Default)]
+struct Tray {
+    icon: Mutex<Option<tauri::tray::TrayIcon>>,
+    /// Held while one is built (not `icon`: building waits for the main thread, which may want `icon`)
+    building: Mutex<()>,
+}
+
+fn has_tray(app: &AppHandle) -> bool {
+    app.state::<Tray>().icon.lock().unwrap().is_some()
+}
+
+fn show_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// Whether the desktop can show a tray icon. On Linux, Tauri's tray loads libappindicator and
+/// aborts Keel without it (not an error it returns), so the library is looked for first.
+fn tray_possible() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        // (the libraries Tauri's tray loads, libappindicator-sys)
+        // SAFETY: loading these libraries runs no code of ours; the tray loads the same ones
+        let found = ["libayatana-appindicator3.so.1", "libappindicator3.so.1"].into_iter().any(|name| unsafe { libloading::Library::new(name) }.is_ok());
+        if !found {
+            return Err("Keel can't show a tray icon here: install libayatana-appindicator3 (the package's name varies by distribution).".into());
+        }
+    }
+    Ok(())
+}
+
+/// Shows the tray icon (Open Keel, Quit), once; an error where the desktop has no tray
+fn ensure_tray(app: &AppHandle) -> Result<(), String> {
+    let tray = app.state::<Tray>();
+    let _building = tray.building.lock().unwrap();
+    if has_tray(app) {
+        return Ok(());
+    }
+    tray_possible()?;
+    let open = tauri::menu::MenuItem::with_id(app, "open", "Open Keel", true, None::<&str>).map_err(|e| e.to_string())?;
+    let quit = tauri::menu::MenuItem::with_id(app, "quit", "Quit Keel", true, None::<&str>).map_err(|e| e.to_string())?;
+    let menu = tauri::menu::Menu::with_items(app, &[&open, &quit]).map_err(|e| e.to_string())?;
+    let mut builder = tauri::tray::TrayIconBuilder::with_id("keel").tooltip("Keel").menu(&menu).show_menu_on_left_click(false);
+    if let Some(icon) = app.default_window_icon().cloned() {
+        builder = builder.icon(icon);
+    }
+    let icon = builder
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "open" => show_window(app),
+            "quit" => quit_keel(app),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let tauri::tray::TrayIconEvent::Click { button: tauri::tray::MouseButton::Left, button_state: tauri::tray::MouseButtonState::Up, .. } = event {
+                show_window(tray.app_handle());
+            }
+        })
+        .build(app)
+        .map_err(|e| format!("This desktop has no tray: {e}"))?;
+    *tray.icon.lock().unwrap() = Some(icon);
+    Ok(())
+}
+
+/// How long Keel's window may take to save before Keel quits anyway
+const QUIT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Quit (from the tray): Keel's window saves what's due first (`keel-quit`, then `keel_quit`)
+fn quit_keel(app: &AppHandle) {
+    if app.emit("keel-quit", ()).is_err() {
+        app.exit(0);
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(QUIT_WAIT);
+        app.exit(0);
+    });
+}
+
+/// Keel's window saved what was due: Keel quits
+#[tauri::command]
+fn keel_quit(app: AppHandle) {
+    app.exit(0);
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackgroundView {
+    background: bool,
+    connect: bool,
+    /// Keel starts (hidden) when the user logs in
+    autostart: bool,
+    /// This start was hidden, in the background (Connect is turned on then)
+    started_in_background: bool,
+}
+
+#[tauri::command(async)]
+fn keel_background(app: AppHandle) -> BackgroundView {
+    use tauri_plugin_autostart::ManagerExt;
+    let prefs = read_prefs(&app);
+    BackgroundView { background: prefs.background, connect: prefs.connect, autostart: app.autolaunch().is_enabled().unwrap_or(false), started_in_background: started_in_background() }
+}
+
+/// "Keep running in the background": closing the window hides it (Keel stays in the tray)
+#[tauri::command(async)]
+fn keel_set_background(app: AppHandle, on: bool) -> Result<BackgroundView, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    if on {
+        ensure_tray(&app)?;
+    } else {
+        // (starting hidden at login without a way back: off too)
+        let _ = app.autolaunch().disable();
+        let tray = app.state::<Tray>();
+        let _building = tray.building.lock().unwrap();
+        if tray.icon.lock().unwrap().take().is_some() {
+            let _ = app.remove_tray_by_id("keel");
+        }
+    }
+    change_prefs(&app, |p| p.background = on)?;
+    Ok(keel_background(app))
+}
+
+/// "Connect when Keel starts"
+#[tauri::command(async)]
+fn keel_set_connect_at_start(app: AppHandle, on: bool) -> Result<BackgroundView, String> {
+    change_prefs(&app, |p| p.connect = on)?;
+    Ok(keel_background(app))
+}
+
+/// "Start with the PC": Keel starts hidden, in the background, when the user logs in
+#[tauri::command(async)]
+fn keel_set_autostart(app: AppHandle, on: bool) -> Result<BackgroundView, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    if on {
+        // (started at login, it runs in the background and connects: else it would do nothing)
+        // (the tray first: without one, there'd be no way to the window)
+        ensure_tray(&app)?;
+        app.autolaunch().enable().map_err(|e| format!("Can't start Keel with the PC: {e}"))?;
+        keel_set_background(app.clone(), true)?;
+        keel_set_connect_at_start(app.clone(), true)?;
+    } else {
+        app.autolaunch().disable().map_err(|e| e.to_string())?;
+    }
+    Ok(keel_background(app))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     keel::desktop::builder(&KEEL)
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![keel::desktop::BACKGROUND_ARG])))
+        .manage(Tray::default())
+        .setup(|app| {
+            keel::desktop::setup(app, &KEEL)?;
+            let handle = app.handle().clone();
+            // (started at login, or by an app Keel syncs for: hidden, in the background, its window
+            // never shown, keel::desktop::setup; relaunching Keel shows it, also where the tray can't)
+            let hidden = started_in_background();
+            if (hidden || read_prefs(&handle).background)
+                && let Err(e) = ensure_tray(&handle)
+            {
+                log::warn!("{e}");
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // (in the background: the window hides, Keel goes on syncing for the apps)
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && read_prefs(window.app_handle()).background
+                && has_tray(window.app_handle())
+            {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
         .manage(Serving::default())
         .manage(Links::default())
         .manage(Nets::default())
-        .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_set_settings, keel_forget, keel_rename, keel_rename_dataset, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close, keel_module_read, keel_workspace_open, keel_workspace_read, keel_workspace_commit, keel_pc_send, keel_pc_close, keel_link_open, keel_link_send, keel_link_close, keel_net_start, keel_net_stop, keel_net_call, keel_nets, keel_set_keel_syncs])
+        .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_set_settings, keel_forget, keel_rename, keel_rename_dataset, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close, keel_module_read, keel_workspace_open, keel_workspace_read, keel_workspace_commit, keel_pc_send, keel_pc_close, keel_link_open, keel_link_send, keel_link_close, keel_net_start, keel_net_stop, keel_net_call, keel_nets, keel_set_keel_syncs, keel_background, keel_set_background, keel_set_autostart, keel_set_connect_at_start, keel_quit])
         .run(tauri::generate_context!())
         .expect("error while running Keel");
 }

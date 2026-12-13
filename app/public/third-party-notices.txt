@@ -53,6 +53,7 @@ In the desktop app (Rust):
   atk 0.18.2: MIT (https://github.com/gtk-rs/gtk3-rs)
   atk-sys 0.18.2: MIT (https://github.com/gtk-rs/gtk3-rs)
   atomic-waker 1.1.2: MIT (https://github.com/smol-rs/atomic-waker)
+  auto-launch 0.6.1: MIT (https://github.com/zzzgydi/auto-launch)
   aws-lc-rs 1.19.0: ISC AND (Apache-2.0 OR ISC) (https://github.com/aws/aws-lc-rs)
   aws-lc-sys 0.47.0: ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) (https://github.com/aws/aws-lc-rs)
   base16ct 1.0.0: MIT (https://github.com/RustCrypto/formats)
@@ -115,6 +116,7 @@ In the desktop app (Rust):
   digest 0.10.7: MIT (https://github.com/RustCrypto/traits)
   digest 0.11.3: MIT (https://github.com/RustCrypto/traits)
   dimpl 0.9.0: MIT (https://github.com/algesten/dimpl)
+  dirs 6.0.0: MIT (https://github.com/soc/dirs-rs)
   dirs 7.0.0: MIT (https://codeberg.org/dirs/dirs-rs)
   dirs-sys 0.5.0: MIT (https://github.com/dirs-dev/dirs-sys-rs)
   displaydoc 0.2.7: MIT (https://github.com/yaahc/displaydoc)
@@ -364,6 +366,7 @@ In the desktop app (Rust):
   synstructure 0.14.0: MIT (https://github.com/mystor/synstructure)
   tao 0.37.3: Apache-2.0 (https://github.com/tauri-apps/tao)
   tauri 2.12.7: MIT (https://github.com/tauri-apps/tauri)
+  tauri-plugin-autostart 2.7.0: MIT (https://github.com/tauri-apps/plugins-workspace)
   tauri-plugin-dialog 2.8.4: MIT (https://github.com/tauri-apps/plugins-workspace)
   tauri-plugin-fs 2.7.1: MIT (https://github.com/tauri-apps/plugins-workspace)
   tauri-plugin-log 2.10.2: MIT (https://github.com/tauri-apps/plugins-workspace)
@@ -428,15 +431,13 @@ In the desktop app (Rust):
   windows-link 0.101.0: MIT (https://github.com/microsoft/windows-rs)
   windows-link 0.2.1: MIT (https://github.com/microsoft/windows-rs)
   windows-numerics 0.3.1: MIT (https://github.com/microsoft/windows-rs)
+  windows-registry 0.6.1: MIT (https://github.com/microsoft/windows-rs)
   windows-result 0.4.1: MIT (https://github.com/microsoft/windows-rs)
   windows-strings 0.5.1: MIT (https://github.com/microsoft/windows-rs)
   windows-sys 0.101.0: MIT (https://github.com/microsoft/windows-rs)
-  windows-sys 0.52.0: MIT (https://github.com/microsoft/windows-rs)
   windows-sys 0.61.2: MIT (https://github.com/microsoft/windows-rs)
-  windows-targets 0.52.6: MIT (https://github.com/microsoft/windows-rs)
   windows-threading 0.2.1: MIT (https://github.com/microsoft/windows-rs)
   windows-version 0.1.7: MIT (https://github.com/microsoft/windows-rs)
-  windows_x86_64_msvc 0.52.6: MIT (https://github.com/microsoft/windows-rs)
   winnow 0.5.40: MIT (https://github.com/winnow-rs/winnow)
   winnow 1.0.5: MIT (https://github.com/winnow-rs/winnow)
   wnaf 0.14.1: MIT (https://github.com/RustCrypto/elliptic-curves)
@@ -473,7 +474,7 @@ Parts that ship no license file of their own; their license is the standard text
 License and notice texts:
 
 ------------------------------------------------------------------------------
-For: @tauri-apps/api 2.12.5, tauri 2.12.7, tauri-plugin-dialog 2.8.4, tauri-plugin-fs 2.7.1, tauri-plugin-log 2.10.2, tauri-plugin-updater 2.14.1, tauri-runtime 2.12.4, tauri-runtime-wry 2.12.5, tauri-utils 2.10.4
+For: @tauri-apps/api 2.12.5, tauri 2.12.7, tauri-plugin-autostart 2.7.0, tauri-plugin-dialog 2.8.4, tauri-plugin-fs 2.7.1, tauri-plugin-log 2.10.2, tauri-plugin-updater 2.14.1, tauri-runtime 2.12.4, tauri-runtime-wry 2.12.5, tauri-utils 2.10.4
 
 MIT License
 
@@ -498,7 +499,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------------
-For: @tauri-apps/plugin-dialog 2.8.4, tauri-plugin-dialog 2.8.4, tauri-plugin-fs 2.7.1, tauri-plugin-log 2.10.2, tauri-plugin-single-instance 2.5.5, tauri-plugin-updater 2.14.1
+For: @tauri-apps/plugin-dialog 2.8.4, tauri-plugin-autostart 2.7.0, tauri-plugin-dialog 2.8.4, tauri-plugin-fs 2.7.1, tauri-plugin-log 2.10.2, tauri-plugin-single-instance 2.5.5, tauri-plugin-updater 2.14.1
 
 SPDXVersion: SPDX-2.1
 DataLicense: CC0-1.0
@@ -892,6 +893,31 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+------------------------------------------------------------------------------
+For: auto-launch 0.6.1
+
+MIT License
+
+Copyright (c) 2022 zzzgydi
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ------------------------------------------------------------------------------
 For: aws-lc-rs 1.19.0
@@ -3668,7 +3694,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------
-For: dirs 7.0.0, dirs-sys 0.5.0
+For: dirs 6.0.0, dirs 7.0.0, dirs-sys 0.5.0
 
 Copyright (c) 2018-2019 dirs-rs contributors
 
@@ -10554,7 +10580,7 @@ PackageDownloadLocation: git+ssh://github.com/tauri-apps/window-vibrancy.git
 Creator: Person: Daniel Thompson-Yvetot
 
 ------------------------------------------------------------------------------
-For: windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-link 0.101.0, windows-link 0.2.1, windows-numerics 0.3.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.101.0, windows-sys 0.52.0, windows-sys 0.61.2, windows-targets 0.52.6, windows-threading 0.2.1, windows-version 0.1.7, windows_x86_64_msvc 0.52.6
+For: windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-link 0.101.0, windows-link 0.2.1, windows-numerics 0.3.1, windows-registry 0.6.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.101.0, windows-sys 0.61.2, windows-threading 0.2.1, windows-version 0.1.7
 
 MIT License
 
