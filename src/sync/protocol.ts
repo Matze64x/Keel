@@ -169,6 +169,8 @@ export class PeerSession<D extends object, S> {
 	#sent: D | null = null;
 	/** Client: the hash of the base named in the current round (null: none) */
 	#sentBase: string | null = null;
+	/** Client: the id of the stored data set when the current round's state was sent (null: none) */
+	#sentDataset: string | null = null;
 	/** This side's data set, as last read or agreed (null: the store has none, no check) */
 	#mine: Dataset | null = null;
 	/** The other side's data set, as its `hello` named it (null: an older version, no check) */
@@ -246,8 +248,24 @@ export class PeerSession<D extends object, S> {
 	localChanged(): void {
 		if (this.#failed || this.#closed || !this.#peer) return;
 		if (this.#options.merger) this.#options.send({ type: 'changed' });
-		// (unrelated data sets: no rounds until the user decides)
-		else if (!this.#unrelated) this.#queue = this.#queue.then(() => this.#startRound()).catch((e: unknown) => this.#fail(e instanceof Error ? e : new Error(String(e))));
+		// (unrelated data sets: no rounds until the user decides, or the data here was cleared: then
+		// they're related, the merger takes the other side's)
+		else if (!this.#unrelated || this.#options.store.isEmpty) {
+			this.#queue = this.#queue
+				.then(async () => {
+					if (this.#unrelated && !(await this.#emptyHere())) return;
+					this.#unrelated = false;
+					await this.#startRound();
+				})
+				.catch((e: unknown) => this.#fail(e instanceof Error ? e : new Error(String(e))));
+		}
+	}
+
+	/** Whether this side's data is empty now (e.g. just cleared) */
+	async #emptyHere(): Promise<boolean> {
+		const { store } = this.#options;
+		const working = await store.transact(this.#peer!.id, (working, base) => ({ working, base, value: working }));
+		return store.isEmpty?.(working) ?? false;
 	}
 
 	#fail(error: Error): void {
@@ -311,9 +329,10 @@ export class PeerSession<D extends object, S> {
 	async #sendState(full: boolean): Promise<void> {
 		const peer = this.#peer!;
 		const dataset = await this.#readDataset();
-		const { working, base } = await this.#options.store.transact(peer.id, (working, base) => ({ working, base, value: { working, base } }));
+		const { working, base, stored } = await this.#options.store.transact(peer.id, (working, base, stored) => ({ working, base, value: { working, base, stored } }));
 		this.#sent = working;
 		this.#sentBase = base?.hash ?? null;
+		this.#sentDataset = stored?.id ?? null;
 		const unchanged = !full && base !== null && (base.data === working || base.hash === this.#data.hashOf(working));
 		this.#options.send({
 			type: 'state',
@@ -355,6 +374,9 @@ export class PeerSession<D extends object, S> {
 			// the base changed meanwhile (the data here was cleared, or the device unpaired): the result
 			// no longer fits; merged with the working copy it would delete what's gone here everywhere
 			if ((stored?.hash ?? null) !== this.#sentBase) return { working, base: stored, value: 'outdated' };
+			// the data here was cleared meanwhile (it forgets the data set; another round may have made a
+			// new one): also when the round named no base, where the check above can't tell
+			if (this.#sentDataset !== null && (storedDataset?.id ?? null) !== this.#sentDataset) return { working, base: stored, value: 'outdated' };
 			// edits made here since the state was sent are merged on top of the result
 			const merged = working === sent ? null : format.merge(sent, working, result);
 			const next = merged ? merged.data : result;

@@ -1,7 +1,7 @@
 <!--
 	Settings → Data, the same in every app: the data set's name (shown when another device's data
 	set isn't related to this one), Import, Export and Clear data… (asked first; not while
-	syncing, which would bring the data back), and in the desktop app the backup file and where the
+	the app syncs by its own switch, which would bring the data back), and in the desktop app the backup file and where the
 	app keeps its data. Undoing an import is UndoImportNotice's
 	banner, not a button here.
 
@@ -22,6 +22,7 @@
 		busy,
 		loadFailed,
 		syncing,
+		refills = false,
 		clears,
 		shortcuts,
 		onimport,
@@ -32,6 +33,9 @@
 		busy: boolean;
 		loadFailed: boolean;
 		syncing: boolean;
+		/** Syncing on that the user can't turn off here (Keel's desktop app syncs for the app): Clear
+		 * is allowed, and the other devices' data comes back */
+		refills?: boolean;
 		clears: string;
 		shortcuts: boolean;
 		onimport: () => void;
@@ -114,7 +118,7 @@
 {#if confirmingClear}
 	<Modal title="Clear data?" compact onclose={() => (confirmingClear = false)}>
 		<p class="ask">
-			Deletes {clears} on this device. Other devices keep theirs{workspace.isDesktop && workspace.backupPath ? ', and so does the backup file' : ''}. Export first to keep a copy.
+			Deletes {clears} on this device. Other devices keep theirs{workspace.isDesktop && workspace.backupPath ? ', and so does the backup file' : ''}.{refills ? ' Syncing then brings theirs here.' : ''} Export first to keep a copy.
 		</p>
 		<div class="buttons">
 			<button type="button" onclick={() => (confirmingClear = false)}>Cancel</button>

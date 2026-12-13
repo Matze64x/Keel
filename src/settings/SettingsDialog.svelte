@@ -102,7 +102,7 @@
 		</SettingsSection>
 		{@render children?.()}
 		<SettingsSection title="Sync" bare><Devices {sync} {formatDate} /></SettingsSection>
-		<DataSection {workspace} {busy} {loadFailed} syncing={sync.enabled} {clears} {shortcuts} {onimport} {onexport} {onclear} />
+		<DataSection {workspace} {busy} {loadFailed} syncing={sync.enabled && !('viaKeel' in sync && sync.viaKeel)} refills={'viaKeel' in sync && sync.viaKeel} {clears} {shortcuts} {onimport} {onexport} {onclear} />
 		<SettingsSection title="App">
 			<AppSection {updates} />
 		</SettingsSection>

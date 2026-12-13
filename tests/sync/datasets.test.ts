@@ -64,6 +64,14 @@ class Device implements SyncStore<ItemsData> {
 		for (const s of this.sessions) s.localChanged();
 	}
 
+	/** As the workspace's Clear data: no data, no bases, no data set (a new start); the sessions run on */
+	clear() {
+		this.working = EMPTY;
+		this.bases.clear();
+		this.dataset = null;
+		for (const s of this.sessions) s.localChanged();
+	}
+
 	texts() {
 		return this.working.items.map((i) => i.text).sort();
 	}
@@ -173,6 +181,47 @@ describe('the data set check', () => {
 		phone.edit((d) => addItem(d, 'more', 'more'));
 		await link.run();
 		expect(link.sent.length).toBe(sent);
+	});
+
+	it('unrelated, then the data is cleared on either side while connected: it takes the other side’s', async () => {
+		for (const side of ['merger', 'client'] as const) {
+			const pc = new Device('pc', 'pc', data('mine'), { id: 'a', name: 'Personal', renamedAt: 0 });
+			const phone = new Device('phone', 'phone', data('hers'), { id: 'b', name: 'Hers', renamedAt: 0 });
+			const link = new Link(pc, phone);
+			await link.run();
+			expect(link.unrelated).toHaveLength(2);
+			(side === 'merger' ? pc : phone).clear();
+			await link.run();
+			const kept = side === 'merger' ? ['hers'] : ['mine'];
+			expect(pc.texts(), side).toEqual(kept);
+			expect(phone.texts(), side).toEqual(kept);
+			expect(phone.dataset, side).toEqual(pc.dataset);
+			expect(link.errors, side).toEqual([]);
+		}
+	});
+
+	it('the client’s data is cleared while a round without a base is under way: nothing is deleted elsewhere', async () => {
+		const set = { id: 'a', name: 'Personal', renamedAt: 0 };
+		const pc = new Device('pc', 'pc', data('both', 'pc only'), { ...set });
+		const phone = new Device('phone', 'phone', data('both', 'phone only'), { ...set });
+		const link = new Link(pc, phone);
+		// (deliver until the merger's result for the phone's first round, never synced: no base)
+		const resultNext = () => link.toClient[0]?.type === 'result';
+		await settle();
+		for (let guard = 0; !resultNext(); guard++) {
+			if (guard > 100) throw new Error('no result');
+			const m = link.toMerger.shift();
+			if (m) link.merger.receive(m);
+			const c = resultNext() ? undefined : link.toClient.shift();
+			if (c) link.client.receive(c);
+			await settle();
+		}
+		phone.clear();
+		await settle();
+		await link.run();
+		expect(pc.texts()).toEqual(['both', 'pc only', 'phone only']);
+		expect(phone.texts()).toEqual(['both', 'pc only', 'phone only']);
+		expect(link.errors).toEqual([]);
 	});
 
 	it('combined on the phone (the client): merged, and both keep the PC’s data set', async () => {

@@ -634,6 +634,16 @@ test('Keel syncs for the app: its commands go to Keel, it takes over the connect
 	await expect(syncSwitch(page)).toBeChecked();
 	await expect(syncSwitch(page)).toBeDisabled();
 	await expect(page.getByText('Sync on through Keel')).toBeVisible();
+	// the data can be cleared (sync can't be turned off here): syncing brings the other devices' back
+	await page.getByRole('button', { name: 'Settings' }).click();
+	const settings = page.getByRole('dialog', { name: 'Settings' });
+	await settings.getByRole('button', { name: 'Data', exact: true }).click();
+	const data = settings.getByRole('region', { name: 'Data' });
+	await expect(data).not.toContainText('turn off sync first');
+	await data.getByRole('button', { name: 'Clear data…' }).click();
+	await expect(page.getByRole('dialog', { name: 'Clear data?' })).toContainText('Other devices keep theirs. Syncing then brings theirs here.');
+	await page.getByRole('dialog', { name: 'Clear data?' }).getByRole('button', { name: 'Cancel' }).click();
+	await settings.getByRole('button', { name: 'Done' }).click();
 	// Keel quits: the app says so, and offers to sync by itself again
 	await emit(page, 'keel-local', { event: 'closed' });
 	await expect(page.getByText('Waiting for Keel')).toBeVisible();

@@ -424,8 +424,9 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	/**
 	 * Deletes the data on this device, with no undo (what the format's `cleared` keeps stays, if the
 	 * data could be read). Every device's base is forgotten too, so the next sync brings their data
-	 * back here instead of deleting it there. Only while sync is off: a running connection still has
-	 * its base. The backup file keeps the last data.
+	 * back here instead of deleting it there. Also while syncing (Keel's desktop app may sync for the
+	 * app: its switch isn't the app's): a round under way names the old base, and its result is
+	 * dropped (`PeerSession`). The backup file keeps the last data.
 	 */
 	clear(): Promise<void> {
 		return this.#serial(async () => {
