@@ -71,6 +71,8 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup update stable && rustup default stable
       - run: cargo test --features updater --locked
+      # (the link between the apps and Keel: Windows sockets differ, e.g. cloned handles' timeouts)
+      - run: cargo test --features sync --locked --lib sync::local
       - run: cargo clippy --all-features --all-targets --locked -- -D warnings
 
   app:

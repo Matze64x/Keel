@@ -170,8 +170,10 @@ fn connect_to_keel(link_file: &Path, identifier: &str) -> Result<(TcpStream, Buf
     let file: LinkFile = serde_json::from_str(&text).map_err(|e| format!("{} is damaged: {e}", link_file.display()))?;
     let mut stream = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, file.port)), Duration::from_secs(1)).map_err(|e| format!("Keel doesn't answer: {e}"))?;
     let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
-    let _ = stream.set_read_timeout(Some(HELLO_TIME));
+    // (the timeouts are set on the handle they're for: on Windows a cloned handle copies them at the
+    // clone, and later changes to one don't reach the other)
     let mut reader = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
+    let _ = reader.get_ref().set_read_timeout(Some(HELLO_TIME));
     let nonce = new_token();
     write_line(&mut stream, &serde_json::json!({ "t": "hello", "identifier": identifier, "nonce": nonce }).to_string()).map_err(|e| e.to_string())?;
     // (Keel proves it knows the token: else it isn't Keel, e.g. another program on an old file's port)
@@ -186,7 +188,8 @@ fn connect_to_keel(link_file: &Path, identifier: &str) -> Result<(TcpStream, Buf
     if read_intro(&mut reader).is_none_or(|w| w["t"] != "welcome") {
         return Err("Keel didn't welcome this app.".into());
     }
-    let _ = stream.set_read_timeout(None);
+    // (cleared on the reader's handle: on Windows, a 5 s timeout left there closed every quiet link)
+    reader.get_ref().set_read_timeout(None).map_err(|e| e.to_string())?;
     Ok((stream, reader))
 }
 
@@ -268,11 +271,17 @@ fn linked<R: Runtime>(app: &AppHandle<R>, current: &Mutex<Option<TcpStream>>, wr
     *current.lock().unwrap() = Some(writer);
     log::info!("linked to Keel's desktop app");
     let _ = app.emit("keel-local", LocalEvent { event: "connected", text: None });
-    while let Ok(Some(line)) = read_line(&mut reader) {
-        let _ = app.emit("keel-local", LocalEvent { event: "message", text: Some(line) });
-    }
+    let ended = loop {
+        match read_line(&mut reader) {
+            Ok(Some(line)) => {
+                let _ = app.emit("keel-local", LocalEvent { event: "message", text: Some(line) });
+            }
+            Ok(None) => break "Keel's desktop app closed the link".to_string(),
+            Err(e) => break format!("Keel's link ended: {e}"),
+        }
+    };
     *current.lock().unwrap() = None;
-    log::info!("Keel's desktop app closed the link");
+    log::info!("{ended}");
     let _ = app.emit("keel-local", LocalEvent { event: "closed", text: None });
 }
 
@@ -399,11 +408,12 @@ fn introduce(writer: &mut TcpStream, reader: &mut BufReader<TcpStream>, token: &
 
 fn serve_app(stream: TcpStream, token: &str, number: u64, clients: &Clients, events: &(dyn Fn(LinkEvent) + Send + Sync), introducing: &std::sync::atomic::AtomicUsize) {
     let introduced = hello_deadline(&stream);
-    let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
     let Ok(mut writer) = stream.try_clone() else {
         introducing.fetch_sub(1, Ordering::Relaxed);
         return;
     };
+    // (on the handle that writes: on Windows a cloned handle doesn't share later timeouts)
+    let _ = writer.set_write_timeout(Some(WRITE_TIMEOUT));
     let mut reader = BufReader::new(stream);
     let identifier = introduce(&mut writer, &mut reader, token);
     introducing.fetch_sub(1, Ordering::Relaxed);
@@ -422,8 +432,15 @@ fn serve_app(stream: TcpStream, token: &str, number: u64, clients: &Clients, eve
     }
     log::info!("{identifier} linked to Keel");
     events(LinkEvent { identifier: identifier.clone(), link: number, event: "connected", text: None });
-    while let Ok(Some(line)) = read_line(&mut reader) {
-        events(LinkEvent { identifier: identifier.clone(), link: number, event: "message", text: Some(line) });
+    loop {
+        match read_line(&mut reader) {
+            Ok(Some(line)) => events(LinkEvent { identifier: identifier.clone(), link: number, event: "message", text: Some(line) }),
+            Ok(None) => break,
+            Err(e) => {
+                log::info!("{identifier}'s link: {e}");
+                break;
+            }
+        }
     }
     let mut guard = clients.lock().unwrap();
     if guard.get(&identifier).is_some_and(|(n, _)| *n == number) {
@@ -481,6 +498,26 @@ mod tests {
         assert_eq!(seen, ["closed", "connected"]);
         assert_eq!(read_line(&mut from_keel).unwrap(), None, "the old one is closed");
         drop(app);
+    }
+
+    #[test]
+    fn a_quiet_link_has_no_read_timeout_left() {
+        let (_dir, server, _events) = server();
+        let (_app, from_keel) = connect_to_keel(&server.link_file, "a.b").unwrap();
+        // (the reader's own handle: on Windows a clone doesn't see the timeout cleared on the other)
+        assert_eq!(from_keel.get_ref().read_timeout().unwrap(), None);
+    }
+
+    #[test]
+    fn a_link_stays_up_while_quiet_longer_than_the_introduction_may_take() {
+        let (_dir, server, events) = server();
+        let (mut app, mut from_keel) = connect_to_keel(&server.link_file, "a.b").unwrap();
+        assert_eq!(events.recv_timeout(Duration::from_secs(5)).unwrap().event, "connected");
+        std::thread::sleep(HELLO_TIME + Duration::from_secs(1));
+        server.send("a.b", "{}").unwrap();
+        assert_eq!(read_line(&mut from_keel).unwrap().as_deref(), Some("{}"));
+        write_line(&mut app, "{}").unwrap();
+        assert_eq!(events.recv_timeout(Duration::from_secs(5)).unwrap().event, "message");
     }
 
     #[test]
