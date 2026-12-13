@@ -24,6 +24,8 @@ function backend({ module = 'export default …' as string | null, store = true 
 	const toPhone: string[] = [];
 	const sentWith: string[] = [];
 	const closed: string[] = [];
+	/** The data set mirror in the app's sync.json */
+	const mirror: { dataset: { id: string; name: string; renamedAt: number } | null } = { dataset: null };
 	let onSend: (text: string) => void = (text) => toPhone.push(text);
 	const invoke = async <T,>(command: string, args: Record<string, unknown> = {}): Promise<T> => {
 		expect(args['identifier']).toBe(APP);
@@ -59,6 +61,12 @@ function backend({ module = 'export default …' as string | null, store = true 
 					sentWith.push(command);
 					onSend(args['text'] as string);
 					return null;
+				case 'keel_mirror_dataset': {
+					const d = args['dataset'] as { id: string; name: string; renamedAt: number };
+					const there = mirror.dataset;
+					if (!(there && there.id === d.id && there.renamedAt > d.renamedAt)) mirror.dataset = d;
+					return mirror.dataset;
+				}
 				case 'keel_phone_close':
 				case 'keel_pc_close':
 					closed.push(command);
@@ -74,6 +82,7 @@ function backend({ module = 'export default …' as string | null, store = true 
 		toPhone,
 		sentWith,
 		closed,
+		mirror,
 		set onSend(f: (text: string) => void) {
 			onSend = f;
 		},
@@ -138,6 +147,32 @@ describe('Keel syncing a closed app’s data in its place', () => {
 		expect(standIns.states[APP]?.lastSync).not.toBeNull();
 		// (and a base for the phone: the next round knows what was deleted)
 		expect([...b.files.keys()]).toContain(`keel-demo-sync-base-v1:${PHONE.id}`);
+	});
+
+	it('a changed data set is mirrored in the app’s sync.json at once, and a newer name Keel left there is taken', async () => {
+		const b = backend();
+		const standIns = new StandIns(b, async () => demoModule);
+		let shown = 0;
+		standIns.ondataset = () => shown++;
+		const standIn = await standIns.start(app());
+		// (a rename, as a sync with a newer name does: `onDatasetChange`)
+		await standIn!.workspace.renameDataset('Home');
+		await settle();
+		expect(b.mirror.dataset).toEqual(standIn!.workspace.dataset);
+		expect(b.mirror.dataset?.name).toBe('Home');
+		expect(shown).toBeGreaterThan(0);
+		// Keel renamed it: the running stand-in takes it at once (`remirror`), and a new one at its start
+		b.mirror.dataset = { ...b.mirror.dataset!, name: 'Family', renamedAt: Date.now() + 1000 };
+		standIns.remirror(APP);
+		await settle();
+		expect(standIn!.workspace.dataset?.name).toBe('Family');
+		b.mirror.dataset = { ...b.mirror.dataset!, name: 'Ours', renamedAt: Date.now() + 2000 };
+		await standIns.stop(APP);
+		const again = await standIns.start(app());
+		await settle();
+		expect(again!.workspace.dataset?.name).toBe('Ours');
+		// (shown anew only when the mirror changed: once for each name)
+		expect(shown).toBe(3);
 	});
 
 	it('syncs another PC of the app the same way (Keel merges: its id is the lower one)', async () => {

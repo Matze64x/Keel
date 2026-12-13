@@ -6,6 +6,7 @@
  */
 import type { Links } from './links.svelte';
 import type { NetHub } from './nets.svelte';
+import type { StandIns } from './stand-ins.svelte';
 import type { Dataset } from './apps';
 import { changeableNow, type Copy } from './model';
 import { ipOf, NoAnswerError, type KeelNet, type OtherPc } from './net.svelte';
@@ -20,6 +21,8 @@ export interface Context {
 	readonly links?: Links;
 	/** The apps Keel syncs for ("Let Keel sync") */
 	readonly nets?: NetHub;
+	/** The closed apps' data, synced in their place */
+	readonly standIns?: StandIns;
 	/** This PC's desktop side (Keel's commands, app/src-tauri) */
 	readonly invoke: <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 	/** Reads this PC's apps anew (after a change here) */
@@ -48,7 +51,11 @@ export async function renameDataset(ctx: Context, copy: Copy, name: string): Pro
 	if (!copy.dataset) throw new Error('Its data set isn’t known yet: open the app once with its latest version.');
 	const dataset: Dataset = { id: copy.dataset.id, name: trimmed.slice(0, 64), renamedAt: Math.max(Date.now(), copy.dataset.renamedAt + 1) };
 	const place = copy.place;
-	if (place.at === 'here') await ctx.invoke('keel_rename_dataset', { identifier: copy.identifier, dataset });
+	if (place.at === 'here') {
+		await ctx.invoke('keel_rename_dataset', { identifier: copy.identifier, dataset });
+		// (Keel syncs its data in its place now: its phones get the new name at once)
+		ctx.standIns?.remirror(copy.identifier);
+	}
 	else if (place.at === 'peer') await ctx.net.request(place.peer.id, { t: 'edit', identifier: copy.identifier, dataset });
 	else if (place.at === 'phone') await ctx.hub.change(copy.identifier, copy.copyId, { dataset });
 	else throw new Error(copy.locked || 'It can’t be changed from here.');

@@ -827,6 +827,20 @@ impl SyncNet {
             Ok(())
         })
     }
+    /// Changes the sync state as Keel's desktop app changes a closed app's (a rename, a pairing):
+    /// `change` returns whether it changed anything (then it's saved). The networking sees it at
+    /// once (it shares the state); a removed phone or PC goes through `forget`/`forget_pc` instead.
+    pub fn change(&self, change: impl FnOnce(&mut SyncState) -> bool) -> Result<(), String> {
+        with_inner(self, |inner| {
+            let mut s = inner.state.lock().unwrap();
+            let mut next = s.clone();
+            if change(&mut next) {
+                next.save(&inner.path).map_err(|e| format!("Can't save: {e}"))?;
+                *s = next;
+            }
+            Ok(())
+        })
+    }
     /// Unpairs a PC: it can't connect any more (until paired again).
     pub fn forget_pc(&self, peer_id: String) -> Result<(), String> {
         with_inner(self, |inner| match pcs_of(inner) {

@@ -17,6 +17,7 @@ import { SyncManager, type DeviceInfo } from 'keel/sync';
 export type PeerKind = 'phone' | 'pc';
 import { errorMessage } from 'keel/ui';
 import { FileBackend, Workspace, type StoreInvoke } from 'keel/workspace';
+import type { Dataset } from './apps';
 import type { Backend } from './net.svelte';
 
 /** Loads a module's text and gives its default export */
@@ -57,6 +58,10 @@ interface StandIn {
 	readonly manager: SyncManager<object, unknown>;
 	/** By kind and connection number (phones and PCs count their connections apart) */
 	readonly connections: Map<string, Handlers>;
+	/** Mirrors the data set in the app's sync.json (`force`: also if it's the one mirrored last) */
+	readonly mirror: (force?: boolean) => void;
+	/** Stops mirroring the data set */
+	readonly stopMirroring: () => void;
 }
 
 const key = (kind: PeerKind, conn: number) => `${kind}:${conn}`;
@@ -96,6 +101,10 @@ export class StandIns {
 	readonly #apps = new Map<string, Entry>();
 	readonly #backend: Pick<Backend, 'invoke'>;
 	readonly #load: ModuleLoader;
+	/** Called when a stand-in mirrored a changed data set (Keel shows it anew) */
+	ondataset: (() => void) | null = null;
+	/** The mirror each app's sync.json had last (Keel shows it anew only when it changed) */
+	readonly #shown = new Map<string, string | null>();
 
 	constructor(backend: Pick<Backend, 'invoke'>, load: ModuleLoader = loadFromBlob) {
 		this.#backend = backend;
@@ -172,7 +181,22 @@ export class StandIns {
 				send: (conn, text, kind) => backend.invoke(`keel_${kind}_send`, { identifier, conn, text }),
 				close: (conn, kind) => backend.invoke(`keel_${kind}_close`, { identifier, conn }),
 			};
-			return { transport, module, workspace, manager, connections: new Map() };
+			// (a sync may rename the data set, or agree on another one: mirrored in sync.json at once, as
+			// the app's window does, so Keel shows it; once now too, for one missed before)
+			let mirrored: string | null = null;
+			const mirror = (force = false) => {
+				const dataset = workspace.dataset;
+				const text = dataset && JSON.stringify([dataset.id, dataset.name, dataset.renamedAt]);
+				if (!text || (!force && text === mirrored)) return;
+				mirrored = text;
+				// (failed: the next change or round tries again)
+				void this.#mirrorDataset(identifier, mine, workspace).then((ok) => {
+					if (!ok && mirrored === text) mirrored = null;
+				});
+			};
+			const stopMirroring = workspace.onDatasetChange(() => mirror());
+			mirror(true);
+			return { transport, module, workspace, manager, connections: new Map(), mirror, stopMirroring };
 		} catch (e) {
 			// (stopped meanwhile, e.g. the app started: not a problem to show)
 			if (!current()) return null;
@@ -182,6 +206,28 @@ export class StandIns {
 			// (its connections are closed; the next `start` tries again)
 			this.#apps.delete(identifier);
 			return null;
+		}
+	}
+
+	/** The data set into the app's sync.json; a newer name Keel left there is taken (as the app's window does) */
+	async #mirrorDataset(identifier: string, mine: Entry, workspace: StandIn['workspace']): Promise<boolean> {
+		const dataset = workspace.dataset;
+		// (this stand-in only, while it runs: the app may have taken over meanwhile)
+		const current = () => this.#apps.get(identifier) === mine && !mine.stopped;
+		if (!dataset || !current()) return true;
+		try {
+			const there = await this.#backend.invoke<Dataset | null>('keel_mirror_dataset', { identifier, dataset: { id: dataset.id, name: dataset.name, renamedAt: dataset.renamedAt } });
+			if (!current()) return true;
+			if (there && there.id === dataset.id && there.renamedAt > dataset.renamedAt) await workspace.adoptDataset(there);
+			const shown = there && JSON.stringify([there.id, there.name, there.renamedAt]);
+			if (shown !== this.#shown.get(identifier)) {
+				this.#shown.set(identifier, shown);
+				this.ondataset?.();
+			}
+			return true;
+		} catch (e) {
+			log.info('keel', `Data set not mirrored: ${errorMessage(e)}`);
+			return false;
 		}
 	}
 
@@ -206,6 +252,7 @@ export class StandIns {
 		if (!standIn) return;
 		for (const c of new Set(standIn.connections.values())) c.closed();
 		standIn.connections.clear();
+		standIn.stopMirroring();
 		standIn.manager.stop();
 		// (the app catches up on a backup it missed at its next start)
 		if (flush) await standIn.workspace.flushBackup().catch(() => undefined);
@@ -233,10 +280,17 @@ export class StandIns {
 					close: () => void (chain = chain.then(() => (current.stopped ? undefined : standIn.transport.close(conn, kind))).catch(() => undefined)),
 				},
 				kind === 'phone',
+				// (a first sync may have made the data set: `ensureDataset` tells no listener)
+				{ synced: () => standIn.mirror() },
 			);
 			standIn.connections.set(key(kind, conn), handlers);
 			standIn.connections.set(`peer:${peerId}`, handlers);
 		});
+	}
+
+	/** Keel renamed the app's data set in its sync.json: its running stand-in takes the name now */
+	remirror(identifier: string): void {
+		void this.#apps.get(identifier)?.ready.then((standIn) => standIn?.mirror(true));
 	}
 
 	message(identifier: string, conn: number, text: string, kind: PeerKind = 'phone'): void {

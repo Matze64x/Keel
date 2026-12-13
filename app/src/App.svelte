@@ -44,6 +44,8 @@
 	const store = new DeviceStore();
 	// (the apps' data, synced in their place while they're closed)
 	const standIns = new StandIns({ invoke });
+	// (a sync there renamed an app's data set, or agreed on another: shown at once)
+	standIns.ondataset = () => void load();
 	const hub = new PhoneHub(undefined, standIns);
 	hub.backupPathOf = (identifier) => apps?.find((a) => a.identifier === identifier)?.settings?.backupPath ?? null;
 	// (the apps Keel syncs for: "Let Keel sync")
@@ -67,6 +69,7 @@
 		hub,
 		links,
 		nets,
+		standIns,
 		store,
 		invoke: async <T,>(command: string, args?: Record<string, unknown>) => {
 			try {
