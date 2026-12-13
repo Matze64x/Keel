@@ -415,6 +415,8 @@ fn serve_app(stream: TcpStream, token: &str, number: u64, clients: &Clients, eve
     // (on the handle that writes: on Windows a cloned handle doesn't share later timeouts)
     let _ = writer.set_write_timeout(Some(WRITE_TIMEOUT));
     let mut reader = BufReader::new(stream);
+    // (as well as `hello_deadline`: on Windows a shutdown through another handle doesn't end a read)
+    let _ = reader.get_ref().set_read_timeout(Some(HELLO_TIME));
     let identifier = introduce(&mut writer, &mut reader, token);
     introducing.fetch_sub(1, Ordering::Relaxed);
     let Some(identifier) = identifier else {
@@ -426,6 +428,9 @@ fn serve_app(stream: TcpStream, token: &str, number: u64, clients: &Clients, eve
         return;
     }
     introduced.store(true, Ordering::Relaxed);
+    if reader.get_ref().set_read_timeout(None).is_err() {
+        return;
+    }
     // (a newer connection of the app replaces an older one, e.g. after the app restarted)
     if let Some((_, old)) = clients.lock().unwrap().insert(identifier.clone(), (number, Arc::new(Mutex::new(writer)))) {
         let _ = old.lock().unwrap().shutdown(std::net::Shutdown::Both);
@@ -493,11 +498,12 @@ mod tests {
         assert!(server.send("other.app", "{}").is_err());
         // a newer connection of the app replaces the older one
         let (_again, _) = connect_to_keel(&server.link_file, "matze64x.discipline").unwrap();
+        assert_eq!(read_line(&mut from_keel).unwrap(), None, "the old one is closed");
+        // (the app then lets go of it; on Windows Keel's read of it ends only then)
+        drop((app, from_keel));
         let mut seen: Vec<&'static str> = (0..2).map(|_| events.recv_timeout(Duration::from_secs(5)).unwrap().event).collect();
         seen.sort();
         assert_eq!(seen, ["closed", "connected"]);
-        assert_eq!(read_line(&mut from_keel).unwrap(), None, "the old one is closed");
-        drop(app);
     }
 
     #[test]
