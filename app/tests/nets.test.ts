@@ -63,6 +63,27 @@ describe('Keel syncing for the apps', () => {
 		expect(nets.nets).toEqual({});
 	});
 
+	it('after Keel updated the closed app: a new stand-in, and the connections closed (they connect to it again); nothing while the app runs', async () => {
+		const t = setup();
+		const nets = new NetHub(t.standIns, t.backend);
+		await nets.start();
+		await nets.sync([app('a.app', true)], true);
+		t.emit('keel-net', { identifier: 'a.app', name: 'sync-connected', payload: { conn: 7, peerId: 'p1', peerName: 'Laptop', kind: 'pc' } });
+		t.standIn.length = 0;
+		t.calls.length = 0;
+		await nets.restart('a.app');
+		expect(t.standIn).toEqual(['stop a.app flush', 'prepare a.app', 'start a.app (through Keel)']);
+		expect(t.calls).toEqual(['keel_net_call a.app sync_close']);
+		// the app runs: its window syncs, nothing is restarted
+		t.emit('keel-net-attached', 'a.app');
+		await settle();
+		t.standIn.length = 0;
+		t.calls.length = 0;
+		await nets.restart('a.app');
+		expect(t.standIn).toEqual([]);
+		expect(t.calls).toEqual([]);
+	});
+
 	it('hands a closed app’s phones to Keel’s phone sessions (their settings), not the answers to Keel to the stand-in', async () => {
 		const t = setup();
 		const nets = new NetHub(t.standIns, t.backend);

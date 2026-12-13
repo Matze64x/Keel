@@ -68,7 +68,9 @@
 	// (the apps running on this PC: Connect and settings reach them through their link)
 	const links = new Links();
 	// (this PC's apps updated while they're closed)
-	const appUpdates = new AppUpdates(invoke, () => load());
+	// (updated: Keel syncs its data anew, with the new version's Keel module; one it answers phones
+	// for is served anew by the next load)
+	const appUpdates = new AppUpdates(invoke, () => load(), (identifier) => (nets.nets[identifier] ? nets.restart(identifier) : hub.stopOne(identifier)));
 	const ctx: Context = {
 		net,
 		hub,

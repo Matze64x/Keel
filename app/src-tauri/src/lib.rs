@@ -384,6 +384,12 @@ async fn install_update(app: &AppHandle, identifier: &str, known: &'static keel:
     }
     // downloaded first, without holding the app: it may start meanwhile
     let package = keel::updater::download_app(&update).await?;
+    // (its Keel module too: Keel syncs its data with the new version's code at once; without it the
+    // update still goes in, and the app hands Keel its module at its next start, as before)
+    let module = keel::updater::download_module(&update).await.unwrap_or_else(|e| {
+        log::warn!("{}: {e}", known.name);
+        None
+    });
     // closed: Keel answering in its place holds its lock itself; else its lock is taken here while
     // the installer runs; and it isn't starting (an installer would end it on Windows)
     if app_starting(app, identifier, dir) {
@@ -406,6 +412,12 @@ async fn install_update(app: &AppHandle, identifier: &str, known: &'static keel:
     log::info!("updating {} to {version}", known.name);
     keel::updater::install_app(&update, package, dir, &cache).await?;
     log::info!("{} updated to {version}", known.name);
+    if let Some(module) = module {
+        match keel::desktop::module::write(dir, &module) {
+            Ok(_) => log::info!("{}'s Keel module of {version} taken", known.name),
+            Err(e) => log::warn!("can't write {}'s Keel module of {version}: {e}", known.name),
+        }
+    }
     app.state::<AppUpdates>().found.lock().unwrap().remove(identifier);
     Ok(version)
 }

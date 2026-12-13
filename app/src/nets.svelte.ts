@@ -189,6 +189,28 @@ export class NetHub {
 		await this.#standIns.stop(identifier, { flush: false });
 	}
 
+	/**
+	 * Keel updated the closed app: its data is synced anew with the new version's Keel module (a
+	 * new stand-in; also one that couldn't start before, without a module). The devices' connections
+	 * are closed: they connect again, to the new one. Nothing if the app runs (or starts meanwhile).
+	 */
+	async restart(identifier: string): Promise<void> {
+		const app = this.#apps.get(identifier);
+		const standIn = app && this.#standInApp(app);
+		if (!standIn || this.nets[identifier]?.attached !== false) return;
+		await this.#standIns.stop(identifier, { flush: true });
+		// (the app started during the flush: its window syncs now)
+		if (this.nets[identifier]?.attached !== false) return;
+		log.info('keel', `${app.name} updated: Keel syncs its data with its new version`);
+		this.#standIns.prepare(identifier, this.#transport(identifier));
+		void this.#standIns.start(standIn);
+		const transport = this.#transport(identifier);
+		for (const key of [...this.#kinds.keys()].filter((k) => k.startsWith(`${identifier}:`))) {
+			// (its "closed" event tidies up, as for any connection that ends)
+			void transport.close(Number(key.slice(identifier.length + 1)), this.#kinds.get(key) ?? 'phone').catch(() => undefined);
+		}
+	}
+
 	/** The app closed: Keel syncs its data again, on the connections there are */
 	async #detached(identifier: string, connections: Connection[]): Promise<void> {
 		if (this.nets[identifier]) this.nets = { ...this.nets, [identifier]: { attached: false } };

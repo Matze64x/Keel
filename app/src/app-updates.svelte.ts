@@ -1,7 +1,8 @@
 /**
  * Keel updates this PC's apps while they're closed (app/src-tauri `keel_app_update_*`, with the
  * app's own releases, key and installer): it checks now and then, installs at once for an app set to
- * Automatic updates, and offers "Update" for one set to Manual. An open app updates itself.
+ * Automatic updates, and offers "Update" for one set to Manual. An open app updates itself. The
+ * update brings the new version's Keel module: Keel syncs the app's data with it at once.
  */
 import { log } from 'keel/log';
 import { errorMessage } from 'keel/ui';
@@ -37,14 +38,20 @@ export class AppUpdates {
 	installing = $state.raw<ReadonlySet<string>>(new Set());
 	readonly #invoke: Invoke;
 	readonly #reload: () => Promise<void>;
+	readonly #installed: (identifier: string) => Promise<void>;
 	/** The last failure logged per app (a failing check isn't logged again each time) */
 	readonly #logged = new Map<string, string>();
 	/** The apps whose automatic update failed: not tried again until the next check */
 	readonly #failed = new Set<string>();
 
-	constructor(invoke: Invoke, reload: () => Promise<void>) {
+	/**
+	 * `installed`: after an update, Keel starts syncing the app's data in its place anew, with the new
+	 * version's Keel module, which came with the update
+	 */
+	constructor(invoke: Invoke, reload: () => Promise<void>, installed: (identifier: string) => Promise<void> = async () => undefined) {
 		this.#invoke = invoke;
 		this.#reload = reload;
+		this.#installed = installed;
 	}
 
 	/** Whether Keel can update the app (an installed copy that tells Keel how) */
@@ -86,6 +93,7 @@ export class AppUpdates {
 			log.info('keel', `Updated ${app.name} to ${version}`);
 			const { [app.identifier]: _, ...rest } = this.found;
 			this.found = rest;
+			await this.#installed(app.identifier).catch(() => undefined);
 		} finally {
 			this.installing = new Set([...this.installing].filter((id) => id !== app.identifier));
 			await this.#reload().catch(() => undefined);

@@ -9,7 +9,7 @@
 //                                            latest release's tag, v…; none: the first release)
 //   keel-release name                        prints the release's name: the commit's day and hash, as
 //                                            the web app's APP_VERSION (e.g. "2026-12-01 9cbcd68")
-//   keel-release manifest <version> <name> <repo> <installer.sh> <setup.exe>
+//   keel-release manifest <version> <name> <repo> <installer.sh> <setup.exe> [<keel-module.js>]
 //                                            prints latest.json for the release (Tauri's updater's
 //                                            static format; reads each file's .sig next to it)
 //   keel-release tauri-versions              fails if an installed @tauri-apps/* package's major.minor
@@ -99,10 +99,13 @@ export function prepareConfig(config, version) {
  * app shows: the commit's day and hash, as the web app's version; not `name`, which Tauri's updater
  * reads as `version`) and `page` (the release's page, for copies
  * that are downloaded by hand). Entries: `linux-x86_64-installer` (Keel's own: the -install.sh),
- * `windows-x86_64-nsis` (the -setup.exe).
- * @param {{ version: string, name: string, repo: string, notes: string, date: Date, installer: { name: string, signature: string }, setup: { name: string, signature: string } }} release
+ * `windows-x86_64-nsis` (the -setup.exe). `keel_module` (since 2026-12-14; Keel's own field, which
+ * Tauri's updater ignores): the app's Keel module (keel-module.js, signed with the version like the
+ * packages), which Keel's desktop app takes when it updates the closed app, so it syncs the app's
+ * data with the new version's code at once.
+ * @param {{ version: string, name: string, repo: string, notes: string, date: Date, installer: { name: string, signature: string }, setup: { name: string, signature: string }, module?: { name: string, signature: string } }} release
  */
-export function manifest({ version, name, repo, notes, date, installer, setup }) {
+export function manifest({ version, name, repo, notes, date, installer, setup, module }) {
 	if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error(`keel-release: ${repo} isn't <owner>/<repository>`);
 	// (keel::updater takes it only in this shape)
 	if (!isReleaseName(name)) throw new Error(`keel-release: the name "${name}" isn't <year>-<month>-<day> <commit>`);
@@ -124,6 +127,7 @@ export function manifest({ version, name, repo, notes, date, installer, setup })
 			'linux-x86_64-installer': { url: download(installer.name), signature: signature(installer.signature, installer.name) },
 			'windows-x86_64-nsis': { url: download(setup.name), signature: signature(setup.signature, setup.name) },
 		},
+		...(module ? { keel_module: { url: download(module.name), signature: signature(module.signature, module.name) } } : {}),
 	};
 }
 
@@ -177,12 +181,12 @@ function main([command, ...args]) {
 		// (fails at once, not after the builds: e.g. no git)
 		if (!isReleaseName(name)) throw new Error(`keel-release: the commit's name "${name}" isn't <year>-<month>-<day> <commit>`);
 		console.log(name);
-	} else if (command === 'manifest' && args.length === 5) {
-		const [version, name, repo, installer, setup] = /** @type {[string, string, string, string, string]} */ (args);
+	} else if (command === 'manifest' && (args.length === 5 || args.length === 6)) {
+		const [version, name, repo, installer, setup, module] = /** @type {[string, string, string, string, string, string | undefined]} */ (args);
 		/** @param {string} path */
 		const file = (path) => ({ name: basename(path), signature: readFileSync(`${path}.sig`, 'utf8') });
 		const notes = `Desktop release ${version}, built from ${env['GITHUB_SHA']?.slice(0, 7) ?? 'unknown'}.`;
-		console.log(JSON.stringify(manifest({ version, name, repo, notes, date: new Date(), installer: file(installer), setup: file(setup) }), null, 2));
+		console.log(JSON.stringify(manifest({ version, name, repo, notes, date: new Date(), installer: file(installer), setup: file(setup), ...(module ? { module: file(module) } : {}) }), null, 2));
 	} else if (command === 'tauri-versions') {
 		const mismatches = tauriMismatches(readFileSync('package-lock.json', 'utf8'), readFileSync('src-tauri/Cargo.lock', 'utf8'));
 		if (mismatches.length) {
@@ -191,7 +195,7 @@ function main([command, ...args]) {
 			);
 		}
 	} else {
-		console.error('usage: keel-release version | prepare <version> | newer <version> [<previous>] | name | tauri-versions | manifest <version> <name> <owner/repo> <installer.sh> <setup.exe>');
+		console.error('usage: keel-release version | prepare <version> | newer <version> [<previous>] | name | tauri-versions | manifest <version> <name> <owner/repo> <installer.sh> <setup.exe> [<keel-module.js>]');
 		process.exit(2);
 	}
 }

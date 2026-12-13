@@ -671,6 +671,33 @@ pub async fn download_app(update: &Update) -> Result<Vec<u8>, String> {
     Ok(package)
 }
 
+/// The app's Keel module of the update (its data format and merge: latest.json's `keel_module`,
+/// signed with the version like the packages), downloaded and verified; None if the release has
+/// none (a release from before 2026-12-14). Keel writes it into the app's data folder once the
+/// update is installed, so it syncs the closed app's data with the new version's code at once.
+pub async fn download_module(update: &Update) -> Result<Option<Vec<u8>>, String> {
+    let Some(entry) = update.raw_json.get("keel_module") else { return Ok(None) };
+    let fail = |e: String| format!("Can’t download its Keel module: {e}");
+    // (from the app's own releases, as its package)
+    let releases = github_releases(update.download_url.as_str()).ok_or_else(|| fail("its package isn’t from a release".into()))?;
+    // (checked as parsed: the parser resolves dots, also percent-encoded ones)
+    let url: tauri::Url = entry.get("url").and_then(Value::as_str).ok_or_else(|| fail("no address".into()))?.parse().map_err(|e| fail(format!("{e}")))?;
+    if !url.as_str().starts_with(&releases) {
+        return Err(fail("not from the app’s releases".into()));
+    }
+    let signature = entry.get("signature").and_then(Value::as_str).ok_or_else(|| fail("no signature".into()))?;
+    // (the update's own download and check, for this file: the app's key, the version signed)
+    let mut module = update.clone();
+    module.download_url = url;
+    module.signature = signature.to_string();
+    let bytes = module.download(|_, _| {}, || {}).await.map_err(|e| fail(e.to_string()))?;
+    module.verify(&bytes).map_err(|e| fail(e.to_string()))?;
+    if !crate::desktop::module::is_module(&bytes) {
+        return Err(fail("it isn’t one".into()));
+    }
+    Ok(Some(bytes))
+}
+
 /// Runs the app's installer (the verified `package` of `update`) quietly: the caller made sure the
 /// app is closed; `cache` is Keel's own folder for the installer while it runs. Records the new
 /// version in the app's `keel-update.json` (`dir`).

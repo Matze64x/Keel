@@ -146,6 +146,19 @@ jobs:
           for installer in src-tauri/target/release/bundle/installer/*-install.sh; do
             npx tauri signer sign --app-version "$VERSION" "$installer"
           done
+      # the app's Keel module (its data format and merge), signed like the packages: Keel's desktop
+      # app takes it when it updates the closed app (an app without one has none)
+      - name: Sign the Keel module
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -eu
+          if [ -f dist/keel-module.js ]; then
+            mkdir -p src-tauri/target/release/bundle/keel
+            cp dist/keel-module.js src-tauri/target/release/bundle/keel/keel-module.js
+            npx tauri signer sign --app-version "$VERSION" src-tauri/target/release/bundle/keel/keel-module.js
+          fi
       - uses: actions/upload-artifact@v7
         with:
           name: release-linux
@@ -155,6 +168,8 @@ jobs:
             ${{ inputs.directory }}/src-tauri/target/release/bundle/portable/*.tar.gz
             ${{ inputs.directory }}/src-tauri/target/release/bundle/installer/*-install.sh
             ${{ inputs.directory }}/src-tauri/target/release/bundle/installer/*-install.sh.sig
+            ${{ inputs.directory }}/src-tauri/target/release/bundle/keel/keel-module.js
+            ${{ inputs.directory }}/src-tauri/target/release/bundle/keel/keel-module.js.sig
           if-no-files-found: error
           retention-days: 7
 
@@ -272,13 +287,15 @@ jobs:
           # (only the packages: anything else would be published with them)
           for file in release/*; do
             case "$file" in
-              *-install.sh|*-install.sh.sig|*.deb|*-portable.tar.gz|*-setup.exe|*-setup.exe.sig|*-portable.zip) ;;
+              *-install.sh|*-install.sh.sig|*.deb|*-portable.tar.gz|*-setup.exe|*-setup.exe.sig|*-portable.zip|*/keel-module.js|*/keel-module.js.sig) ;;
               *) echo "Not a package: $file" >&2; exit 1 ;;
             esac
           done
           installer=$(ls release/*-install.sh)
           setup=$(ls release/*-setup.exe)
-          npx keel-release manifest "$VERSION" "$NAME" "$GITHUB_REPOSITORY" "$installer" "$setup" > release/latest.json
+          module=""
+          if [ -f release/keel-module.js ]; then module=release/keel-module.js; fi
+          npx keel-release manifest "$VERSION" "$NAME" "$GITHUB_REPOSITORY" "$installer" "$setup" $module > release/latest.json
           # (the signatures are in latest.json)
           rm release/*.sig
           cat > notes.md <<EOF

@@ -88,6 +88,9 @@ test('manifest: Tauri’s static format, with Keel’s Linux entry and the relea
 			'windows-x86_64-nsis': { url: 'https://github.com/Matze64x/Demo/releases/download/v2026.1130.7/Demo_2026.1130.7_x64-setup.exe', signature: 'c2lnLXdpbmRvd3M=' },
 		},
 	});
+	// the app's Keel module, when the release has one
+	expect(manifest({ ...releaseArgs(), module: { name: 'keel-module.js', signature: 'c2lnLW1vZHVsZQ==\n' } }).keel_module).toEqual({ url: 'https://github.com/o/r/releases/download/v1.0.0/keel-module.js', signature: 'c2lnLW1vZHVsZQ==' });
+	expect(manifest(releaseArgs()).keel_module).toBeUndefined();
 	expect(() => manifest({ ...releaseArgs(), installer: { name: 'a.sh', signature: ' \n' } })).toThrow(/a.sh has no signature/);
 	expect(() => manifest({ ...releaseArgs(), repo: 'Demo' })).toThrow(/<owner>\/<repository>/);
 	expect(() => manifest({ ...releaseArgs(), name: '2026.1130.7' })).toThrow(/isn't <year>-<month>-<day> <commit>/);
