@@ -64,11 +64,12 @@
 	input:focus-visible {
 		outline: none;
 	}
-	input[role='switch']:checked {
+	/* (more specific than base.css's switch, whatever order the stylesheets end up in) */
+	.status-switch input[type='checkbox'][role='switch']:checked {
 		background: var(--status-on);
 		border-color: var(--status-on);
 	}
-	input[role='switch']:checked::before {
+	.status-switch input[type='checkbox'][role='switch']:checked::before {
 		background: var(--surface);
 	}
 	@media (max-width: 40rem) {
