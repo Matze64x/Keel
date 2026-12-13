@@ -121,6 +121,24 @@
 	</form>
 
 	<div class="field">
+		{#if copy.keelSyncs !== undefined && ctx.nets}
+			<label class="keel-syncs">
+				<input
+					type="checkbox"
+					checked={copy.keelSyncs}
+					disabled={busy}
+					onchange={(e) => {
+						const on = e.currentTarget.checked;
+						void act(async () => {
+							await ctx.nets!.setKeelSyncs(copy.identifier, on);
+							await ctx.reload();
+						});
+					}}
+				/>
+				Let Keel sync
+			</label>
+			<p class="note small">Keel syncs {appName} on this PC, also while it’s closed (while Connect is on).</p>
+		{/if}
 		<label for="updates-{copy.key}">Updates</label>
 		<select
 			id="updates-{copy.key}"

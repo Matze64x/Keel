@@ -402,6 +402,14 @@
 			<p class={desktop.pcPairingResult.ok ? 'ok' : 'error'} role={desktop.pcPairingResult.ok ? 'status' : 'alert'}>{desktop.pcPairingResult.message}</p>
 		{/if}
 
+		{#if desktop.keelLinked || desktop.keelSyncs}
+			<label class="check">
+				<input type="checkbox" checked={desktop.keelSyncs} onchange={(e) => void act(() => desktop.setKeelSyncs(e.currentTarget.checked))} />
+				Let Keel sync
+			</label>
+			<p class="muted small">Keel’s desktop app syncs {appName} on this PC, also while {appName} is closed.</p>
+		{/if}
+
 		<details class="requests">
 			<summary>Requests from new devices{desktop.blocked.length ? ` (${desktop.blocked.length} blocked)` : ''}</summary>
 			{#key failures}

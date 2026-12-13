@@ -108,8 +108,21 @@ async function installFakeTauri(page: Page) {
 				// the phone's side runs in the test
 				sync_send: ({ conn, text }) => (window as never as { __toPhone: (conn: number, text: string) => Promise<void> }).__toPhone(conn as number, text as string),
 				sync_close: ({ conn }) => void fake.calls.push(`close ${conn}`),
-				// (Keel's desktop app's link)
-				keel_local_send: ({ text }) => void fake.calls.push(`keel ${text as string}`),
+				// (Keel's desktop app's link; Keel syncing for the app answers its calls as the app's Rust side would)
+				keel_local_send: ({ text }) => {
+					fake.calls.push(`keel ${text as string}`);
+					const m = JSON.parse(text as string) as { t: string; id?: number; command?: string; args?: Record<string, unknown> };
+					const reply = (message: unknown) => setTimeout(() => fake.emit('keel-local', { event: 'message', text: JSON.stringify(message) }));
+					if (m.t === 'call') {
+						const command = commands[m.command === 'sync_start' ? 'sync_start' : m.command!];
+						try {
+							reply({ t: 'reply', id: m.id, ok: true, value: command ? (command(m.args ?? {}) ?? null) : null });
+						} catch (e) {
+							reply({ t: 'reply', id: m.id, ok: false, error: String(e) });
+						}
+					}
+				},
+				keel_settings_read: () => (sessionStorage.getItem('fake-keel-syncs') ? JSON.stringify({ keelSyncs: true }) : null),
 				// (Keel linked before the window listened: set by a test before loading)
 				keel_local_linked: () => (window as never as { __keelLinked?: boolean }).__keelLinked === true,
 				'plugin:event|listen': ({ event, handler }) => (listeners.set(handler as number, event as string), handler),
@@ -585,4 +598,25 @@ test('sync when the app starts: the choice is saved, and "on" turns it on at the
 	await page.reload();
 	await expect.poll(async () => (await fake(page)).calls).toContain('enabled true');
 	await expect(syncSwitch(page)).toBeChecked();
+});
+
+test('Keel syncs for the app: its commands go to Keel, it takes over the connections, and says when Keel is gone', async ({ page }) => {
+	await page.evaluate(() => {
+		sessionStorage.setItem('fake-keel-syncs', '1');
+		(window as never as { __keelLinked?: boolean }).__keelLinked = true;
+	});
+	await page.addInitScript(() => Object.assign(window, { __keelLinked: true }));
+	await page.reload();
+	await expect.poll(async () => (await fake(page)).calls).toContain('keel {"t":"attach"}');
+	const calls = (await fake(page)).calls;
+	expect(calls).toContain('start');
+	expect(calls.some((c) => c.startsWith('keel {"t":"call","id":') && c.includes('"command":"sync_start"'))).toBe(true);
+	// the switch is Keel's networking for the app
+	await syncSwitch(page).check();
+	await expect.poll(async () => (await fake(page)).calls.some((c) => c.includes('"command":"sync_set_enabled"') && c.includes('"enabled":true'))).toBe(true);
+	await expect(syncSwitch(page)).toBeChecked();
+	// Keel quits: the app says so
+	await emit(page, 'keel-local', { event: 'closed' });
+	await page.getByRole('button', { name: 'Settings' }).click();
+	await expect(page.getByRole('dialog', { name: 'Settings' })).toContainText('Keel’s desktop app closed');
 });

@@ -94,6 +94,8 @@ pub enum Command {
     Forget { phone_id: String },
     /// The user's answer to a phone asking (`EndpointEvent::Asked` with this code)
     Answer { conn: u64, code: String, answer: Answer },
+    /// The phones connected now (number, id, name), sent to the given channel
+    Connections(std::sync::mpsc::Sender<Vec<(u64, String, String)>>),
     Stop,
 }
 
@@ -203,6 +205,8 @@ struct Session {
     next_timeout: Instant,
     /// The phone, once it proved who it is
     phone: Option<String>,
+    /// Its name then
+    phone_name: Option<String>,
     reassembler: Reassembler,
     outbox: VecDeque<String>,
     /// Refused: closes at this time (after the reason went out); no more messages are read
@@ -398,6 +402,10 @@ impl Endpoint {
                 self.reap();
             }
             Command::Answer { conn, code, answer } => self.answer(conn, &code, answer),
+            Command::Connections(reply) => {
+                let list = self.sessions.iter().filter(|s| !s.dead).filter_map(|s| Some((s.conn, s.phone.clone()?, s.phone_name.clone().unwrap_or_default()))).collect();
+                let _ = reply.send(list);
+            }
             Command::Stop => unreachable!("handled in run"),
         }
     }
@@ -476,6 +484,7 @@ impl Endpoint {
             started: now,
             next_timeout: now,
             phone: None,
+            phone_name: None,
             reassembler: Reassembler::new(AUTH_MESSAGE_LIMIT),
             outbox: VecDeque::new(),
             close_at: None,
@@ -709,6 +718,7 @@ impl Endpoint {
         self.reply(i, &Reply::Ok { id: &device_id, name: &pc_name, token, addresses });
         let s = &mut self.sessions[i];
         s.phone = Some(phone_id.clone());
+        s.phone_name = Some(phone_name.clone());
         s.reassembler.set_limit(MESSAGE_LIMIT);
         (self.events)(EndpointEvent::Connected { conn: s.conn, phone_id, phone_name });
     }
@@ -1089,6 +1099,10 @@ mod tests {
         assert_eq!(phone_id, "0123456789abcdef");
         // only the token's hash is kept
         assert_eq!(server.state.lock().unwrap().phone(&phone_id).unwrap().token_hash, sha256_hex(&token));
+        // listed as connected (Keel's desktop app hands the connections over with this)
+        let (tx, rx) = mpsc::channel();
+        server.commands.send(Command::Connections(tx)).unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), vec![(conn, phone_id.clone(), "Test phone".to_string())]);
 
         // a large message each way, with multi-byte characters across frame borders
         let big: String = "Grüße € ".repeat(150_000);

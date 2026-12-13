@@ -44,7 +44,14 @@ interface Handlers {
 	closed(): void;
 }
 
+/** How a stand-in's messages reach the app's phones and PCs */
+export interface StandInTransport {
+	send(conn: number, text: string, kind: PeerKind): Promise<unknown>;
+	close(conn: number, kind: PeerKind): Promise<unknown>;
+}
+
 interface StandIn {
+	readonly transport: StandInTransport;
 	readonly module: KeelModule;
 	readonly workspace: Workspace<object, { readonly next: object }, number>;
 	readonly manager: SyncManager<object, unknown>;
@@ -59,12 +66,16 @@ interface Entry {
 	readonly ready: Promise<StandIn | null>;
 	resolve(standIn: StandIn | null): void;
 	started: boolean;
+	/** Stopped: nothing more goes out (sends still queued are dropped: the app may have taken over) */
+	stopped: boolean;
+	/** Where its messages go, known before it's started (to close a connection it can't sync) */
+	transport: StandInTransport | null;
 }
 
-function entry(): Entry {
+function entry(transport: StandInTransport | null = null): Entry {
 	let resolve!: (standIn: StandIn | null) => void;
 	const ready = new Promise<StandIn | null>((r) => (resolve = r));
-	return { ready, resolve, started: false };
+	return { ready, resolve, started: false, stopped: false, transport };
 }
 
 export interface StandInApp {
@@ -74,6 +85,8 @@ export interface StandInApp {
 	readonly self: DeviceInfo;
 	/** The app's backup file (its keel-settings.json; null: none) */
 	backupPath(): string | null;
+	/** Where its messages go (default: Keel answering in its place while it's closed, `keel_phone_*`/`keel_pc_*`) */
+	readonly transport?: StandInTransport;
 }
 
 export class StandIns {
@@ -93,8 +106,8 @@ export class StandIns {
 	 * Keel is about to serve the app: connections that come before `start` wait for it (the other
 	 * PCs dial as soon as the app's port is open, before Keel's window hears it's served).
 	 */
-	prepare(identifier: string): void {
-		if (!this.#apps.has(identifier)) this.#apps.set(identifier, entry());
+	prepare(identifier: string, transport: StandInTransport | null = null): void {
+		if (!this.#apps.has(identifier)) this.#apps.set(identifier, entry(transport));
 	}
 
 	/**
@@ -104,7 +117,7 @@ export class StandIns {
 	start(app: StandInApp): Promise<StandIn | null> {
 		let current = this.#apps.get(app.identifier);
 		if (current?.started) return current.ready;
-		if (!current) this.#apps.set(app.identifier, (current = entry()));
+		if (!current) this.#apps.set(app.identifier, (current = entry(app.transport ?? null)));
 		current.started = true;
 		const starting = current;
 		void this.#start(app, starting).then((standIn) => starting.resolve(standIn));
@@ -154,7 +167,12 @@ export class StandIns {
 			}
 			this.#set(identifier, { problem: null, lastSync: null });
 			log.info('keel', `Syncing ${app.name}’s data in its place`);
-			return { module, workspace, manager, connections: new Map() };
+			const backend = this.#backend;
+			const transport: StandInTransport = app.transport ?? {
+				send: (conn, text, kind) => backend.invoke(`keel_${kind}_send`, { identifier, conn, text }),
+				close: (conn, kind) => backend.invoke(`keel_${kind}_close`, { identifier, conn }),
+			};
+			return { transport, module, workspace, manager, connections: new Map() };
 		} catch (e) {
 			// (stopped meanwhile, e.g. the app started: not a problem to show)
 			if (!current()) return null;
@@ -179,6 +197,7 @@ export class StandIns {
 	async stop(identifier: string, { flush = false } = {}): Promise<void> {
 		const running = this.#apps.get(identifier);
 		this.#apps.delete(identifier);
+		if (running) running.stopped = true;
 		const { [identifier]: _, ...rest } = this.states;
 		this.states = rest;
 		if (!running) return;
@@ -196,8 +215,9 @@ export class StandIns {
 	connected(identifier: string, conn: number, peerId: string, kind: PeerKind = 'phone'): void {
 		// (Keel can't sync the app's data: another PC isn't kept waiting for an answer; a phone stays
 		// connected for Keel's own messages, its pairings and settings)
-		const close = () => void (kind === 'pc' && this.#backend.invoke('keel_pc_close', { identifier, conn }).catch(() => undefined));
 		const current = this.#apps.get(identifier);
+		const close = () =>
+			void (kind === 'pc' && (current?.transport ? current.transport.close(conn, kind) : this.#backend.invoke('keel_pc_close', { identifier, conn })).catch(() => undefined));
 		if (!current) return close();
 		void current.ready.then((standIn) => {
 			if (!standIn) return close();
@@ -209,8 +229,8 @@ export class StandIns {
 			const handlers = standIn.manager.attach(
 				{
 					peerId,
-					send: (text) => void (chain = chain.then(() => this.#backend.invoke(`keel_${kind}_send`, { identifier, conn, text })).catch(() => undefined)),
-					close: () => void (chain = chain.then(() => this.#backend.invoke(`keel_${kind}_close`, { identifier, conn })).catch(() => undefined)),
+					send: (text) => void (chain = chain.then(() => (current.stopped ? undefined : standIn.transport.send(conn, text, kind))).catch(() => undefined)),
+					close: () => void (chain = chain.then(() => (current.stopped ? undefined : standIn.transport.close(conn, kind))).catch(() => undefined)),
 				},
 				kind === 'phone',
 			);

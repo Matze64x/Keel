@@ -97,6 +97,21 @@ pub fn change_settings(app: &'static KnownApp, dir: &Path, change: impl FnOnce(&
     apply_settings(dir, change)
 }
 
+/// Whether Keel's desktop app syncs for the app (`keelSyncs` in its keel-settings.json). Changed
+/// also while the app runs (it never writes this field; it may write its own at the same moment,
+/// which loses one of the two writes: rare, and the user sees the switch didn't take).
+pub fn set_keel_syncs(app: &'static KnownApp, dir: &Path, on: bool) -> Result<(), ChangeError> {
+    let change = |s: &mut serde_json::Map<String, serde_json::Value>| {
+        let changed = s.get("keelSyncs").and_then(serde_json::Value::as_bool).unwrap_or(false) != on;
+        s.insert("keelSyncs".into(), on.into());
+        changed
+    };
+    match change_settings(app, dir, change) {
+        Err(ChangeError::Running(_)) => apply_settings(dir, change),
+        other => other,
+    }
+}
+
 fn apply_settings(dir: &Path, change: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) -> bool) -> Result<(), ChangeError> {
     let mut settings = crate::desktop::settings::read(dir).map_err(ChangeError::Failed)?.unwrap_or_default();
     if change(&mut settings) {

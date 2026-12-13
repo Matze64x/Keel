@@ -398,12 +398,21 @@ file wasn't written: it wouldn't read back correctly. Please report this."
 
 ### `keel/sync`: syncing between the user's devices
 
-Phones (the web app) pair with a PC (the desktop app) by its QR code and connect over WebRTC on the
-local network; PCs pair with each other (a code to compare) and connect over TLS. The desktop app's
+Phones (the web app) pair with a PC (the desktop app) by its QR code and connect over WebRTC; PCs
+pair with each other (a code to compare) and connect over TLS. Both work on the home network and
+over Tailscale (any 100.64.0.0/10 address): each PC tells the others, and phones, its home and
+Tailscale addresses; each device keeps up to 8 addresses per paired PC (priority, Keep, Remove in
+the Devices screen; the least recently used unpinned one is replaced) and tries them by priority,
+all of one priority at once. A paired device is accepted from any address (its key or token
+decides); pairing and asking to sync only from the home network or Tailscale. A device asking to
+sync gets Accept, Ignore (it may ask again later) or Block (refused until unblocked). The desktop app's
 Rust side is only the transport and the pairing; the sync itself (`PeerSession`: three-way merge
 rounds against the base each pair of devices last agreed on) runs in the page on both sides, over
-keel/workspace's working copy and bases. Networking is off at every start; the header's switch
-turns it on.
+keel/workspace's working copy and bases. Networking is off at every start unless the user chose
+otherwise ("Sync when <app> starts": On, Off, As last time); the header's switch turns it on. A new
+`hello` on a connection that's syncing starts the conversation over on it (Keel's desktop app hands
+an app's connections between itself and the open app this way; the answering side's `hello` says
+`again` and starts nothing over itself).
 
 The Rust side is the Rust crate's `keel::sync` (below): keel/sync calls its commands and listens to
 its events by the names the apps' own Rust code had (`sync_start`, `sync_send`, …,
@@ -801,9 +810,19 @@ copies aren't found); the apps' identifiers are in `keel::known::APPS`, Keel's o
   keel/workspace and keel/sync as the app does. Only data files the app made are used; an app on a
   version without them (or without a module) shows "Update X on this PC and open it once", and its
   other PCs are disconnected rather than kept waiting.
-- **Apps running on this PC** (app/src/links.svelte.ts, the crate's `sync::local`): each running app
-  listens on 127.0.0.1 and leaves its port and a token in `keel-local.json` in its data folder;
-  Keel links to it and sends `{ t: 'connect', on }` (Keel's Connect switch: Keel turns on the app's
+- **Keel syncs for the apps** ("Let Keel sync": `keelSyncs` in the app's keel-settings.json, set in
+  the app's Devices screen or a copy's settings here; app/src/nets.svelte.ts): while Connect is on,
+  Keel holds the app's ports and identity for good (the crate's `SyncNet`, one per app), so phones
+  and PCs can't tell Keel from the app. While the app is open, its window runs the sync rounds
+  through Keel (keel/sync's `KeelTransport`: its `sync_*` commands are answered by Keel's SyncNet
+  for it, the networking's events come from Keel; `{ t: 'attach' }` hands it the connections);
+  while it's closed, Keel's stand-in does, on the same connections (none is dropped: the
+  conversation starts over). The app never serves its own ports then; with Keel's Connect off it
+  shows why and waits (`paused`/`resume`); without Keel at all it can turn the setting off itself.
+- **Apps running on this PC** (app/src/links.svelte.ts, the crate's `sync::local`): Keel listens on
+  127.0.0.1 and writes `keel-link.json` (port and token) into its data folder and that file's path
+  into each app's keel-settings.json (`keelLink`); each running app links to it by itself (both
+  prove the token with HMAC, it's never sent). Keel sends `{ t: 'connect', on }` (Keel's Connect switch: Keel turns on the app's
   sync once the app told its state, and off again only where it turned it on) and
   `{ t: 'settings', updates?, backupPath? }` (the grid changes a running app's Updates choice and
   backup file through the link; a backup path must be whole). The app answers

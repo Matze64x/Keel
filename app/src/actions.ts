@@ -5,6 +5,7 @@
  * (the one that's dialed) before the side that dials, and undone there if the second fails.
  */
 import type { Links } from './links.svelte';
+import type { NetHub } from './nets.svelte';
 import type { Dataset } from './apps';
 import { changeableNow, type Copy } from './model';
 import { ipOf, NoAnswerError, type KeelNet, type OtherPc } from './net.svelte';
@@ -17,6 +18,8 @@ export interface Context {
 	readonly store: DeviceStore;
 	/** The running apps Keel is linked to */
 	readonly links?: Links;
+	/** The apps Keel syncs for ("Let Keel sync") */
+	readonly nets?: NetHub;
 	/** This PC's desktop side (Keel's commands, app/src-tauri) */
 	readonly invoke: <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 	/** Reads this PC's apps anew (after a change here) */

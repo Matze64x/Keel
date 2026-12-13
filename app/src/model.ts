@@ -37,6 +37,8 @@ export interface Copy {
 	readonly backup: Backup | null;
 	/** A PC copy's address and key (null: a phone, or not known) */
 	readonly address: PcAddressSeen | null;
+	/** Keel syncs for this copy on this PC ("Let Keel sync"; missing: not a copy here) */
+	readonly keelSyncs?: boolean;
 	readonly place: Place;
 	/** Why it can't be changed now ('': it can) */
 	readonly locked: string;
@@ -86,6 +88,7 @@ function addressOf(app: { fingerprint: string | null; tcpPort: number | null; ud
 const pcSettings = (settings: InstalledApp['settings'] | undefined) => ({
 	updates: settings?.updates ?? null,
 	backup: settings ? { path: settings.backupPath, writtenAt: settings.backupWrittenAt } : null,
+	...(settings ? { keelSyncs: settings.keelSyncs === true } : {}),
 });
 
 const STATE_LOCK: Record<InstalledApp['state'], (name: string, where: string) => string> = {

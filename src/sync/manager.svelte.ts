@@ -53,7 +53,8 @@ function saveLastSynced(key: string, value: Record<string, number>): void {
 
 interface Attached<D extends object, S> {
 	readonly connection: SyncConnection;
-	readonly session: PeerSession<D, S>;
+	/** Replaced when the other side starts the conversation over on the same connection */
+	session: PeerSession<D, S>;
 	state: ConnectionState;
 }
 
@@ -109,11 +110,10 @@ export class SyncManager<D extends object, S> {
 		const logFailure = (message: string) => {
 			if (this.problems[connection.peerId] !== message) log.warn('sync', `Syncing with ${attached.state.peer?.name ?? connection.peerId} failed: ${message}`);
 		};
-		const attached: Attached<D, S> = {
-			connection,
-			state: { peer: null, peerId: connection.peerId, error: null, lastSync: null },
-			session: new PeerSession({
+		const newSession = (again = false): PeerSession<D, S> =>
+			new PeerSession({
 				self,
+				again,
 				merger: isMerger(self, connection.peerId, peerIsPhone),
 				store: workspace,
 				format,
@@ -146,8 +146,14 @@ export class SyncManager<D extends object, S> {
 					this.#problem(connection.peerId, error.message);
 					connection.close();
 				},
-			}),
+			});
+		const attached: Attached<D, S> = {
+			connection,
+			state: { peer: null, peerId: connection.peerId, error: null, lastSync: null },
+			session: newSession(),
 		};
+		/** The other side said hello on this connection (a later hello starts the conversation over) */
+		let helloSeen = false;
 		this.#attached.add(attached);
 		this.#publish();
 		attached.session.start();
@@ -163,6 +169,24 @@ export class SyncManager<D extends object, S> {
 					this.#problem(connection.peerId, message);
 					attached.session.close();
 					connection.close();
+					return;
+				}
+				const type = (message as { type?: unknown } | null)?.type;
+				if (type === 'hello') {
+					if (helloSeen) {
+						// (the answer of a side that started over for this one: nothing to start over again;
+						// this side's session knows that side already)
+						if ((message as { again?: unknown }).again === true) return;
+						// the other side started the conversation over on this connection (Keel's desktop app
+						// handed it to the app, or back): a new session answers, the old one's rounds are void
+						log.info('sync', `${attached.session.peer?.name ?? connection.peerId} started syncing anew on this connection`);
+						attached.session.close();
+						attached.session = newSession(true);
+						attached.session.start();
+					}
+					helloSeen = true;
+				} else if (!helloSeen) {
+					// (before its hello: what's left of a conversation that was started over)
 					return;
 				}
 				attached.session.receive(message);

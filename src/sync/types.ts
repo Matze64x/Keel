@@ -19,7 +19,8 @@ export interface DeviceInfo {
  * and ignores them, and then syncs without the data set check, as it always did.
  */
 export type SyncMessage =
-	| { readonly type: 'hello'; readonly protocol: number; readonly format: number | string; readonly device: DeviceInfo; readonly dataset?: Dataset }
+	/** `again` (since 2026-12-13): the answer of a side that started over because the other did (it starts nothing over itself) */
+	| { readonly type: 'hello'; readonly protocol: number; readonly format: number | string; readonly device: DeviceInfo; readonly dataset?: Dataset; readonly again?: true }
 	/** `combine`: the user chose to combine the two data sets (after `unrelated`) */
 	| { readonly type: 'state'; readonly base: string | null; readonly data: string | null; readonly dataset?: Dataset; readonly combine?: true }
 	| { readonly type: 'resend' }

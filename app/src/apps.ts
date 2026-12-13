@@ -41,6 +41,8 @@ export interface KeelSettingsView {
 	readonly backupPath: string | null;
 	/** When the backup file was last written (ms since 1970; null: not yet) */
 	readonly backupWrittenAt: number | null;
+	/** Keel syncs for the app ("Let Keel sync"; missing from Keel versions before 2026-12-13) */
+	readonly keelSyncs?: boolean;
 }
 
 export interface Dataset {

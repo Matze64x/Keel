@@ -19,6 +19,7 @@
 	import { PhoneHub } from './phones.svelte';
 	import { StandIns } from './stand-ins.svelte';
 	import { Links } from './links.svelte';
+	import { NetHub } from './nets.svelte';
 	import { settings } from './settings.svelte';
 	import { DeviceStore } from './store.svelte';
 	import { updates } from './updates.svelte';
@@ -38,6 +39,10 @@
 	const standIns = new StandIns({ invoke });
 	const hub = new PhoneHub(undefined, standIns);
 	hub.backupPathOf = (identifier) => apps?.find((a) => a.identifier === identifier)?.settings?.backupPath ?? null;
+	// (the apps Keel syncs for: "Let Keel sync")
+	const nets = new NetHub(standIns);
+	nets.backupPathOf = hub.backupPathOf;
+	nets.release = (identifier) => hub.stopOne(identifier);
 	const sessions = (): PeerSession[] => hub.sessions.map((s) => ({ identifier: s.identifier, phoneId: s.phoneId, name: s.name, pairings: s.pairings, dataset: s.dataset, updates: s.updates }));
 	const net = new KeelNet(
 		() => apps ?? [],
@@ -53,6 +58,7 @@
 		net,
 		hub,
 		links,
+		nets,
 		store,
 		invoke: async <T,>(command: string, args?: Record<string, unknown>) => {
 			try {
@@ -76,7 +82,9 @@
 			loadError = null;
 			net.sendInventory();
 			void links.sync(loaded);
-			if (net.enabled) await hub.serve(loaded);
+			await nets.sync(loaded, net.enabled);
+			// (Keel answers phones in the place of a closed app it doesn't sync for: the old way)
+			if (net.enabled) await hub.serve(loaded.filter((a) => a.settings?.keelSyncs !== true));
 		} catch (e) {
 			if (n === loads) loadError = errorMessage(e);
 		}
@@ -89,10 +97,12 @@
 		const stop = net.start();
 		const stopHub = hub.start();
 		const stopLinks = links.start();
+		const stopNets = nets.start();
 		return () => {
 			void stop.then((f) => f());
 			void stopHub.then((f) => f());
 			void stopLinks.then((f) => f());
+			void stopNets.then((f) => f());
 			void store.flush();
 		};
 	});
@@ -104,7 +114,7 @@
 		return untrack(() => {
 			void links.setConnect(enabled);
 			if (!enabled) {
-				void hub.stopAll().then(() => load());
+				void Promise.all([hub.stopAll(), nets.sync(apps ?? [], false)]).then(() => load());
 				return;
 			}
 			void load();

@@ -74,6 +74,8 @@ pub struct KeelSettingsView {
     backup_path: Option<String>,
     /// When the backup file was last written (ms since 1970; null: it doesn't exist yet)
     backup_written_at: Option<u64>,
+    /// Keel syncs for the app ("Let Keel sync")
+    keel_syncs: bool,
 }
 
 fn settings_view(dir: &std::path::Path) -> Option<KeelSettingsView> {
@@ -87,7 +89,8 @@ fn settings_view(dir: &std::path::Path) -> Option<KeelSettingsView> {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_millis() as u64)
         .filter(|at| *at >= set_at);
-    Some(KeelSettingsView { updates: map.get("updates").and_then(|v| v.as_str()).map(str::to_string), backup_path, backup_written_at })
+    let keel_syncs = map.get("keelSyncs").and_then(serde_json::Value::as_bool).unwrap_or(false);
+    Some(KeelSettingsView { updates: map.get("updates").and_then(|v| v.as_str()).map(str::to_string), backup_path, backup_written_at, keel_syncs })
 }
 
 fn view(app: InstalledApp, served: bool) -> AppView {
@@ -396,9 +399,7 @@ fn link_server(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     }
     let dir = app.try_state::<keel::desktop::DataDir>().ok_or("Keel has no data folder.")?.path.clone();
     let emitter = app.clone();
-    let started = keel::sync::local::KeelServer::start(&dir, std::sync::Arc::new(move |e| {
-        let _ = emitter.emit("keel-link", e);
-    }))?;
+    let started = keel::sync::local::KeelServer::start(&dir, std::sync::Arc::new(move |e| route_link(&emitter, e)))?;
     let path = started.link_file.clone();
     *server = Some(std::sync::Arc::new(started));
     Ok(path)
@@ -546,6 +547,178 @@ fn keel_workspace_commit(serving: State<'_, Serving>, identifier: String, check:
     with_server(&serving, &identifier, |s| s.workspace_commit(&check, &ops))
 }
 
+// ------------------------------------------------------------------------------------- Keel syncs for the apps
+
+/// An app Keel syncs for: its sync networking (its ports and identity, for good), and whether the
+/// app's window runs the sync now (attached: it's open and took over) or Keel's does (the stand-in)
+struct AppNet {
+    net: keel::sync::SyncNet,
+    attached: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// A device asking to sync gets a popup (only while the app's window is there to show it)
+    answers: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[derive(Default)]
+struct Nets(Mutex<HashMap<String, std::sync::Arc<AppNet>>>);
+
+/// An event of an app's networking, for Keel's window (the stand-in syncs on it)
+#[derive(Serialize, Clone)]
+struct NetEvent {
+    identifier: String,
+    name: String,
+    payload: serde_json::Value,
+}
+
+fn net_of(app: &AppHandle, identifier: &str) -> Option<std::sync::Arc<AppNet>> {
+    app.state::<Nets>().0.lock().unwrap().get(identifier).cloned()
+}
+
+fn send_to_app(app: &AppHandle, identifier: &str, message: serde_json::Value) {
+    let server = app.state::<Links>().0.lock().unwrap().clone();
+    if let Some(server) = server {
+        let _ = server.send(identifier, &message.to_string());
+    }
+}
+
+/// What an app's link says: its window's commands (`call`) and taking over (`attach`) are Keel's
+/// to answer here; the rest goes to Keel's window (`keel-link`). The link closing hands the sync
+/// back to Keel's window.
+fn route_link(app: &AppHandle, e: keel::sync::local::LinkEvent) {
+    if e.event == "message"
+        && let Some(message) = e.text.as_deref().and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
+    {
+        match message["t"].as_str() {
+            Some("call") => {
+                let (app, identifier) = (app.clone(), e.identifier.clone());
+                std::thread::spawn(move || {
+                    let id = message["id"].clone();
+                    // (the window starting: Keel's networking for the app runs on, its state as it is)
+                    let command = match message["command"].as_str().unwrap_or_default() {
+                        "sync_start" => "sync_info",
+                        command => command,
+                    };
+                    let result = match net_of(&app, &identifier) {
+                        Some(net) => net.net.call(command, &message["args"]),
+                        None => Err("Keel’s Connect is off.".into()),
+                    };
+                    let reply = match result {
+                        Ok(value) => serde_json::json!({ "t": "reply", "id": id, "ok": true, "value": value }),
+                        Err(error) => serde_json::json!({ "t": "reply", "id": id, "ok": false, "error": error }),
+                    };
+                    send_to_app(&app, &identifier, reply);
+                });
+                return;
+            }
+            Some("attach") => {
+                // (Keel syncs for it, but Connect is off: nothing runs until it's on again, `resume`)
+                let Some(net) = net_of(app, &e.identifier) else {
+                    send_to_app(app, &e.identifier, serde_json::json!({ "t": "paused" }));
+                    return;
+                };
+                net.attached.store(true, std::sync::atomic::Ordering::SeqCst);
+                net.answers.store(true, std::sync::atomic::Ordering::SeqCst);
+                let _ = app.emit("keel-net-attached", e.identifier.clone());
+                // (the connections there are now are the window's from here on: it starts their sync anew)
+                for c in net.net.connections() {
+                    send_to_app(app, &e.identifier, serde_json::json!({ "t": "event", "name": "sync-connected", "payload": c }));
+                }
+                return;
+            }
+            _ => {}
+        }
+    }
+    // (an older link's end, after the app linked anew, takes nothing from the new one)
+    let newer = e.event == "closed" && app.state::<Links>().0.lock().unwrap().as_ref().and_then(|s| s.link_of(&e.identifier)).is_some();
+    if e.event == "closed"
+        && !newer
+        && let Some(net) = net_of(app, &e.identifier)
+        && net.attached.swap(false, std::sync::atomic::Ordering::SeqCst)
+    {
+        net.answers.store(false, std::sync::atomic::Ordering::SeqCst);
+        // (Keel's window syncs the connections there are now in the app's place again)
+        let _ = app.emit("keel-net-detached", serde_json::json!({ "identifier": e.identifier, "connections": net.net.connections() }));
+    }
+    let _ = app.emit("keel-link", e);
+}
+
+/// Starts syncing for an app (Keel holds its ports and identity from now on): its networking is
+/// turned on; events go to the app's window while it's attached, else to Keel's (`keel-net`)
+#[tauri::command(async)]
+fn keel_net_start(app: AppHandle, nets: State<'_, Nets>, identifier: String) -> Result<serde_json::Value, String> {
+    let known = known(&identifier)?;
+    // (held throughout: two starts at once mustn't make two networkings on one identity)
+    let mut map = nets.0.lock().unwrap();
+    if let Some(existing) = map.get(&identifier).cloned() {
+        drop(map);
+        return existing.net.call("sync_set_enabled", &serde_json::json!({ "enabled": true }));
+    }
+    let dir = data_root(&app)?.join(known.identifier);
+    let (tx, rx) = std::sync::mpsc::channel::<(String, serde_json::Value)>();
+    let attached = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let answers = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // (queued, never blocking: the networking emits while it holds its lock)
+    let tx = Mutex::new(tx);
+    let emit: keel::sync::Emit = std::sync::Arc::new(move |name: &str, payload: serde_json::Value| {
+        let _ = tx.lock().unwrap().send((name.to_string(), payload));
+    });
+    let net = keel::sync::SyncNet::default();
+    net.load(&dir, known.config.sync, emit, std::sync::Arc::clone(&answers))?;
+    net.start()?;
+    let info = net.set_enabled(true)?;
+    let (router_app, router_id, router_attached) = (app.clone(), identifier.clone(), std::sync::Arc::clone(&attached));
+    std::thread::Builder::new()
+        .name("keel-net-events".into())
+        .spawn(move || {
+            // (ends when the networking is gone: its emit, and so the sender, with it)
+            for (name, payload) in rx {
+                if router_attached.load(std::sync::atomic::Ordering::SeqCst) {
+                    send_to_app(&router_app, &router_id, serde_json::json!({ "t": "event", "name": name, "payload": payload }));
+                } else {
+                    let _ = router_app.emit("keel-net", NetEvent { identifier: router_id.clone(), name, payload });
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    map.insert(identifier.clone(), std::sync::Arc::new(AppNet { net, attached, answers }));
+    drop(map);
+    // (an open app waiting for Keel takes over now)
+    send_to_app(&app, &identifier, serde_json::json!({ "t": "resume" }));
+    serde_json::to_value(info).map_err(|e| e.to_string())
+}
+
+/// "Let Keel sync" for an app (its keel-settings.json; Keel's window then starts or stops syncing for it)
+#[tauri::command(async)]
+fn keel_set_keel_syncs(app: AppHandle, identifier: String, on: bool) -> Result<(), String> {
+    let known = known(&identifier)?;
+    manager::set_keel_syncs(known, &data_root(&app)?.join(known.identifier), on).map_err(|e| e.to_string())
+}
+
+/// Stops syncing for an app: its ports are free again (the app syncs itself then)
+#[tauri::command(async)]
+fn keel_net_stop(app: AppHandle, nets: State<'_, Nets>, identifier: String) {
+    let net = nets.0.lock().unwrap().remove(&identifier);
+    if let Some(net) = net {
+        net.net.stop();
+        // (the app's window waits for Keel: Connect is off, or Keel no longer syncs for it, `mode`)
+        if net.attached.load(std::sync::atomic::Ordering::SeqCst) {
+            send_to_app(&app, &identifier, serde_json::json!({ "t": "paused" }));
+        }
+    }
+}
+
+/// A command on an app's networking from Keel's window (as the app's window would call it)
+#[tauri::command(async)]
+fn keel_net_call(nets: State<'_, Nets>, identifier: String, command: String, args: serde_json::Value) -> Result<serde_json::Value, String> {
+    let net = nets.0.lock().unwrap().get(&identifier).cloned().ok_or("Keel doesn't sync this app.")?;
+    net.net.call(&command, &args)
+}
+
+/// The apps Keel syncs for now, and whether each one's window runs the sync
+#[tauri::command(async)]
+fn keel_nets(nets: State<'_, Nets>) -> HashMap<String, bool> {
+    nets.0.lock().unwrap().iter().map(|(id, n)| (id.clone(), n.attached.load(std::sync::atomic::Ordering::SeqCst))).collect()
+}
+
 /// A running app's link (it links to Keel by itself): its number (an error if it isn't linked)
 #[tauri::command(async)]
 fn keel_link_open(app: AppHandle, links: State<'_, Links>, identifier: String) -> Result<u64, String> {
@@ -569,7 +742,8 @@ pub fn run() {
     keel::desktop::builder(&KEEL)
         .manage(Serving::default())
         .manage(Links::default())
-        .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_set_settings, keel_forget, keel_rename, keel_rename_dataset, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close, keel_module_read, keel_workspace_open, keel_workspace_read, keel_workspace_commit, keel_pc_send, keel_pc_close, keel_link_open, keel_link_send, keel_link_close])
+        .manage(Nets::default())
+        .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_set_settings, keel_forget, keel_rename, keel_rename_dataset, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close, keel_module_read, keel_workspace_open, keel_workspace_read, keel_workspace_commit, keel_pc_send, keel_pc_close, keel_link_open, keel_link_send, keel_link_close, keel_net_start, keel_net_stop, keel_net_call, keel_nets, keel_set_keel_syncs])
         .run(tauri::generate_context!())
         .expect("error while running Keel");
 }

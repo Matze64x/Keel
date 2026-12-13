@@ -19,6 +19,7 @@
  *   to Keel:       { t: 'status', v: 1, enabled, updates, backupPath }   on connecting and after each change
  */
 import { log } from '../log';
+import { KeelTransport } from './keel-transport';
 import type { AddressKind } from './addresses';
 import type { SyncStartup } from './phone-sync.svelte';
 import { backupPathProblem } from '../desktop/paths';
@@ -198,9 +199,56 @@ export class DesktopSync<D extends object, S> {
 		this.manager = new SyncManager(options, () => ({ id: this.info!.deviceId, name: this.info!.name, kind: 'pc' }));
 	}
 
+	/**
+	 * Keel's desktop app syncs for this app (its keel-settings.json says `keelSyncs`, and Keel is
+	 * linked): the sync commands and events go through Keel (`KeelTransport`), and this window runs
+	 * the sync rounds on the connections Keel hands it. Else (null) the app's own Rust side serves.
+	 */
+	#keel: KeelTransport | null = null;
+	/** Whether Keel syncs for this app (its setting, "Let Keel sync") */
+	keelSyncs = $state(false);
+
+	/** A sync command: the app's own Rust side, or Keel's for this app */
+	#call<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
+		return this.#keel ? this.#keel.call<T>(command, args) : invoke<T>(command, args);
+	}
+
+	/** keel-settings.json's `keelSyncs` (false where it can't be read) */
+	async #readKeelSyncs(): Promise<boolean> {
+		try {
+			const text = await invoke<string | null>('keel_settings_read');
+			return text !== null && (JSON.parse(text) as { keelSyncs?: unknown }).keelSyncs === true;
+		} catch {
+			return false;
+		}
+	}
+
+	/** Waits until the app is linked to Keel (it links by itself every few seconds) */
+	async #waitLinked(ms: number): Promise<boolean> {
+		const until = Date.now() + ms;
+		while (Date.now() < until) {
+			if (await invoke<boolean>('keel_local_linked').catch(() => false)) return true;
+			await new Promise((r) => setTimeout(r, 250));
+		}
+		return false;
+	}
+
 	/** Listens for phones, then starts the endpoint. Returns the function that stops listening. */
 	async start(): Promise<() => void> {
-		const { listen } = await import('@tauri-apps/api/event');
+		const { listen: tauriListen } = await import('@tauri-apps/api/event');
+		this.keelSyncs = await this.#readKeelSyncs();
+		// (Keel holds this app's ports: the app never serves by itself then, even while Keel isn't there)
+		if (this.keelSyncs) {
+			this.#keel = new KeelTransport((text) => invoke('keel_local_send', { text }));
+			log.info('sync', 'Keel’s desktop app syncs for this app');
+			// (the app's own networking may still run from before the window started anew: Keel holds the ports now)
+			await invoke('sync_set_enabled', { enabled: false }).catch(() => undefined);
+			if (await this.#waitLinked(10_000)) this.keelLinked = true;
+			else log.warn('sync', 'Keel syncs for this app, but it isn’t running');
+		}
+		const keel = this.#keel;
+		// (the networking's events: from Keel, or from the app's own Rust side)
+		const listen = (keel ? (event: string, handler: (e: { payload: unknown }) => void) => keel.listen(event, handler) : tauriListen) as typeof tauriListen;
 		// a phone may connect before `sync_start` answered (this PC's id isn't known yet): its events
 		// wait until then, in order
 		let waiting: (() => void)[] | null = [];
@@ -223,7 +271,11 @@ export class DesktopSync<D extends object, S> {
 				void this.refreshPhones();
 				this.onPaired?.(payload.phoneName);
 			}),
-			listen<{ event: 'connected' | 'message' | 'closed'; text?: string }>('keel-local', ({ payload }) => inOrder(() => void this.#fromKeel(payload.event, payload.text))),
+			tauriListen<{ event: 'connected' | 'message' | 'closed'; text?: string }>('keel-local', ({ payload }) => {
+				// (Keel's answers and events for the sync: right away, not behind the start)
+				if (payload.event === 'message' && this.#keel?.message(payload.text ?? '')) return;
+				inOrder(() => void this.#fromKeel(payload.event, payload.text));
+			}),
 			// (late events of a stopped instance don't count once networking is off)
 			// (the addresses phones connect to; one address or null before 2026-12-13)
 			listen<readonly string[] | string | null>('sync-address', ({ payload }) => {
@@ -258,22 +310,30 @@ export class DesktopSync<D extends object, S> {
 			}),
 		]);
 		try {
-			this.info = await invoke<DesktopInfo>('sync_start');
+			this.info = await this.#call<DesktopInfo>('sync_start');
 			log.info('sync', `Sync ready on ${this.info.name}`);
 			for (const handle of waiting.splice(0)) handle();
 			waiting = null;
 			// (Keel may have linked before this window listened: its welcome event is gone)
 			if (!this.keelLinked && (await invoke<boolean>('keel_local_linked').catch(() => false))) await this.#fromKeel('connected');
+			// (Keel hands this window the connections there are: it runs their sync from now on)
+			if (this.#keel && !this.#keelActive) {
+				this.#keelActive = true;
+				await this.#keel.attach();
+			}
 			// on at the start, if the user chose so: unless Keel is linked (then its Connect switch decides)
 			const startup = this.info.startup ?? 'off';
-			if (!this.keelLinked && !this.info.enabled && (startup === 'on' || (startup === 'last' && this.info.lastEnabled))) {
+			if (!this.#keel && !this.keelLinked && !this.info.enabled && (startup === 'on' || (startup === 'last' && this.info.lastEnabled))) {
 				log.info('sync', `Sync on at the start (${startup === 'on' ? 'always' : 'as last time'})`);
 				await this.setEnabled(true).catch(() => undefined);
 			}
 			void this.#mirrorDataset();
 			await Promise.all([this.refreshPhones(), this.refreshPcs(), this.refreshBlocked().catch(() => undefined)]);
 		} catch (e) {
-			this.problem = e instanceof Error ? e.message : String(e);
+			// (Keel's Connect is off: asking to take over gets its `paused`, with the reason to show)
+			if (this.#keel && this.keelLinked) void this.#keel.attach().catch(() => undefined);
+			// (Keel isn't linked yet: the app takes over once it links, `#keelLink`)
+			this.problem = this.#keel && !this.keelLinked ? `Keel syncs ${this.names.appName} on this PC, but it isn’t running. Start Keel.` : e instanceof Error ? e.message : String(e);
 			log.error('sync', `Sync can’t start: ${this.problem}`);
 		}
 		const stopMirroring = this.#options.workspace.onDatasetChange?.(() => void this.#mirrorDataset()) ?? (() => {});
@@ -288,17 +348,19 @@ export class DesktopSync<D extends object, S> {
 		// (a newer connection to the same device replaces an older one: never two sessions with one base)
 		for (const [other, c] of this.#connections) {
 			if (c.peerId !== peerId) continue;
+			// (the same connection again, e.g. Keel naming it twice while handing it over: kept as it is)
+			if (other === conn) return;
 			c.closed();
 			this.#connections.delete(other);
-			void invoke('sync_close', { conn: other }).catch(() => undefined);
+			void this.#call('sync_close', { conn: other }).catch(() => undefined);
 		}
 		// one message after the other: separate invokes could overtake each other
 		let chain: Promise<unknown> = Promise.resolve();
 		const handlers = this.manager.attach(
 			{
 				peerId,
-				send: (text) => void (chain = chain.then(() => invoke('sync_send', { conn, text })).catch(() => undefined)),
-				close: () => void (chain = chain.then(() => invoke('sync_close', { conn })).catch(() => undefined)),
+				send: (text) => void (chain = chain.then(() => this.#call('sync_send', { conn, text })).catch(() => undefined)),
+				close: () => void (chain = chain.then(() => this.#call('sync_close', { conn })).catch(() => undefined)),
 			},
 			isPhone,
 		);
@@ -306,20 +368,20 @@ export class DesktopSync<D extends object, S> {
 	}
 
 	async refreshPhones(): Promise<void> {
-		this.phones = await invoke<PairedPhone[]>('sync_phones');
+		this.phones = await this.#call<PairedPhone[]>('sync_phones');
 	}
 
 	startPairing(): Promise<PairingQr> {
-		return invoke<PairingQr>('sync_pairing_start');
+		return this.#call<PairingQr>('sync_pairing_start');
 	}
 
 	stopPairing(): Promise<void> {
-		return invoke('sync_pairing_stop');
+		return this.#call('sync_pairing_stop');
 	}
 
 	/** Unpairs a phone: it can't connect any more until it's paired again. */
 	async forget(phoneId: string): Promise<void> {
-		await invoke('sync_forget', { phoneId });
+		await this.#call('sync_forget', { phoneId });
 		this.manager.forgetDevice(phoneId);
 		await this.#options.workspace.forgetPeer(phoneId);
 		await this.refreshPhones();
@@ -340,7 +402,7 @@ export class DesktopSync<D extends object, S> {
 			if (mirrored && store.adoptDataset && (await store.adoptDataset(mirrored))) log.info('sync', `Data set renamed “${mirrored.name}” in Keel`);
 			const dataset = store.dataset;
 			if (!dataset) return;
-			const info = await invoke<DesktopInfo>('sync_set_dataset', { dataset: { id: dataset.id, name: dataset.name, renamedAt: dataset.renamedAt } });
+			const info = await this.#call<DesktopInfo>('sync_set_dataset', { dataset: { id: dataset.id, name: dataset.name, renamedAt: dataset.renamedAt } });
 			if (this.info) this.info = { ...this.info, dataset: info.dataset ?? null };
 			// (Keel's newer name stayed there: taken now)
 			const kept = info.dataset;
@@ -390,25 +452,82 @@ export class DesktopSync<D extends object, S> {
 		this.askedList = this.askedList.filter((a) => a !== shown);
 		const done = { accept: 'Accepted', ignore: 'Ignored', block: 'Blocked' }[answer];
 		log.info('sync', `${done} ${shown.kind === 'phone' ? 'phone' : 'PC'} ${shown.peerName}`);
-		if (shown.kind === 'phone') await invoke('sync_phone_answer', { conn: shown.conn, code: shown.code, answer });
-		else await invoke('sync_pc_answer', { code: shown.code, answer });
+		if (shown.kind === 'phone') await this.#call('sync_phone_answer', { conn: shown.conn, code: shown.code, answer });
+		else await this.#call('sync_pc_answer', { code: shown.code, answer });
 		void (shown.kind === 'phone' ? this.refreshPhones() : this.refreshPcs());
 		if (answer === 'block') void this.refreshBlocked();
 	}
 
 	/** Asks a PC that refused this one again */
 	async askAgain(peerId: string): Promise<void> {
-		await invoke('sync_pc_ask_again', { peerId });
+		await this.#call('sync_pc_ask_again', { peerId });
 		await this.refreshPcs();
 	}
 
 	/** Keel's desktop app on this PC is linked: it switches sync and changes the settings it manages */
 	keelLinked = $state(false);
 
+	/**
+	 * Keel syncs for this app and its link closed (Keel quit) or came back: the connections were
+	 * Keel's, so they're gone here; back, Keel hands this window the ones there are again.
+	 */
+	async #keelLink(linked: boolean): Promise<void> {
+		if (!linked) {
+			this.#keel?.closed();
+			return this.#keelPaused(`Keel’s desktop app closed: ${this.names.appName} syncs again once it runs.`);
+		}
+		// (taken over already: once is enough, whatever told this window again)
+		if (this.#keelActive) return;
+		this.#keelActive = true;
+		this.problem = null;
+		try {
+			this.info = await this.#call<DesktopInfo>('sync_start');
+			await this.#keel?.attach();
+			await Promise.all([this.refreshPhones(), this.refreshPcs()]);
+		} catch (e) {
+			log.warn('sync', `Can’t take over from Keel: ${errorMessage(e)}`);
+		}
+	}
+
+	/** This window runs the sync of the connections Keel holds for the app (it attached) */
+	#keelActive = false;
+
+	/** Keel doesn't run the networking for this app now: the connections (Keel's) are gone here */
+	#keelPaused(problem: string): void {
+		this.#keelActive = false;
+		for (const [conn, c] of this.#connections) {
+			c.closed();
+			this.#connections.delete(conn);
+		}
+		this.problem = problem;
+		log.warn('sync', problem);
+	}
+
+	/**
+	 * "Let Keel sync": Keel's desktop app syncs for this app from now on, or the app itself again.
+	 * Keel decides and makes the switch (it writes the setting, takes or frees the ports, and tells
+	 * this window, which starts anew); an error if Keel isn't linked.
+	 */
+	async setKeelSyncs(on: boolean): Promise<void> {
+		// (Keel isn't there, e.g. uninstalled: the app turns it off by itself, and syncs itself again)
+		if (!this.keelLinked && !on) {
+			const text = await invoke<string | null>('keel_settings_read').catch(() => null);
+			const settings = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+			await invoke('keel_settings_write', { text: JSON.stringify({ ...settings, keelSyncs: false }) });
+			log.info('sync', 'Keel no longer syncs for this app (changed here: Keel isn’t running)');
+			location.reload();
+			return;
+		}
+		if (!this.keelLinked) throw new Error('Open Keel to change this.');
+		await invoke('keel_local_send', { text: JSON.stringify({ t: 'keel-syncs', on }) });
+		log.info('sync', on ? 'Asked Keel to sync for this app' : 'Asked Keel to stop syncing for this app');
+	}
+
 	async #fromKeel(event: 'connected' | 'message' | 'closed', text?: string): Promise<void> {
 		if (event !== 'message') {
 			this.keelLinked = event === 'connected';
 			if (this.keelLinked) log.info('sync', 'Keel’s desktop app is linked');
+			if (this.#keel) return this.#keelLink(event === 'connected');
 			if (this.keelLinked) await this.#tellKeel();
 			return;
 		}
@@ -418,8 +537,20 @@ export class DesktopSync<D extends object, S> {
 		} catch {
 			return;
 		}
+		// (Keel syncs for this app, but doesn't run now (its Connect is off), or runs again)
+		if (this.#keel && message.t === 'paused') return this.#keelPaused(`Keel’s Connect is off: ${this.names.appName} syncs once it’s on.`);
+		if (this.#keel && message.t === 'resume') return this.#keelLink(true);
+		// (Keel took over syncing for this app, or let go of it: the window starts anew that way, the
+		// app's own networking off first: Keel holds the ports now)
+		const mode = (message as { keel?: unknown }).keel;
+		if (message.t === 'mode' && typeof mode === 'boolean' && mode !== (this.#keel !== null)) {
+			log.info('sync', mode ? 'Keel syncs for this app now: starting anew' : 'Keel no longer syncs for this app: starting anew');
+			if (mode) await invoke('sync_set_enabled', { enabled: false }).catch(() => undefined);
+			location.reload();
+			return;
+		}
 		try {
-			if (message.t === 'connect' && typeof message.on === 'boolean') {
+			if (message.t === 'connect' && typeof message.on === 'boolean' && !this.#keel) {
 				if (message.on !== (this.info?.enabled ?? false)) {
 					log.info('sync', `Keel turns sync ${message.on ? 'on' : 'off'}`);
 					await this.setEnabled(message.on);
@@ -453,7 +584,7 @@ export class DesktopSync<D extends object, S> {
 
 	/** Turns networking on (listening, announcing this PC, connecting to paired PCs) or off. */
 	async setEnabled(enabled: boolean): Promise<void> {
-		const switched = this.#settings.then(() => invoke<DesktopInfo>('sync_set_enabled', { enabled }));
+		const switched = this.#settings.then(() => this.#call<DesktopInfo>('sync_set_enabled', { enabled }));
 		this.#settings = switched.catch(() => undefined);
 		try {
 			this.info = await switched;
@@ -474,7 +605,7 @@ export class DesktopSync<D extends object, S> {
 	}
 
 	async refreshPcs(): Promise<void> {
-		const { paired, found } = await invoke<{ paired: PairedPc[]; found: FoundPc[] }>('sync_pcs');
+		const { paired, found } = await this.#call<{ paired: PairedPc[]; found: FoundPc[] }>('sync_pcs');
 		this.pcs = paired;
 		this.found = found;
 	}
@@ -482,34 +613,34 @@ export class DesktopSync<D extends object, S> {
 	/** The user's priority (null: the kind's default) and pin of a paired PC's address */
 	async setPcAddress(peerId: string, address: string, priority: number | null, pinned: boolean): Promise<void> {
 		if (priority !== null && !(Number.isInteger(priority) && priority >= 0 && priority <= 255)) throw new Error('The priority is a whole number from 0 to 255.');
-		await invoke('sync_pc_address_set', { peerId, address, priority, pinned });
+		await this.#call('sync_pc_address_set', { peerId, address, priority, pinned });
 		await this.refreshPcs();
 	}
 
 	/** Removes a paired PC's address (it comes back if the PC tells it again: then it really has it) */
 	async removePcAddress(peerId: string, address: string): Promise<void> {
-		await invoke('sync_pc_address_remove', { peerId, address });
+		await this.#call('sync_pc_address_remove', { peerId, address });
 		await this.refreshPcs();
 	}
 
 	async refreshBlocked(): Promise<void> {
-		this.blocked = await invoke<BlockedDevice[]>('sync_blocked');
+		this.blocked = await this.#call<BlockedDevice[]>('sync_blocked');
 	}
 
 	async unblock(id: string): Promise<void> {
-		await invoke('sync_unblock', { id });
+		await this.#call('sync_unblock', { id });
 		log.info('sync', `Unblocked ${this.blocked.find((b) => b.id === id)?.name ?? id}`);
 		await this.refreshBlocked();
 	}
 
 	/** Whether requests to sync from devices that aren't paired are refused without asking */
 	async setRefuseRequests(refuse: boolean): Promise<void> {
-		this.info = await invoke<DesktopInfo>('sync_set_refuse_requests', { refuse });
+		this.info = await this.#call<DesktopInfo>('sync_set_refuse_requests', { refuse });
 	}
 
 	/** Whether sync is on when the app starts */
 	async setStartup(startup: SyncStartup): Promise<void> {
-		this.info = await invoke<DesktopInfo>('sync_set_startup', { startup });
+		this.info = await this.#call<DesktopInfo>('sync_set_startup', { startup });
 	}
 
 	#pairingEvent(event: PairingEvent): void {
@@ -538,7 +669,7 @@ export class DesktopSync<D extends object, S> {
 		this.pcPairingResult = null;
 		this.pcPairingStarting = peerId;
 		try {
-			await invoke('sync_pc_pair', { peerId });
+			await this.#call('sync_pc_pair', { peerId });
 		} catch (e) {
 			this.pcPairingStarting = null;
 			throw e;
@@ -550,30 +681,30 @@ export class DesktopSync<D extends object, S> {
 		const shown = this.pcPairing;
 		if (!shown) return;
 		// (the code goes along: a confirmation never applies to another pairing's code)
-		await invoke('sync_pc_pair_confirm', { code: shown.code });
+		await this.#call('sync_pc_pair_confirm', { code: shown.code });
 		if (this.pcPairing === shown) this.pcPairing = { ...shown, confirmed: true };
 	}
 
 	cancelPcPairing(): Promise<void> {
 		this.pcPairing = null;
 		this.pcPairingStarting = null;
-		return invoke('sync_pc_pair_cancel');
+		return this.#call('sync_pc_pair_cancel');
 	}
 
 	/** Other PCs may start pairing with this one only while the Settings dialog is open */
 	setPairingAllowed(allowed: boolean): void {
-		this.#settings = this.#settings.then(() => invoke('sync_pc_pairing_allowed', { allowed })).catch(() => undefined);
+		this.#settings = this.#settings.then(() => this.#call('sync_pc_pairing_allowed', { allowed })).catch(() => undefined);
 	}
 
 	/** Unpairs a PC: neither syncs with the other any more (until paired again). */
 	async forgetPc(peerId: string): Promise<void> {
-		await invoke('sync_forget_pc', { peerId });
+		await this.#call('sync_forget_pc', { peerId });
 		this.manager.forgetDevice(peerId);
 		await this.#options.workspace.forgetPeer(peerId);
 		await this.refreshPcs();
 	}
 
 	async rename(name: string): Promise<void> {
-		this.info = await invoke<DesktopInfo>('sync_rename', { name });
+		this.info = await this.#call<DesktopInfo>('sync_rename', { name });
 	}
 }

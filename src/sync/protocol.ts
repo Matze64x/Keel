@@ -123,6 +123,8 @@ class Data<D extends object, S> {
 
 export interface PeerSessionOptions<D extends object, S> {
 	readonly self: DeviceInfo;
+	/** This session answers the other side starting over: its hello says so (`again`) */
+	readonly again?: boolean;
 	/** Whether this side merges (else it's the client and starts the rounds) */
 	readonly merger: boolean;
 	readonly store: SyncStore<D>;
@@ -190,8 +192,11 @@ export class PeerSession<D extends object, S> {
 		if (this.#started) return;
 		this.#started = true;
 		const { self, format, store } = this.#options;
-		const hello = (dataset: Dataset | null) =>
-			this.#options.send({ type: 'hello', protocol: SYNC_PROTOCOL, format: format.version, device: self, ...(dataset ? { dataset } : {}) });
+		const hello = (dataset: Dataset | null) => {
+			// (closed meanwhile: the connection is another session's now)
+			if (this.#closed) return;
+			this.#options.send({ type: 'hello', protocol: SYNC_PROTOCOL, format: format.version, device: self, ...(dataset ? { dataset } : {}), ...(this.#options.again ? { again: true as const } : {}) });
+		};
 		// (a store without data sets: introduced at once, as always)
 		if (!store.ensureDataset) return hello(null);
 		this.#queue = this.#queue.then(async () => hello(await this.#readDataset())).catch((e: unknown) => this.#fail(e instanceof Error ? e : new Error(String(e))));

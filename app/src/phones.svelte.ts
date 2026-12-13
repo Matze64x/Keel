@@ -184,6 +184,16 @@ export class PhoneHub {
 		await Promise.all(identifiers.map((identifier) => this.#backend.invoke('keel_phones_stop', { identifier }).catch(() => undefined)));
 	}
 
+	/** Stops answering phones for one app (Keel syncs for it from now on: its ports are needed) */
+	async stopOne(identifier: string): Promise<void> {
+		if (!this.serving[identifier]) return;
+		const { [identifier]: _, ...rest } = this.serving;
+		this.serving = rest;
+		this.#drop((s) => s.identifier === identifier);
+		await this.#standIns?.stop(identifier, { flush: true });
+		await this.#backend.invoke('keel_phones_stop', { identifier }).catch(() => undefined);
+	}
+
 	/** It stopped by itself: the app starts (its server is replaced at the next serve, not stopped here: a newer one may be running already) */
 	#released(identifier: string): void {
 		log.info('keel', `${identifier} started: Keel no longer answers phones in its place`);

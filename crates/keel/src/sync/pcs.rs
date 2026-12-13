@@ -349,6 +349,7 @@ enum Out {
 
 struct Conn {
     peer_id: String,
+    peer_name: String,
     /// Dialed by the PC with the lower id (the one both sides keep)
     preferred: bool,
     /// Dialed here (else the other PC dialed it)
@@ -658,6 +659,11 @@ impl PcNet {
 
     pub fn found(&self) -> Vec<FoundPc> {
         self.shared.found_list()
+    }
+
+    /// The connections to paired PCs now: number, id and name
+    pub fn connections(&self) -> Vec<(u64, String, String)> {
+        self.shared.conns.lock().unwrap().iter().map(|(conn, c)| (*conn, c.peer_id.clone(), c.peer_name.clone())).collect()
     }
 
     /// The address each connected PC is connected over, by its id
@@ -1393,7 +1399,8 @@ fn end_ask(shared: &Shared, attempt: u64, peer_id: &str, result: Result<Answer, 
 /// Registers a connection to a paired PC. If there is one already, both PCs keep the one dialed by
 /// the lower id (a reconnection replaces the old one); None: this one is dropped.
 /// `replace`: dialed over a better address, it replaces the one there is in any case.
-fn register(shared: &Shared, peer_id: &str, fingerprint: &str, preferred: bool, replace: bool, origin: Origin) -> Option<(u64, mpsc::UnboundedReceiver<Out>)> {
+#[allow(clippy::too_many_arguments)]
+fn register(shared: &Shared, peer_id: &str, peer_name: &str, fingerprint: &str, preferred: bool, replace: bool, origin: Origin) -> Option<(u64, mpsc::UnboundedReceiver<Out>)> {
     if shared.stopped() {
         return None;
     }
@@ -1415,7 +1422,7 @@ fn register(shared: &Shared, peer_id: &str, fingerprint: &str, preferred: bool, 
         Origin::Dialed(address) => (true, address),
         Origin::Accepted(address) => (false, address),
     };
-    conns.insert(conn, Conn { peer_id: peer_id.into(), preferred, dialed_here, address, tx });
+    conns.insert(conn, Conn { peer_id: peer_id.into(), peer_name: peer_name.into(), preferred, dialed_here, address, tx });
     drop(conns);
     // (connected after all, e.g. it paired this PC itself: no longer refused)
     if shared.state.lock().unwrap().pc(peer_id).is_some_and(|pc| pc.refused_at.is_some()) {
@@ -1438,7 +1445,7 @@ enum Origin {
 async fn run_connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(shared: Arc<Shared>, stream: S, peer_id: String, peer_name: String, fingerprint: String, origin: Origin, replace: bool) {
     let dialed_here = matches!(origin, Origin::Dialed(..));
     let dialed_by_lower = if dialed_here { shared.self_id < peer_id } else { peer_id < shared.self_id };
-    let Some((conn, mut outbox)) = register(&shared, &peer_id, &fingerprint, dialed_by_lower, replace, origin) else {
+    let Some((conn, mut outbox)) = register(&shared, &peer_id, &peer_name, &fingerprint, dialed_by_lower, replace, origin) else {
         return log::info!("PC {peer_name} ({peer_id}): connection not kept (another one is, or it was removed meanwhile)");
     };
     log::info!("PC connection {conn}: {peer_name} ({peer_id})");
@@ -2078,20 +2085,20 @@ mod tests {
         let (b, fp) = ("000000000000000b", "ff".repeat(32));
         let at = Origin::Dialed("127.0.0.1:1".parse().unwrap());
         // only a paired PC with that key
-        assert!(register(shared, b, &fp, true, false, at).is_none());
+        assert!(register(shared, b, "Beta", &fp, true, false, at).is_none());
         a.state.lock().unwrap().pair_pc(paired(b, "Beta", fp.clone(), None));
-        assert!(register(shared, b, &"ee".repeat(32), true, false, at).is_none());
-        let (_, mut first) = register(shared, b, &fp, false, false, at).unwrap();
-        let (_, mut preferred) = register(shared, b, &fp, true, false, at).unwrap();
+        assert!(register(shared, b, "Beta", &"ee".repeat(32), true, false, at).is_none());
+        let (_, mut first) = register(shared, b, "Beta", &fp, false, false, at).unwrap();
+        let (_, mut preferred) = register(shared, b, "Beta", &fp, true, false, at).unwrap();
         assert!(matches!(first.try_recv(), Ok(Out::Close)));
         // one dialed by the higher id doesn't replace it
-        assert!(register(shared, b, &fp, false, false, at).is_none());
+        assert!(register(shared, b, "Beta", &fp, false, false, at).is_none());
         assert!(preferred.try_recv().is_err());
         // a new one dialed by the lower id (a reconnection) does
-        let (_, mut newer) = register(shared, b, &fp, true, false, at).unwrap();
+        let (_, mut newer) = register(shared, b, "Beta", &fp, true, false, at).unwrap();
         assert!(matches!(preferred.try_recv(), Ok(Out::Close)));
         // one dialed over a better address does, whoever dialed it
-        let (_, _best) = register(shared, b, &fp, false, true, at).unwrap();
+        let (_, _best) = register(shared, b, "Beta", &fp, false, true, at).unwrap();
         assert!(matches!(newer.try_recv(), Ok(Out::Close)));
     }
 
@@ -2235,7 +2242,7 @@ mod tests {
         a.wait(|e| matches!(e, PcEvent::Closed { conn } if conn == conn_a).then_some(()));
         std::thread::sleep(Duration::from_millis(200));
         assert!(std::net::TcpStream::connect_timeout(&b.net.local_addr(), Duration::from_secs(1)).is_err());
-        assert!(register(&b.net.shared, &a.id, &a.net.shared.fingerprint, true, false, Origin::Accepted("127.0.0.1:1".parse().unwrap())).is_none());
+        assert!(register(&b.net.shared, &a.id, "Alpha", &a.net.shared.fingerprint, true, false, Origin::Accepted("127.0.0.1:1".parse().unwrap())).is_none());
         // A keeps trying (and failing) to reach B; B never reports a connection again
         a.net.shared.wake_dialer.notify_one();
         std::thread::sleep(Duration::from_millis(500));

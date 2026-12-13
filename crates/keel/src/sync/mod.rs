@@ -260,6 +260,17 @@ pub struct PcsInfo {
     found: Vec<pcs::FoundPc>,
 }
 
+/// A connection as `sync-connected` describes it
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionInfo {
+    pub conn: u64,
+    pub peer_id: String,
+    pub peer_name: String,
+    /// "phone" or "pc"
+    pub kind: &'static str,
+}
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct ConnectedPayload {
@@ -558,10 +569,15 @@ impl SyncNet {
         self.shared.lock().unwrap().is_some()
     }
 
-    /// The window starts: networking off (it must listen for events before it's turned on)
+    /// The window starts: networking off (it must listen for events before it's turned on), and the
+    /// state read anew (Keel's desktop app may have changed it meanwhile, e.g. while it synced for the app)
     pub fn start(&self) -> Result<SyncInfo, String> {
         with_inner(self, |inner| {
             stop_serving(inner);
+            match SyncState::parse(&std::fs::read_to_string(&inner.path).map_err(|e| format!("Can't load the sync settings: {e}"))?, inner.config.default_port) {
+                Ok(state) => *inner.state.lock().unwrap() = state,
+                Err(e) => return Err(format!("Can't load the sync settings: {e}")),
+            }
             // (a reloaded window has no dialog open)
             inner.pairing_allowed = false;
             Ok(info(inner))
@@ -594,6 +610,21 @@ impl SyncNet {
         }
     }
 
+    /// The phones and PCs connected now (Keel's desktop app hands them to the app's window when it
+    /// takes over, and back)
+    pub fn connections(&self) -> Vec<ConnectionInfo> {
+        let guard = self.shared.lock().unwrap();
+        let Some(running) = guard.as_ref().and_then(|i| i.running.as_ref()) else { return Vec::new() };
+        let mut list: Vec<ConnectionInfo> = running.pcs.as_ref().map(|p| p.connections()).unwrap_or_default().into_iter().map(|(conn, peer_id, peer_name)| ConnectionInfo { conn, peer_id, peer_name, kind: "pc" }).collect();
+        let (tx, rx) = mpsc::channel();
+        if running.commands.send(Command::Connections(tx)).is_ok()
+            && let Ok(phones) = rx.recv_timeout(Duration::from_secs(2))
+        {
+            list.extend(phones.into_iter().map(|(conn, peer_id, peer_name)| ConnectionInfo { conn, peer_id, peer_name, kind: "phone" }));
+        }
+        list
+    }
+
     /// The sync state (shared with the networking: a change shows at once)
     pub fn state(&self) -> Option<Arc<Mutex<SyncState>>> {
         self.shared.lock().unwrap().as_ref().map(|i| Arc::clone(&i.state))
@@ -603,6 +634,7 @@ impl SyncNet {
     pub fn call(&self, command: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
         match command {
             "sync_start" => json(self.start()),
+            "sync_info" => json(with_inner(self, |inner| Ok(info(inner)))),
             "sync_set_enabled" => json(self.set_enabled(arg(args, "enabled")?)),
             "sync_pairing_start" => json(self.pairing_start()),
             "sync_pairing_stop" => json(self.pairing_stop()),
