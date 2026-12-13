@@ -28,6 +28,7 @@ export { touchFirst } from './pointer';
 export { default as Segmented } from './Segmented.svelte';
 export { default as SelectableList } from './SelectableList.svelte';
 export { default as ShortcutHelp } from './ShortcutHelp.svelte';
+export { default as StatusSwitch } from './StatusSwitch.svelte';
 export { displayKeys, ShortcutRegistry, shortcuts, type Shortcut } from './shortcuts.svelte';
 export { stopTouchDefaults } from './touch';
 export { applyTheme, effectiveTheme, followTheme, isThemeChoice, THEME_CHOICES, type Theme, type ThemeChoice } from './theme.svelte';

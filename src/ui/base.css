@@ -13,11 +13,14 @@
  *   theme --surface is the lighter one (white on a tinted page), in a dark theme too (a little
  *   lighter than the near-black page).
  * - --accent: the app's own color (the main action, the current tab, links).
- * - --positive: on, done, right, income (the sync switch when on). --negative: errors, wrong,
+ * - --positive: on, done, right, income. --negative: errors, wrong,
  *   delete and other destructive actions, expenses. --warning: something to look at, not an error.
  *
  * Light and dark (keel/ui `followTheme`): the light colors on `:root`, the dark ones on
  * `:root[data-theme='dark']`.
+ *
+ * Keel's own colors, the same in every app (the app doesn't set them): --status-on and
+ * --status-problem, the header's switch (StatusSwitch: the sync switch, Keel's Connect).
  */
 
 :root {
@@ -30,6 +33,13 @@
 	color: var(--text);
 	background: var(--bg);
 	-webkit-text-size-adjust: 100%;
+
+	--status-on: #15803d;
+	--status-problem: #c81e1e;
+}
+:root[data-theme='dark'] {
+	--status-on: #b8f53b;
+	--status-problem: #ff4d4d;
 }
 
 /* light or dark as set by followTheme (data-theme). Before it runs, the app's index.html has
@@ -45,6 +55,8 @@
 	:root[data-theme='auto'] {
 		color-scheme: dark;
 		background: #000;
+		--status-on: #b8f53b;
+		--status-problem: #ff4d4d;
 	}
 }
 

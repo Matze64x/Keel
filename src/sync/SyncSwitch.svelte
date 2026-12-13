@@ -9,6 +9,7 @@
 <script lang="ts" generics="D extends object, S">
 	import { errorMessage } from '../ui/errors';
 	import Modal from '../ui/Modal.svelte';
+	import StatusSwitch from '../ui/StatusSwitch.svelte';
 	import { showError } from '../ui/notice-list.svelte';
 	import { DesktopSync, type AskAnswer } from './desktop-sync.svelte';
 	import type { PhoneSync } from './phone-sync.svelte';
@@ -84,17 +85,16 @@
 	}
 </script>
 
-<label class="sync {shown.look}" title={shown.details ?? 'Sync with your devices on the local network'}>
-	<input
-		type="checkbox"
-		role="switch"
-		aria-label="Sync"
-		checked={desktop?.viaKeel ? desktop.keelActive : enabled}
-		disabled={switching || !canChange || (desktop?.viaKeel ?? false)}
-		onchange={(e) => void toggle(e.currentTarget)}
-	/>
-	<span class="text" aria-live="polite">{shown.text}</span>
-</label>
+<StatusSwitch
+	class="sync"
+	label="Sync"
+	text={shown.text}
+	look={shown.look}
+	title={shown.details ?? 'Sync with your devices on the local network'}
+	checked={desktop?.viaKeel ? desktop.keelActive : enabled}
+	disabled={switching || !canChange || (desktop?.viaKeel ?? false)}
+	onchange={(input) => void toggle(input)}
+/>
 
 {#if asked && hidden !== asked.code}
 	<Modal title="Sync with {asked.peerName}?" compact onclose={() => (hidden = asked.code)}>
@@ -156,45 +156,5 @@
 		display: flex;
 		gap: 0.5rem;
 		justify-content: flex-end;
-	}
-	.sync {
-		display: flex;
-		align-items: center;
-		gap: 0.6rem;
-		min-height: var(--tap, 2.25rem);
-		padding: 0 0.75rem 0 0.3rem;
-		border: 1px solid var(--control-border);
-		border-radius: 999px;
-		color: var(--muted);
-		white-space: nowrap;
-		cursor: pointer;
-	}
-	.sync.on {
-		border-color: var(--positive, var(--accent));
-		color: var(--positive, var(--accent));
-	}
-	.sync.problem {
-		border-color: var(--negative);
-		color: var(--negative);
-		font-weight: 600;
-	}
-	.sync:has(input:focus-visible) {
-		outline: 2px solid var(--focus, var(--accent));
-		outline-offset: 2px;
-	}
-	input:focus-visible {
-		outline: none;
-	}
-	input[role='switch']:checked {
-		background: var(--positive, var(--accent));
-		border-color: var(--positive, var(--accent));
-	}
-	input[role='switch']:checked::before {
-		background: var(--surface);
-	}
-	@media (max-width: 40rem) {
-		.sync {
-			font-size: 0.9rem;
-		}
 	}
 </style>

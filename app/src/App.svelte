@@ -7,7 +7,7 @@
 -->
 <script lang="ts">
 	import { AppSection } from 'keel/settings';
-	import { AppHeader, errorMessage, Modal, ThemeSetting } from 'keel/ui';
+	import { AppHeader, errorMessage, Modal, StatusSwitch, ThemeSetting } from 'keel/ui';
 	import { invoke } from '@tauri-apps/api/core';
 	import { listen } from '@tauri-apps/api/event';
 	import { untrack } from 'svelte';
@@ -261,21 +261,20 @@
 <div class="page">
 	<AppHeader title="Keel" onsettings={() => (settingsOpen = true)}>
 		{#snippet tools()}
-			<label class="switch">
-				<input
-					type="checkbox"
-					role="switch"
-					checked={net.enabled}
-					disabled={!net.info}
-					onchange={(e) => {
-						const on = e.currentTarget.checked;
-						// (shows the state there is: it changes when it's switched, not if switching fails)
-						e.currentTarget.checked = net.enabled;
-						void connect(on);
-					}}
-				/>
-				Connect
-			</label>
+			<StatusSwitch
+				label="Connect"
+				text={switchFailure ? 'Connect failed' : net.enabled ? 'Connect on' : 'Connect off'}
+				look={switchFailure ? 'problem' : net.enabled ? 'on' : 'off'}
+				title="Connect to Keel on your other PCs, and answer phones for the apps"
+				checked={net.enabled}
+				disabled={!net.info}
+				onchange={(input) => {
+					const on = input.checked;
+					// (shows the state there is: it changes when it's switched, not if switching fails)
+					input.checked = net.enabled;
+					void connect(on);
+				}}
+			/>
 			<button type="button" onclick={() => (pcsOpen = true)}>Other PCs{net.pcs.length ? ` (${peersConnected}/${net.pcs.length})` : ''}</button>
 		{/snippet}
 	</AppHeader>
@@ -344,11 +343,6 @@
 		gap: 0.4rem 1rem;
 		padding: 0.4rem 0.75rem;
 		font-size: 0.9rem;
-	}
-	.switch {
-		display: flex;
-		align-items: center;
-		gap: 0.4rem;
 	}
 	.settings {
 		display: grid;
