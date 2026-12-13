@@ -34,6 +34,8 @@ export interface InstalledApp {
 	readonly served: boolean;
 	/** Its keel-settings.json (null: none, it isn't on a version that has it) */
 	readonly settings: KeelSettingsView | null;
+	/** Its keel-update.json: the installed version, and why Keel can't update it (missing or null: it's on a version that doesn't tell) */
+	readonly update?: { readonly version: string; readonly problem: string | null } | null;
 }
 
 export interface KeelSettingsView {

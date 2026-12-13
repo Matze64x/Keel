@@ -1,0 +1,89 @@
+/**
+ * Keel updating this PC's closed apps (src/app-updates.svelte.ts): it checks only the apps it can
+ * update, installs at once only for a closed app set to Automatic, and forgets an installed update.
+ */
+import { describe, expect, it } from 'vitest';
+import { AppUpdates, isNewer } from '../src/app-updates.svelte';
+import type { InstalledApp } from '../src/apps';
+
+const app = (identifier: string, extra: Partial<InstalledApp> = {}): InstalledApp => ({
+	name: identifier,
+	identifier,
+	state: 'closed',
+	error: null,
+	deviceName: null,
+	deviceId: null,
+	fingerprint: null,
+	tcpPort: null,
+	udpPort: null,
+	iceUfrag: null,
+	icePass: null,
+	phones: [],
+	pcs: [],
+	dataset: null,
+	served: false,
+	settings: { updates: 'auto', backupPath: null, backupWrittenAt: null },
+	update: { version: '2026.1130.7', problem: null },
+	...extra,
+});
+
+function backend() {
+	const calls: string[] = [];
+	let reloads = 0;
+	const invoke = async <T,>(command: string, args: Record<string, unknown> = {}): Promise<T> => {
+		calls.push(`${command} ${String(args['identifier'])}`);
+		if (command === 'keel_app_update_check') return { version: '2026.1201.3', display: '2026-12-01 abc1234' } as T;
+		if (command === 'keel_app_update_install') return '2026.1201.3' as T;
+		throw new Error(`unknown ${command}`);
+	};
+	return { calls, invoke, reload: async () => void reloads++, reloads: () => reloads };
+}
+
+describe('Keel updating the closed apps', () => {
+	it('checks only the apps it can update', async () => {
+		const b = backend();
+		const updates = new AppUpdates(b.invoke, b.reload);
+		await updates.check([app('a'), app('old', { update: null }), app('portable', { update: { version: '1', problem: 'portable' } })]);
+		expect(b.calls).toEqual(['keel_app_update_check a']);
+		expect(updates.found['a']?.version).toBe('2026.1201.3');
+	});
+
+	it('installs at once only for a closed app set to Automatic, then forgets the update', async () => {
+		const b = backend();
+		const updates = new AppUpdates(b.invoke, b.reload);
+		const apps = [app('auto'), app('manual', { settings: { updates: 'ask', backupPath: null, backupWrittenAt: null } }), app('open', { state: 'running' })];
+		await updates.check(apps);
+		await updates.auto(apps);
+		expect(b.calls.filter((c) => c.startsWith('keel_app_update_install'))).toEqual(['keel_app_update_install auto']);
+		expect(Object.keys(updates.found).sort()).toEqual(['manual', 'open']);
+		expect(updates.installing.size).toBe(0);
+		expect(b.reloads()).toBe(1);
+		// Manual: installed when the user says so
+		await updates.install(apps[1]!);
+		expect(Object.keys(updates.found)).toEqual(['open']);
+	});
+
+	it('offers only a version newer than the installed one; a failed automatic update waits for the next check', async () => {
+		expect(isNewer('2026.1201.3', '2026.1130.7')).toBe(true);
+		expect(isNewer('2026.1130.10', '2026.1130.9')).toBe(true);
+		expect(isNewer('2026.1130.7', '2026.1130.7')).toBe(false);
+		expect(isNewer('x', '2026.1130.7')).toBe(false);
+		const calls: string[] = [];
+		const invoke = async <T,>(command: string): Promise<T> => {
+			calls.push(command);
+			if (command === 'keel_app_update_check') return { version: '2026.1201.3', display: null } as T;
+			throw new Error('The installer failed.');
+		};
+		const updates = new AppUpdates(invoke, async () => undefined);
+		const a = app('a');
+		await updates.check([a]);
+		// (it updated itself meanwhile: nothing to offer)
+		expect(updates.newerFor({ ...a, update: { version: '2026.1201.3', problem: null } })).toBeNull();
+		await updates.auto([a]);
+		await updates.auto([a]);
+		expect(calls.filter((c) => c === 'keel_app_update_install')).toHaveLength(1);
+		await updates.check([a]);
+		await updates.auto([a]);
+		expect(calls.filter((c) => c === 'keel_app_update_install')).toHaveLength(2);
+	});
+});

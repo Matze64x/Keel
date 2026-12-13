@@ -64,6 +64,25 @@ pub struct AppView {
     served: bool,
     /// Its keel-settings.json (null: none, the app isn't on a version that has it, or damaged)
     settings: Option<KeelSettingsView>,
+    /// Its keel-update.json (null: none, the app isn't on a version that writes it)
+    update: Option<AppUpdateView>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUpdateView {
+    /// The installed version
+    version: String,
+    /// Why Keel can't update it (null: it can)
+    problem: Option<String>,
+}
+
+fn update_view(dir: &std::path::Path) -> Option<AppUpdateView> {
+    match keel::updater::read_update_info(dir) {
+        Ok(Some(info)) => Some(AppUpdateView { problem: keel::updater::app_update_problem(&info), version: info.version }),
+        Ok(None) => None,
+        Err(e) => Some(AppUpdateView { version: String::new(), problem: Some(e) }),
+    }
 }
 
 #[derive(Serialize)]
@@ -95,6 +114,7 @@ fn settings_view(dir: &std::path::Path) -> Option<KeelSettingsView> {
 
 fn view(app: InstalledApp, served: bool) -> AppView {
     let settings = settings_view(&app.dir);
+    let update = update_view(&app.dir);
     let state = match app.state {
         // (Keel itself holds its lock while answering phones in its place)
         _ if served => "closed",
@@ -129,6 +149,7 @@ fn view(app: InstalledApp, served: bool) -> AppView {
         dataset: sync.as_ref().and_then(|s| s.dataset.clone()),
         served,
         settings,
+        update,
     }
 }
 
@@ -291,6 +312,102 @@ fn keel_mirror_dataset(app: AppHandle, serving: State<'_, Serving>, nets: State<
         change
     })?;
     Ok(now)
+}
+
+/// The updates found for the apps (by identifier), to install; and the apps being updated now
+#[derive(Default)]
+struct AppUpdates {
+    found: Mutex<HashMap<String, keel::updater::Update>>,
+    installing: Mutex<std::collections::HashSet<String>>,
+}
+
+/// Asks an app's releases whether a version newer than the installed one is out (null: none)
+#[tauri::command(async)]
+async fn keel_app_update_check(app: AppHandle, identifier: String) -> Result<Option<keel::updater::Found>, String> {
+    let known = known(&identifier)?;
+    let dir = data_root(&app)?.join(known.identifier);
+    let info = keel::updater::read_update_info(&dir)?.ok_or("Open the app once with its latest version: Keel can update it from then on.")?;
+    let found = keel::updater::check_app(&app, &info, known.name).await?;
+    let updates = app.state::<AppUpdates>();
+    let mut stored = updates.found.lock().unwrap();
+    Ok(match found {
+        Some((found, update)) => {
+            stored.insert(identifier, update);
+            Some(found)
+        }
+        None => {
+            stored.remove(&identifier);
+            None
+        }
+    })
+}
+
+/// Whether the closed app is starting (or runs): linked to Keel, attached to Keel's networking for
+/// it, or asking for its lock (`keel.want`)
+fn app_starting(app: &AppHandle, identifier: &str, dir: &std::path::Path) -> bool {
+    app.state::<Links>().0.lock().unwrap().as_ref().is_some_and(|s| s.link_of(identifier).is_some())
+        || app.state::<Nets>().0.lock().unwrap().get(identifier).is_some_and(|n| n.attached.load(std::sync::atomic::Ordering::SeqCst))
+        || keel::desktop::lock::wanted(dir)
+}
+
+/// Installs the update the last check found for a closed app (its own installer, quietly); the
+/// version installed
+#[tauri::command(async)]
+async fn keel_app_update_install(app: AppHandle, identifier: String) -> Result<String, String> {
+    let known = known(&identifier)?;
+    let dir = data_root(&app)?.join(known.identifier);
+    // (one at a time per app)
+    if !app.state::<AppUpdates>().installing.lock().unwrap().insert(identifier.clone()) {
+        return Err(format!("{} is being updated.", known.name));
+    }
+    let result = install_update(&app, &identifier, known, &dir).await;
+    if let Err(e) = &result {
+        log::warn!("can't update {}: {e}", known.name);
+    }
+    app.state::<AppUpdates>().installing.lock().unwrap().remove(&identifier);
+    result
+}
+
+/// Known limit: an app opened during the installer's few seconds starts anyway (its start waits for
+/// its lock only 3 s); on Windows the installer then ends it. The checks right before it keep that
+/// window short.
+async fn install_update(app: &AppHandle, identifier: &str, known: &'static keel::known::KnownApp, dir: &std::path::Path) -> Result<String, String> {
+    let running = || format!("Close {} first.", known.name);
+    // (kept until it's installed: a failed try can be made again)
+    let update = app.state::<AppUpdates>().found.lock().unwrap().get(identifier).cloned().ok_or("No update to install: check first.")?;
+    let version = update.version.clone();
+    // (it may have updated itself meanwhile, when it exited)
+    let installed = keel::updater::read_update_info(dir)?.map(|info| info.version).unwrap_or_default();
+    if !keel::updater::is_newer(&version, &installed) {
+        app.state::<AppUpdates>().found.lock().unwrap().remove(identifier);
+        return Ok(installed);
+    }
+    // downloaded first, without holding the app: it may start meanwhile
+    let package = keel::updater::download_app(&update).await?;
+    // closed: Keel answering in its place holds its lock itself; else its lock is taken here while
+    // the installer runs; and it isn't starting (an installer would end it on Windows)
+    if app_starting(app, identifier, dir) {
+        return Err(running());
+    }
+    let served = || app.state::<Serving>().0.lock().unwrap().get(identifier).is_some_and(PhoneServer::serving);
+    let _locked = if served() {
+        None
+    } else {
+        match keel::desktop::lock::lock_closed(dir) {
+            Ok(locked) => Some(locked),
+            Err(AppState::Running) => return Err(running()),
+            Err(_) => return Err(format!("Open {} once with its latest version first.", known.name)),
+        }
+    };
+    if app_starting(app, identifier, dir) || (_locked.is_none() && !served()) {
+        return Err(running());
+    }
+    let cache = app.path().app_cache_dir().map_err(|e| format!("Can't find Keel's cache folder: {e}"))?;
+    log::info!("updating {} to {version}", known.name);
+    keel::updater::install_app(&update, package, dir, &cache).await?;
+    log::info!("{} updated to {version}", known.name);
+    app.state::<AppUpdates>().found.lock().unwrap().remove(identifier);
+    Ok(version)
 }
 
 /// Changes a closed app's Keel settings (its keel-settings.json): the Updates choice ("auto" or
@@ -1029,7 +1146,8 @@ pub fn run() {
         .manage(Serving::default())
         .manage(Links::default())
         .manage(Nets::default())
-        .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_set_settings, keel_forget, keel_rename, keel_rename_dataset, keel_mirror_dataset, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close, keel_module_read, keel_workspace_open, keel_workspace_read, keel_workspace_commit, keel_pc_send, keel_pc_close, keel_link_open, keel_link_send, keel_link_close, keel_net_start, keel_net_stop, keel_net_call, keel_nets, keel_set_keel_syncs, keel_background, keel_set_background, keel_set_autostart, keel_set_connect_at_start, keel_quit])
+        .manage(AppUpdates::default())
+        .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_set_settings, keel_forget, keel_rename, keel_rename_dataset, keel_mirror_dataset, keel_app_update_check, keel_app_update_install, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close, keel_module_read, keel_workspace_open, keel_workspace_read, keel_workspace_commit, keel_pc_send, keel_pc_close, keel_link_open, keel_link_send, keel_link_close, keel_net_start, keel_net_stop, keel_net_call, keel_nets, keel_set_keel_syncs, keel_background, keel_set_background, keel_set_autostart, keel_set_connect_at_start, keel_quit])
         .run(tauri::generate_context!())
         .expect("error while running Keel");
 }

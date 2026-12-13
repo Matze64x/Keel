@@ -12,6 +12,7 @@
 	import { listen } from '@tauri-apps/api/event';
 	import { untrack } from 'svelte';
 	import { cantRename, renameOne, type Context } from './actions';
+	import { AppUpdates, CHECK_EVERY_MS } from './app-updates.svelte';
 	import { knownApps, listApps, type InstalledApp, type KnownApp } from './apps';
 	import Grid from './Grid.svelte';
 	import { buildGrid } from './model';
@@ -28,6 +29,8 @@
 
 	/** How often the apps' state is read while connected (an app opened or closed here) */
 	const POLL_MS = 3_000;
+	/** The first look at the apps' releases, after Keel started */
+	const FIRST_UPDATE_CHECK_MS = 60_000;
 	/** The same while Keel's window is hidden (in the background: apps that link to Keel say when
 	 * they open and close anyway, `keel-link`) */
 	const POLL_HIDDEN_MS = 30_000;
@@ -64,12 +67,15 @@
 	hub.onChange = () => net.sendInventory();
 	// (the apps running on this PC: Connect and settings reach them through their link)
 	const links = new Links();
+	// (this PC's apps updated while they're closed)
+	const appUpdates = new AppUpdates(invoke, () => load());
 	const ctx: Context = {
 		net,
 		hub,
 		links,
 		nets,
 		standIns,
+		appUpdates,
 		store,
 		invoke: async <T,>(command: string, args?: Record<string, unknown>) => {
 			try {
@@ -109,12 +115,28 @@
 			await nets.sync(loaded, net.enabled);
 			// (Keel answers phones in the place of a closed app it doesn't sync for: the old way)
 			if (net.enabled) await hub.serve(loaded.filter((a) => a.settings?.keelSyncs !== true && !nets.nets[a.identifier]));
+			// (an app set to Automatic updates that closed with an update found: installed now)
+			void appUpdates.auto(loaded);
 		} catch (e) {
 			if (n === loads) loadError = errorMessage(e);
 		}
 	}
 
 	void knownApps().then((k) => (known = k), (e: unknown) => (loadError = errorMessage(e)));
+
+	// the apps' releases: a minute after the start (not while Keel starts), then now and then
+	$effect(() => {
+		const check = () => {
+			const now = untrack(() => apps ?? []);
+			void appUpdates.check(now).then(() => appUpdates.auto(untrack(() => apps ?? [])));
+		};
+		const first = setTimeout(check, FIRST_UPDATE_CHECK_MS);
+		const timer = setInterval(check, CHECK_EVERY_MS);
+		return () => {
+			clearTimeout(first);
+			clearInterval(timer);
+		};
+	});
 	void store.load().then(() => load());
 
 	$effect(() => {

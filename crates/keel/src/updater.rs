@@ -31,7 +31,8 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::plugin::TauriPlugin;
 use tauri::{AppHandle, Manager, RunEvent, Runtime};
-use tauri_plugin_updater::{Update, UpdaterExt};
+pub use tauri_plugin_updater::Update;
+use tauri_plugin_updater::UpdaterExt;
 
 use crate::desktop::DataDir;
 
@@ -39,7 +40,7 @@ use crate::desktop::DataDir;
 const INSTALLER_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How this copy of the app gets new versions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     /// A release build installed by the app's installer: it updates itself.
@@ -53,6 +54,9 @@ pub enum Mode {
     Development,
     /// A system or architecture the releases don't have (e.g. macOS, Linux on ARM): no updates.
     Unsupported,
+    /// (read from a newer version's keel-update.json: a mode this version doesn't know)
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -278,6 +282,10 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         }
         None => app.plugin(tauri_plugin_updater::Builder::new().build())?,
     }
+    // (for Keel's desktop app, which updates the app while it's closed)
+    if let Some(dir) = app.try_state::<DataDir>() {
+        write_update_info(app, &dir.path);
+    }
     app.plugin(plugin())
 }
 
@@ -478,12 +486,23 @@ pub fn install_package<R: Runtime>(app: &AppHandle<R>, update: Update, package: 
 }
 
 fn install_os_package<R: Runtime>(app: &AppHandle<R>, update: Update, package: &[u8], restart: bool) -> Result<(), String> {
+    let data_dir = app.try_state::<DataDir>().map(|dir| dir.path.clone());
     match Os::CURRENT {
-        Os::Windows => update.restart_after_install(restart).install(package).map_err(|e| format!("Can’t install the update: {e}")),
+        Os::Windows => {
+            // (the installer ends this process: Keel's desktop app learns the version before it runs)
+            update.verify(package).map_err(|e| format!("Can’t install the update: {e}"))?;
+            if let Some(dir) = &data_dir {
+                mark_installed(dir, &update.version);
+            }
+            update.restart_after_install(restart).install(package).map_err(|e| format!("Can’t install the update: {e}"))
+        }
         Os::Linux => {
             // (verified when downloaded; again here, as Tauri's install would)
             update.verify(package).map_err(|e| format!("Can’t install the update: {e}"))?;
             run_linux_installer(package, &installer_dir(app), INSTALLER_TIMEOUT)?;
+            if let Some(dir) = &data_dir {
+                mark_installed(dir, &update.version);
+            }
             if restart {
                 app.restart();
             }
@@ -498,6 +517,207 @@ fn require_installed<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         Mode::Installed => Ok(()),
         _ => Err("This copy of the app doesn’t update itself: download the new version from its page.".into()),
     }
+}
+
+// Keel's desktop app updates the apps while they're closed: each app writes what that takes into
+// its data folder at every start (`keel-update.json`: its version, how it's installed, its program,
+// its tauri.conf.json `plugins.updater`), and Keel checks, downloads, verifies (with the app's own
+// key, through Tauri's updater) and runs the same installer the app would, quietly.
+
+/// What an app writes for Keel's desktop app, in its data folder
+pub const UPDATE_FILE: &str = "keel-update.json";
+
+/// How long an app's Windows installer may run when Keel runs it
+const WINDOWS_INSTALLER_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// `keel-update.json`: what Keel's desktop app needs to update the app while it's closed
+#[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
+pub struct UpdateInfo {
+    /// The file's version (1)
+    pub v: u32,
+    /// The installed version (after an update installed by the app or by Keel: the new one)
+    pub version: String,
+    pub mode: Mode,
+    /// The app's program
+    pub program: Option<PathBuf>,
+    /// tauri.conf.json's `plugins.updater` (pubkey, endpoints, …)
+    pub updater: Value,
+}
+
+/// Writes `keel-update.json` (quietly: without it, Keel just doesn't update the app)
+fn write_update_info<R: Runtime>(app: &AppHandle<R>, dir: &Path) {
+    let Some(updater) = app.config().plugins.0.get("updater").cloned() else { return };
+    let info = UpdateInfo { v: 1, version: app.package_info().version.to_string(), mode: mode(app), program: tauri::utils::platform::current_exe().ok(), updater };
+    if let Ok(text) = serde_json::to_vec_pretty(&info)
+        && let Err(e) = crate::desktop::write_atomic(&dir.join(UPDATE_FILE), &text)
+    {
+        log::debug!("can't write {UPDATE_FILE}: {e}");
+    }
+}
+
+/// Records a newly installed version in the app's `keel-update.json` (until the app writes it anew)
+pub fn mark_installed(dir: &Path, version: &str) {
+    if let Ok(Some(mut info)) = read_update_info(dir) {
+        info.version = version.to_string();
+        if let Ok(text) = serde_json::to_vec_pretty(&info) {
+            let _ = crate::desktop::write_atomic(&dir.join(UPDATE_FILE), &text);
+        }
+    }
+}
+
+/// An app's `keel-update.json` (None: there's none, it's on a version that doesn't write it)
+pub fn read_update_info(dir: &Path) -> Result<Option<UpdateInfo>, String> {
+    match std::fs::read(dir.join(UPDATE_FILE)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|e| format!("{UPDATE_FILE} is damaged: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("Can't read {UPDATE_FILE}: {e}")),
+    }
+}
+
+/// Why Keel can't update the app (None: it can): only an installed copy (see [`Mode`]) with a sound
+/// `plugins.updater` (as the app itself requires), on a system the releases have
+pub fn app_update_problem(info: &UpdateInfo) -> Option<String> {
+    if info.v != 1 {
+        return Some("It’s on a newer version than Keel knows: update Keel.".into());
+    }
+    if info.mode != Mode::Installed {
+        return Some("This copy doesn’t update itself (it’s portable or installed another way).".into());
+    }
+    if target(Os::CURRENT, std::env::consts::ARCH).is_none() {
+        return Some("Updates aren’t available on this system.".into());
+    }
+    if let Some(problem) = config_problem(Some(&info.updater), true) {
+        return Some(problem);
+    }
+    if !info.program.as_deref().is_some_and(Path::is_file) {
+        return Some("Its program isn’t where it was installed.".into());
+    }
+    None
+}
+
+/// Whether `candidate` is a newer version than `installed` (false if either can't be read)
+pub fn is_newer(candidate: &str, installed: &str) -> bool {
+    matches!((semver::Version::parse(candidate), semver::Version::parse(installed)), (Ok(c), Ok(i)) if c > i)
+}
+
+/// How long Keel waits for an app's `latest.json` or package (a stalled one mustn't hold the app)
+const APP_UPDATE_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Why Keel doesn't trust the app's `keel-update.json` (None: it does): the key must be Keel's own
+/// and the releases the app's own (`name`) next to Keel's (the same owner): the file is the user's
+/// to write, so it alone can't make Keel run code signed with another key
+pub fn untrusted(info: &UpdateInfo, keel_updater: Option<&Value>, name: &str) -> Option<String> {
+    let refused = || Some("Its update settings aren’t the ones Keel knows for it.".to_string());
+    let key = |config: Option<&Value>| config.and_then(|c| c.get("pubkey")).and_then(Value::as_str).map(str::trim).map(str::to_string);
+    if key(Some(&info.updater)).is_none() || key(Some(&info.updater)) != key(keel_updater) {
+        return refused();
+    }
+    let Some(keel_releases) = releases_prefix(keel_updater) else { return refused() };
+    let Some(owner) = keel_releases.strip_prefix("https://github.com/").and_then(|rest| rest.split('/').next()) else { return refused() };
+    let expected = format!("https://github.com/{owner}/{name}/releases/");
+    let endpoints = info.updater.get("endpoints").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    if endpoints.is_empty() || !endpoints.iter().all(|e| e.as_str().and_then(github_releases).is_some_and(|prefix| prefix == expected)) {
+        return refused();
+    }
+    None
+}
+
+/// Asks the app's `latest.json` (through Keel's own updater plugin, with the app's endpoints and
+/// key) whether a version newer than the installed one is out. `name`: the app's (its releases'
+/// repository). The signature binds the version through Keel's own `requireSignedVersion`
+/// (the plugin's config is Keel's: its tauri.conf.json must keep it, see `config_problem`).
+pub async fn check_app<R: Runtime>(keel: &AppHandle<R>, info: &UpdateInfo, name: &str) -> Result<Option<(Found, Update)>, String> {
+    if let Some(problem) = app_update_problem(info).or_else(|| untrusted(info, keel.config().plugins.0.get("updater"), name)) {
+        return Err(problem);
+    }
+    // (Keel's own updater must be on: its config is the one that checks the packages)
+    state(keel).map_err(|e| format!("Keel’s own updates are off: {e}"))?;
+    let os_target = target(Os::CURRENT, std::env::consts::ARCH).ok_or("Updates aren’t available on this system.")?;
+    let installed = semver::Version::parse(&info.version).map_err(|e| format!("Its version {} can’t be read: {e}", info.version))?;
+    let pubkey = info.updater.get("pubkey").and_then(Value::as_str).unwrap_or_default().to_string();
+    let endpoints = info.updater.get("endpoints").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let endpoints = endpoints.iter().filter_map(Value::as_str).map(|e| e.parse::<tauri::Url>().map_err(|err| format!("Its update address {e} isn’t valid: {err}"))).collect::<Result<Vec<_>, _>>()?;
+    let fail = |e: tauri_plugin_updater::Error| format!("Can’t check for updates: {e}");
+    let mut builder = keel
+        .updater_builder()
+        .endpoints(endpoints)
+        .map_err(fail)?
+        .pubkey(pubkey)
+        .target(os_target)
+        .timeout(APP_UPDATE_TIMEOUT)
+        .version_comparator(move |_, release| release.version > installed);
+    if let Some(program) = &info.program {
+        builder = builder.executable_path(program);
+    }
+    let Some(mut update) = builder.build().map_err(fail)?.check().await.map_err(fail)? else { return Ok(None) };
+    // (the builder's timeout covers the check only: the download gets it here)
+    update.timeout = Some(APP_UPDATE_TIMEOUT);
+    let page = update.raw_json.get("page").and_then(Value::as_str).filter(|page| is_release_page(page, Some(&info.updater))).map(str::to_string);
+    let found = Found {
+        version: update.version.clone(),
+        display: update.raw_json.get("display_version").and_then(Value::as_str).filter(|name| is_release_name(name)).map(str::to_string),
+        notes: update.body.clone(),
+        date: update.raw_json.get("pub_date").and_then(Value::as_str).map(str::to_string),
+        page,
+    };
+    Ok(Some((found, update)))
+}
+
+/// Downloads the app's update; Tauri's updater verifies its signature (with the app's key, which is
+/// Keel's) on the way
+pub async fn download_app(update: &Update) -> Result<Vec<u8>, String> {
+    let package = update.download(|_, _| {}, || {}).await.map_err(|e| format!("Can’t download the update: {e}"))?;
+    update.verify(&package).map_err(|e| format!("Can’t install the update: {e}"))?;
+    Ok(package)
+}
+
+/// Runs the app's installer (the verified `package` of `update`) quietly: the caller made sure the
+/// app is closed; `cache` is Keel's own folder for the installer while it runs. Records the new
+/// version in the app's `keel-update.json` (`dir`).
+pub async fn install_app(update: &Update, package: Vec<u8>, dir: &Path, cache: &Path) -> Result<(), String> {
+    update.verify(&package).map_err(|e| format!("Can’t install the update: {e}"))?;
+    let cache = cache.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || match Os::CURRENT {
+        Os::Linux => run_linux_installer(&package, &cache, INSTALLER_TIMEOUT),
+        Os::Windows => run_windows_installer(&package, &cache, WINDOWS_INSTALLER_TIMEOUT),
+        Os::Other => Err("Updates aren’t available on this system.".into()),
+    })
+    .await
+    .map_err(|e| format!("Can’t install the update: {e}"))??;
+    mark_installed(dir, &update.version);
+    Ok(())
+}
+
+/// Runs an app's NSIS installer (already verified) quietly as an update (`/S /UPDATE`: into the
+/// folder it's installed in, without starting the app), waits for it (at most `timeout`), removes it
+fn run_windows_installer(setup: &[u8], dir: &Path, timeout: Duration) -> Result<(), String> {
+    use std::io::Write;
+    let fail = |e: std::io::Error| format!("Can’t run the installer: {e}");
+    std::fs::create_dir_all(dir).map_err(fail)?;
+    let path = dir.join(format!("update-{}-setup.exe", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let result = (|| {
+        // (a new file: never one someone else put there)
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(fail)?;
+        file.write_all(setup).and_then(|()| file.sync_all()).map_err(fail)?;
+        drop(file);
+        let mut child = std::process::Command::new(&path).args(["/S", "/UPDATE"]).stdin(std::process::Stdio::null()).spawn().map_err(fail)?;
+        let deadline = Instant::now() + timeout;
+        let status = loop {
+            if let Some(status) = child.try_wait().map_err(fail)? {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("The installer didn’t finish within {timeout:?}."));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        if status.success() { Ok(()) } else { Err(format!("The installer failed ({status}).")) }
+    })();
+    let _ = std::fs::remove_file(&path);
+    result
 }
 
 // Commands keel/updates invokes (async: they never block the window).
@@ -601,6 +821,90 @@ mod tests {
     use serde_json::json;
 
     const RELEASE: &str = "2026.1130.7";
+
+    fn update_info(program: Option<PathBuf>) -> UpdateInfo {
+        UpdateInfo {
+            v: 1,
+            version: RELEASE.into(),
+            mode: Mode::Installed,
+            program,
+            updater: json!({ "pubkey": "key", "endpoints": ["https://github.com/Matze64x/Discipline/releases/latest/download/latest.json"], "requireSignedVersion": true }),
+        }
+    }
+
+    #[test]
+    fn keel_updates_only_an_installed_copy_with_a_sound_updater() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("discipline");
+        std::fs::write(&program, b"").unwrap();
+        let supported = target(Os::CURRENT, std::env::consts::ARCH).is_some();
+        assert_eq!(app_update_problem(&update_info(Some(program.clone()))).is_none(), supported);
+        if !supported {
+            return;
+        }
+        assert!(app_update_problem(&UpdateInfo { mode: Mode::Portable, ..update_info(Some(program.clone())) }).is_some());
+        assert!(app_update_problem(&UpdateInfo { v: 2, ..update_info(Some(program.clone())) }).unwrap().contains("update Keel"));
+        assert!(app_update_problem(&update_info(Some(dir.path().join("gone")))).is_some());
+        let mut http = update_info(Some(program.clone()));
+        http.updater["endpoints"] = json!(["http://example.com/latest.json"]);
+        assert!(app_update_problem(&http).is_some());
+        let mut dangerous = update_info(Some(program));
+        dangerous.updater["dangerousInsecureTransportProtocol"] = json!(true);
+        assert!(app_update_problem(&dangerous).is_some());
+    }
+
+    #[test]
+    fn keel_trusts_only_its_own_key_and_the_apps_own_releases() {
+        let keel = json!({ "pubkey": "key", "endpoints": ["https://github.com/Matze64x/Keel/releases/latest/download/latest.json"], "requireSignedVersion": true });
+        let info = update_info(None);
+        assert_eq!(untrusted(&info, Some(&keel), "Discipline"), None);
+        // another app's releases, another owner, another key, no endpoint
+        assert!(untrusted(&info, Some(&keel), "CashGuard").is_some());
+        let mut other_owner = info.clone();
+        other_owner.updater["endpoints"] = json!(["https://github.com/someone/Discipline/releases/latest/download/latest.json"]);
+        assert!(untrusted(&other_owner, Some(&keel), "Discipline").is_some());
+        let mut second = info.clone();
+        second.updater["endpoints"] = json!(["https://github.com/Matze64x/Discipline/releases/latest/download/latest.json", "https://example.com/latest.json"]);
+        assert!(untrusted(&second, Some(&keel), "Discipline").is_some());
+        let mut key = info.clone();
+        key.updater["pubkey"] = json!("other");
+        assert!(untrusted(&key, Some(&keel), "Discipline").is_some());
+        let mut none = info.clone();
+        none.updater["endpoints"] = json!([]);
+        assert!(untrusted(&none, Some(&keel), "Discipline").is_some());
+        assert!(untrusted(&info, None, "Discipline").is_some());
+    }
+
+    #[test]
+    fn a_newer_versions_mode_reads_as_unknown() {
+        let mut value = serde_json::to_value(update_info(None)).unwrap();
+        value["mode"] = json!("someday");
+        assert_eq!(serde_json::from_value::<UpdateInfo>(value).unwrap().mode, Mode::Unknown);
+    }
+
+    #[test]
+    fn newer_versions() {
+        assert!(is_newer("2026.1201.3", "2026.1130.7"));
+        assert!(is_newer("2026.1130.10", "2026.1130.9"));
+        assert!(!is_newer("2026.1130.7", "2026.1130.7"));
+        assert!(!is_newer("2026.1130.6", "2026.1130.7"));
+        assert!(!is_newer("x", "2026.1130.7"));
+    }
+
+    #[test]
+    fn the_update_file_round_trips_and_takes_a_newly_installed_version() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read_update_info(dir.path()).unwrap(), None);
+        let info = update_info(Some(PathBuf::from("/home/me/.local/bin/discipline")));
+        std::fs::write(dir.path().join(UPDATE_FILE), serde_json::to_vec(&info).unwrap()).unwrap();
+        assert_eq!(read_update_info(dir.path()).unwrap(), Some(info.clone()));
+        mark_installed(dir.path(), "2026.1201.3");
+        assert_eq!(read_update_info(dir.path()).unwrap().unwrap().version, "2026.1201.3");
+        // (the mode as the app writes it: lowercase)
+        assert!(std::fs::read_to_string(dir.path().join(UPDATE_FILE)).unwrap().contains("\"installed\""));
+        std::fs::write(dir.path().join(UPDATE_FILE), b"{").unwrap();
+        assert!(read_update_info(dir.path()).is_err());
+    }
 
     fn linux<'a>(exe: &'a Path, home: Option<&'a Path>) -> Installation<'a> {
         Installation { os: Os::Linux, arch: "x86_64", exe: Some(exe), binary: "discipline", version: RELEASE, portable: false, home, debug: false }

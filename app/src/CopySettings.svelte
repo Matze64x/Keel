@@ -32,6 +32,10 @@
 		copyName = shownName;
 	});
 
+	/** This PC's copy: Keel updates it while it's closed */
+	const installedHere = $derived(copy.place.at === 'here' ? copy.place.app : null);
+	const foundUpdate = $derived(installedHere ? (ctx.appUpdates?.newerFor(installedHere) ?? null) : null);
+	const updating = $derived(ctx.appUpdates?.installing.has(copy.identifier) ?? false);
 	const locked = $derived(copy.locked !== '' || busy);
 	const renameLocked = $derived(cantRename(copy) !== '' || busy);
 	const setWhy = $derived(cantSet(copy, appName));
@@ -155,6 +159,23 @@
 			<option value="ask">Manual</option>
 		</select>
 	</div>
+
+	{#if installedHere?.update}
+		<div class="field">
+			<span class="label">Version</span>
+			<div class="row">
+				<span title={installedHere.update.problem ?? undefined}>{installedHere.update.version || 'Not known'}</span>
+				{#if foundUpdate}
+					<button
+						type="button"
+						disabled={updating || installedHere.state !== 'closed'}
+						title={installedHere.state !== 'closed' ? `Close ${appName} to update it.` : undefined}
+						onclick={() => void act(() => ctx.appUpdates!.install(installedHere))}>{updating ? 'Updating…' : `Update to ${foundUpdate.display ?? foundUpdate.version}`}</button
+					>
+				{/if}
+			</div>
+		</div>
+	{/if}
 
 	{#if copy.kind === 'pc'}
 		<div class="field">

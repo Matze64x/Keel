@@ -27,7 +27,7 @@ sync = [
 # Keel's own desktop app: the installed apps' sync state
 manager = ["sync"]
 # the desktop app updates itself from the app's GitHub releases (Tauri's updater: signed packages)
-updater = ["desktop", "dep:tauri-plugin-updater", "dep:serde", "dep:serde_json"]
+updater = ["desktop", "dep:tauri-plugin-updater", "dep:semver", "dep:serde", "dep:serde_json"]
 
 [dependencies]
 log = { version = "0.4", optional = true }
@@ -50,6 +50,7 @@ mdns-sd = { version = "0.22.0", features = ["async"], optional = true }
 if-addrs = { version = "0.15", optional = true }
 # (no zip: the releases have the Windows installer itself, and Linux installs with Keel's own step)
 tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls"], optional = true }
+semver = { version = "1.0.28", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

@@ -6,6 +6,7 @@
  */
 import type { Links } from './links.svelte';
 import type { NetHub } from './nets.svelte';
+import type { AppUpdates } from './app-updates.svelte';
 import type { StandIns } from './stand-ins.svelte';
 import type { Dataset } from './apps';
 import { changeableNow, type Copy } from './model';
@@ -23,6 +24,8 @@ export interface Context {
 	readonly nets?: NetHub;
 	/** The closed apps' data, synced in their place */
 	readonly standIns?: StandIns;
+	/** This PC's apps updated while they're closed */
+	readonly appUpdates?: AppUpdates;
 	/** This PC's desktop side (Keel's commands, app/src-tauri) */
 	readonly invoke: <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 	/** Reads this PC's apps anew (after a change here) */
