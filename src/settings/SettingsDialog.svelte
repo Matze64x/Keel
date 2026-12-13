@@ -1,15 +1,18 @@
 <!--
 	The Settings dialog, the same in every app and always in this order: Appearance (the theme, then
 	the app's own appearance settings, `appearance`), the app's own sections (`children`, each a
-	SettingsSection or DaysSection), Devices (keel/sync), Data (DataSection), App (AppSection), Done.
-	Changes apply at once.
+	SettingsSection or DaysSection), Sync (keel/sync's Devices), Data (DataSection), App
+	(AppSection), Done. A menu: the main page has a button per section, each opens as a pane with a
+	way back (`section`: the one open at first; Escape closes the dialog). Section titles are their
+	keys: each must be unique (the app's own mustn't be Appearance, Sync, Data or App). Changes apply
+	at once.
 
 	What's in a SettingsSection is styled alike in every app (SettingsSection: its direct children
 	`label`, `p`, `.muted`, e.g. `.muted.note` for "On this device only.", and `.error`). A dialog the
 	app opens from Settings goes next to `<SettingsDialog>`, not inside a section.
 -->
 <script lang="ts" generics="D extends object, S">
-	import type { Snippet } from 'svelte';
+	import { tick, untrack, type Snippet } from 'svelte';
 	import Devices from '../sync/Devices.svelte';
 	import type { DesktopSync } from '../sync/desktop-sync.svelte';
 	import type { PhoneSync } from '../sync/phone-sync.svelte';
@@ -20,6 +23,7 @@
 	import AppSection from './AppSection.svelte';
 	import DataSection from './DataSection.svelte';
 	import SettingsSection from './SettingsSection.svelte';
+	import { provideMenu } from './menu';
 	import type { DataWorkspace } from './types';
 
 	let {
@@ -38,6 +42,7 @@
 		onclose,
 		appearance,
 		children,
+		section = null,
 	}: {
 		/** The theme choice (the app stores it, per device) */
 		theme: ThemeChoice;
@@ -63,19 +68,40 @@
 		onclose: () => void;
 		/** The app's own settings under Appearance, below the theme (e.g. the date format) */
 		appearance?: Snippet;
-		/** The app's own sections, between Appearance and Devices */
+		/** The app's own sections, between Appearance and Sync */
 		children?: Snippet;
+		/** The section open when the dialog opens (its title, e.g. "Sync"); default: the main page */
+		section?: string | null;
 	} = $props();
+
+	// (the section open at first: later changes of the prop don't move the user)
+	let open = $state<string | null>(untrack(() => section));
+	let content = $state<HTMLElement>();
+	/** Opens a section or the main page; the focus goes to the back button, or back to the section's entry */
+	async function show(title: string | null) {
+		const from = open;
+		open = title;
+		await tick();
+		if (title !== null) content?.querySelector<HTMLElement>('.back')?.focus();
+		else [...(content?.querySelectorAll<HTMLElement>('.settings-entry') ?? [])].find((e) => e.dataset['title'] === from)?.focus();
+	}
+	provideMenu({
+		get open() {
+			return open;
+		},
+		show: (title) => void show(title),
+	});
 </script>
 
 <Modal title="Settings" {onclose}>
-	<div class="settings">
+	<div class="settings" class:pane={open !== null} bind:this={content}>
+		{#if open !== null}<button type="button" class="back" onclick={() => void show(null)}><span aria-hidden="true">‹</span> Settings</button>{/if}
 		<SettingsSection title="Appearance">
 			<ThemeSetting bind:value={theme} />
 			{@render appearance?.()}
 		</SettingsSection>
 		{@render children?.()}
-		<Devices {sync} {formatDate} />
+		<SettingsSection title="Sync" bare><Devices {sync} {formatDate} /></SettingsSection>
 		<DataSection {workspace} {busy} {loadFailed} syncing={sync.enabled} {clears} {shortcuts} {onimport} {onexport} {onclear} />
 		<SettingsSection title="App">
 			<AppSection {updates} />
@@ -87,12 +113,14 @@
 <style>
 	.settings {
 		display: grid;
+		gap: 0.5rem;
+	}
+	.settings.pane {
 		gap: 1rem;
 	}
-	/* a line between sections */
-	.settings > :global(section + section) {
-		border-top: 1px solid var(--border);
-		padding-top: 1rem;
+	.back {
+		justify-self: start;
+		min-height: var(--tap, auto);
 	}
 	.buttons {
 		display: flex;

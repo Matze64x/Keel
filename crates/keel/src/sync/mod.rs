@@ -245,10 +245,12 @@ pub struct AddressInfo {
     pinned: bool,
     /// Unix seconds, 0: never
     last_used: u64,
+    /// When the PC last said it has it, or it was used (Unix seconds)
+    last_seen: u64,
 }
 
 fn pc_info(pc: &state::PairedPc, connected: Option<&SocketAddr>) -> PcInfo {
-    let addresses = pc.addresses.0.iter().map(|a| AddressInfo { address: a.address.clone(), kind: a.kind(), priority: a.effective_priority(), custom_priority: a.priority.is_some(), pinned: a.pinned, last_used: a.last_used }).collect();
+    let addresses = pc.addresses.0.iter().map(|a| AddressInfo { address: a.address.clone(), kind: a.kind(), priority: a.effective_priority(), custom_priority: a.priority.is_some(), pinned: a.pinned, last_used: a.last_used, last_seen: a.last_seen }).collect();
     PcInfo { id: pc.id.clone(), name: pc.name.clone(), paired_at: pc.paired_at, refused: pc.refused_at.is_some(), addresses, waiting_address: pc.waiting_address.clone(), connected_address: connected.map(SocketAddr::to_string) }
 }
 
@@ -328,7 +330,7 @@ fn start_endpoint(inner: &mut Inner, ips: &[IpAddr]) -> Option<Vec<SocketAddr>> 
         running.stop();
     }
     if ips.is_empty() {
-        report(inner, "phones", log::Level::Warn, "no address on the home network or Tailscale: phones and PCs can't connect".into());
+        report(inner, "phones", log::Level::Warn, "not connected to a network: phones and PCs can't connect".into());
         return None;
     }
     let (port, ice) = {
@@ -655,6 +657,8 @@ impl SyncNet {
             "sync_forget_pc" => json(self.forget_pc(arg(args, "peerId")?)),
             "sync_pc_address_set" => json(self.pc_address_set(arg(args, "peerId")?, arg(args, "address")?, arg(args, "priority")?, arg(args, "pinned")?)),
             "sync_pc_address_remove" => json(self.pc_address_remove(arg(args, "peerId")?, arg(args, "address")?)),
+            "sync_pc_address_put" => json(self.pc_address_put(arg(args, "peerId")?, arg(args, "ip")?, arg(args, "replacing")?)),
+            "sync_pc_addresses_order" => json(self.pc_addresses_order(arg(args, "peerId")?, arg(args, "addresses")?)),
             "sync_blocked" => json(self.blocked()),
             "sync_unblock" => json(self.unblock(arg(args, "id")?)),
             "sync_set_refuse_requests" => json(self.set_refuse_requests(arg(args, "refuse")?)),
@@ -855,6 +859,32 @@ impl SyncNet {
             Ok(())
         })
     }
+    /// The user's address of a paired PC, by its IP (new, or in place of `replacing`): see `Addresses::put`
+    pub fn pc_address_put(&self, peer_id: String, ip: String, replacing: Option<String>) -> Result<String, String> {
+        self.change_addresses(&peer_id, |pc| pc.addresses.put(&ip, replacing.as_deref(), net::now_seconds()))
+    }
+    /// The order a paired PC's addresses are dialed in (the user's)
+    pub fn pc_addresses_order(&self, peer_id: String, addresses: Vec<String>) -> Result<(), String> {
+        self.change_addresses(&peer_id, |pc| {
+            pc.addresses.order(&addresses);
+            Ok(())
+        })
+    }
+    fn change_addresses<T>(&self, peer_id: &str, change: impl FnOnce(&mut state::PairedPc) -> Result<T, String>) -> Result<T, String> {
+        with_inner(self, |inner| {
+            let mut result = None;
+            change_state(inner, |s| {
+                let pc = s.pc_mut(peer_id).ok_or("That PC isn't paired any more.")?;
+                result = Some(change(pc)?);
+                pc.make_room(net::now_seconds());
+                Ok(())
+            })?;
+            if let Ok(pcs) = pcs_of(inner) {
+                pcs.addresses_changed(peer_id);
+            }
+            result.ok_or_else(|| "That PC isn't paired any more.".into())
+        })
+    }
     /// Removes an address of a paired PC (one that was waiting for room takes its place)
     pub fn pc_address_remove(&self, peer_id: String, address: String) -> Result<(), String> {
         with_inner(self, |inner| {
@@ -1020,6 +1050,18 @@ fn change_state(inner: &Inner, change: impl FnOnce(&mut SyncState) -> Result<(),
 #[tauri::command(async)]
 pub fn sync_pc_address_set(service: State<'_, SyncService>, peer_id: String, address: String, priority: Option<u8>, pinned: bool) -> Result<(), String> {
     service.net.pc_address_set(peer_id, address, priority, pinned)
+}
+
+/// The user's address of a paired PC, by its IP (new, or in place of `replacing`)
+#[tauri::command(async)]
+pub fn sync_pc_address_put(service: State<'_, SyncService>, peer_id: String, ip: String, replacing: Option<String>) -> Result<String, String> {
+    service.net.pc_address_put(peer_id, ip, replacing)
+}
+
+/// The order a paired PC's addresses are dialed in
+#[tauri::command(async)]
+pub fn sync_pc_addresses_order(service: State<'_, SyncService>, peer_id: String, addresses: Vec<String>) -> Result<(), String> {
+    service.net.pc_addresses_order(peer_id, addresses)
 }
 
 /// Removes an address of a paired PC (one that was waiting for room takes its place)

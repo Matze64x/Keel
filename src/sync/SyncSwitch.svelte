@@ -1,6 +1,8 @@
 <!--
 	The header's sync switch: turns all networking on and off, and says how syncing goes
 	(off, on, how many devices are connected, or a problem; details on hover and in Settings).
+	While Keel's desktop app syncs for the app, the switch is Keel's: it shows whether sync runs
+	through Keel and can't be turned off here (Settings → Sync has "Let Keel sync").
 	On a PC it also shows a device asking to sync with this one (Accept / Ignore / Block, once the code
 	matches the one the other device shows), and this PC asking another one.
 -->
@@ -23,6 +25,12 @@
 		const connections = sync.manager.connections.length;
 		const failure = Object.values(sync.manager.problems)[0];
 		if (phone?.status === 'other-tab') return { text: 'Other tab syncs', look: enabled ? 'on' : 'off' };
+		if (desktop?.viaKeel) {
+			if (!desktop.keelActive) return { text: 'Waiting for Keel', look: 'problem', details: desktop.problem ?? 'Keel’s desktop app syncs for this app.' };
+			if (connections > 0) return { text: `${connections} connected`, look: 'on', details: 'Through Keel’s desktop app' };
+			if (failure) return { text: 'Sync problem', look: 'problem', details: failure };
+			return { text: 'Sync on through Keel', look: 'on', details: 'Keel’s desktop app syncs for this app: switch it there.' };
+		}
 		if (!enabled) return { text: 'Sync off', look: 'off' };
 		if (desktop?.problem) return { text: 'Sync problem', look: 'problem', details: `Syncing can’t start: ${desktop.problem}` };
 		if (connections > 0) return { text: `${connections} connected`, look: 'on' };
@@ -82,8 +90,8 @@
 		type="checkbox"
 		role="switch"
 		aria-label="Sync"
-		checked={enabled}
-		disabled={switching || !canChange}
+		checked={desktop?.viaKeel ? desktop.keelActive : enabled}
+		disabled={switching || !canChange || (desktop?.viaKeel ?? false)}
 		onchange={(e) => void toggle(e.currentTarget)}
 	/>
 	<span class="text" aria-live="polite">{shown.text}</span>

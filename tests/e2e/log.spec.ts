@@ -61,6 +61,7 @@ test('"Copy log" in Settings puts the text on the clipboard and says so', async 
 	await open(page);
 	await logOf(page).info('test', 'On the clipboard');
 	await page.getByRole('button', { name: 'Settings' }).click();
+	await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'App', exact: true }).click();
 	await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Copy log' }).click();
 	// (WebKit, as Safari and the Linux desktop app's WebKitGTK, takes it)
 	await expect(page.getByText('Log copied. Paste it into a message.')).toBeVisible();
@@ -89,6 +90,7 @@ test('"Copy log" hands the text over as a ClipboardItem (written in the tap, as 
 	await open(page);
 	await logOf(page).info('test', 'Before copying');
 	await page.getByRole('button', { name: 'Settings' }).click();
+	await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'App', exact: true }).click();
 	await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Copy log' }).click();
 	await expect(page.getByText('Log copied. Paste it into a message.')).toBeVisible();
 	const copied = await page.evaluate(() => (window as never as { __copied: string[] }).__copied);
@@ -104,6 +106,7 @@ test('the log can be read in Settings: newest first, only problems, a search, an
 	await page.evaluate(() => (window as never as { __keelLog: { warn(a: string, m: string): void } }).__keelLog.warn('test', 'Something went wrong'));
 	await page.getByRole('button', { name: 'Settings' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Settings' });
+	await dialog.getByRole('button', { name: 'App', exact: true }).click();
 	await dialog.getByText('Log', { exact: true }).click();
 	const lines = dialog.getByRole('list', { name: 'Log lines, newest first' });
 	await expect(lines.getByRole('listitem').first()).toContainText('Something went wrong');

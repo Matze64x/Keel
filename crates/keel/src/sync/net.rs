@@ -197,7 +197,7 @@ impl Addresses {
             known.last_seen = known.last_seen.max(now);
             return Learned::Known;
         }
-        let entry = KnownAddress { address: text, priority: None, pinned: false, last_used: 0, last_seen: now };
+        let entry = KnownAddress { address: text, priority: self.after_order(), pinned: false, last_used: 0, last_seen: now };
         if self.0.len() < MAX_ADDRESSES {
             self.0.push(entry);
             return Learned::Added;
@@ -236,12 +236,78 @@ impl Addresses {
         }
     }
 
+    /// Where a new address goes once the user ordered them: after the last (None: no order, the
+    /// kind's default)
+    fn after_order(&self) -> Option<u8> {
+        self.0.iter().filter_map(|a| a.priority).max().map(|p| p.saturating_add(10))
+    }
+
+    /// The user's address `ip` (IPv4; a new one, or in place of `replacing`, keeping its priority):
+    /// on the port of the one it replaces, else of the most recently used one (the first of those
+    /// used last). It's pinned (the user's own), and not counted as told by the device
+    /// (`last_seen` 0). Returns the "ip:port" it's known by.
+    pub fn put(&mut self, ip: &str, replacing: Option<&str>, _now: u64) -> Result<String, String> {
+        let ip: std::net::Ipv4Addr = ip.trim().parse().map_err(|_| "That isn't an IP address.".to_string())?;
+        let ip = std::net::IpAddr::V4(ip);
+        if kind(ip).is_none() || ip.is_loopback() {
+            return Err("Only addresses on your own networks can be used.".into());
+        }
+        let old = replacing.and_then(|r| self.0.iter().position(|a| a.address == r));
+        if replacing.is_some() && old.is_none() {
+            return Err("That address isn't known any more.".into());
+        }
+        let port = match old {
+            Some(i) => self.0[i].socket_addr().map(|a| a.port()),
+            None => self
+                .0
+                .iter()
+                .filter_map(|a| Some((a.last_used, a.socket_addr()?.port())))
+                .fold(None, |best: Option<(u64, u16)>, (used, port)| if best.is_none_or(|(b, _)| used > b) { Some((used, port)) } else { best })
+                .map(|(_, port)| port),
+        }
+        .ok_or("Its port isn't known yet: let it connect once first.")?;
+        let address = SocketAddr::new(ip, port).to_string();
+        if self.0.iter().enumerate().any(|(i, a)| a.address == address && Some(i) != old) {
+            return Err("That address is in the list already.".into());
+        }
+        match old {
+            Some(i) => {
+                let known = &mut self.0[i];
+                known.address = address.clone();
+                known.pinned = true;
+                known.last_used = 0;
+                known.last_seen = 0;
+            }
+            None => {
+                if self.0.len() >= MAX_ADDRESSES {
+                    let Some(oldest) = self.0.iter().enumerate().filter(|(_, a)| !a.pinned).min_by_key(|(_, a)| a.freshness()).map(|(i, _)| i) else {
+                        return Err(format!("All {MAX_ADDRESSES} addresses are kept: remove one first."));
+                    };
+                    self.0.remove(oldest);
+                }
+                let priority = self.after_order();
+                self.0.push(KnownAddress { address: address.clone(), priority, pinned: true, last_used: 0, last_seen: 0 });
+            }
+        }
+        Ok(address)
+    }
+
+    /// The user's order: the addresses are dialed one after the other in this order (each gets a
+    /// priority by its place; ones not named keep theirs)
+    pub fn order(&mut self, addresses: &[String]) {
+        for (place, address) in addresses.iter().enumerate() {
+            if let Some(known) = self.find(address) {
+                known.priority = Some(u8::try_from((place + 1) * 10).unwrap_or(u8::MAX));
+            }
+        }
+    }
+
     /// The priority this address is dialed with (an unknown one: its kind's default)
     pub fn priority_of(&self, address: SocketAddr) -> Option<u8> {
         let text = address.to_string();
         match self.0.iter().find(|a| a.address == text) {
             Some(known) => known.effective_priority(),
-            None => kind(address.ip()).map(AddressKind::default_priority),
+            None => kind(address.ip()).map(|k| self.after_order().unwrap_or(k.default_priority())),
         }
     }
 
@@ -270,6 +336,28 @@ impl Addresses {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_user_adds_and_edits_addresses_by_ip_on_the_known_port_and_orders_them() {
+        let mut list = Addresses::default();
+        assert!(list.put("192.168.1.20", None, 1).is_err(), "no port known yet");
+        list.used("192.168.1.10:47680".parse().unwrap(), 5);
+        assert_eq!(list.put("100.101.1.2", None, 6), Ok("100.101.1.2:47680".into()));
+        assert!(list.0[1].pinned, "the user's own is kept");
+        assert!(list.put("8.8.8.8", None, 6).is_err(), "not on an own network");
+        assert!(list.put("100.101.1.2", None, 6).is_err(), "twice");
+        list.set("192.168.1.10:47680", Some(30), true);
+        assert_eq!(list.put("192.168.1.11", Some("192.168.1.10:47680"), 7), Ok("192.168.1.11:47680".into()));
+        assert_eq!((list.0[0].priority, list.0[0].pinned, list.0[0].last_used, list.0[0].last_seen), (Some(30), true, 0, 0), "keeps its priority, the user's own");
+        list.order(&["100.101.1.2:47680".into(), "192.168.1.11:47680".into()]);
+        assert_eq!(list.groups(&[]).iter().map(|(_, a)| a[0].to_string()).collect::<Vec<_>>(), ["100.101.1.2:47680", "192.168.1.11:47680"]);
+        // (once ordered, new ones go last, also ones found on the network)
+        list.learn("192.168.1.12:47680".parse().unwrap(), 8);
+        assert_eq!(list.0.last().unwrap().priority, Some(30));
+        assert_eq!(list.priority_of("10.0.0.9:47680".parse().unwrap()), Some(40));
+        assert!(list.put("127.0.0.1", None, 9).is_err(), "loopback");
+        assert!(list.put("fd7a:115c:a1e0::1", None, 9).is_err(), "IPv4 only");
+    }
+
     use super::*;
 
     fn addr(text: &str) -> SocketAddr {
@@ -347,7 +435,8 @@ mod tests {
         list.set("100.64.0.1:47680", Some(5), false);
         assert_eq!(list.groups(&[])[0], (5, vec![addr("100.64.0.1:47680")]));
         assert_eq!(list.priority_of(addr("100.64.0.1:47680")), Some(5));
-        assert_eq!(list.priority_of(addr("10.1.1.1:1")), Some(10));
+        // (an unknown one, once the user set an order: after it)
+        assert_eq!(list.priority_of(addr("10.1.1.1:1")), Some(15));
     }
 
     #[test]

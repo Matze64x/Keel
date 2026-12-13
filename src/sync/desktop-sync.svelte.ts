@@ -82,6 +82,8 @@ export interface PcAddressInfo {
 	readonly pinned: boolean;
 	/** Unix seconds, 0: never */
 	readonly lastUsed: number;
+	/** When the PC last said it has it, or it was used (Unix seconds; missing before 2026-12-14) */
+	readonly lastSeen?: number;
 }
 
 /** A device the user blocked: its requests are refused without asking */
@@ -207,6 +209,11 @@ export class DesktopSync<D extends object, S> {
 	#keel: KeelTransport | null = null;
 	/** Whether Keel syncs for this app (its setting, "Let Keel sync") */
 	keelSyncs = $state(false);
+	/**
+	 * Sync runs through Keel (it syncs for this app): it's on whenever Keel's Connect is, and only
+	 * Keel switches it (`keelActive`: it runs now; else `problem` says why not)
+	 */
+	viaKeel = $state(false);
 
 	/** A sync command: the app's own Rust side, or Keel's for this app */
 	#call<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
@@ -240,6 +247,7 @@ export class DesktopSync<D extends object, S> {
 		// (Keel holds this app's ports: the app never serves by itself then, even while Keel isn't there)
 		if (this.keelSyncs) {
 			this.#keel = new KeelTransport((text) => invoke('keel_local_send', { text }));
+			this.viaKeel = true;
 			log.info('sync', 'Keel’s desktop app syncs for this app');
 			// (the app's own networking may still run from before the window started anew: Keel holds the ports now)
 			await invoke('sync_set_enabled', { enabled: false }).catch(() => undefined);
@@ -281,7 +289,7 @@ export class DesktopSync<D extends object, S> {
 			listen<readonly string[] | string | null>('sync-address', ({ payload }) => {
 				if (!this.enabled) return;
 				const addresses = Array.isArray(payload) ? payload : payload ? [payload as string] : [];
-				log.info('sync', addresses.length > 0 ? `Network addresses now ${addresses.join(', ')}` : 'No address on the home network or Tailscale: not reachable');
+				log.info('sync', addresses.length > 0 ? `Network addresses now ${addresses.join(', ')}` : 'Not connected to a network: not reachable');
 				this.info = { ...this.info!, address: addresses[0] ?? null, addresses };
 				void this.refreshPcs();
 			}),
@@ -317,8 +325,8 @@ export class DesktopSync<D extends object, S> {
 			// (Keel may have linked before this window listened: its welcome event is gone)
 			if (!this.keelLinked && (await invoke<boolean>('keel_local_linked').catch(() => false))) await this.#fromKeel('connected');
 			// (Keel hands this window the connections there are: it runs their sync from now on)
-			if (this.#keel && !this.#keelActive) {
-				this.#keelActive = true;
+			if (this.#keel && !this.keelActive) {
+				this.keelActive = true;
 				await this.#keel.attach();
 			}
 			// on at the start, if the user chose so: unless Keel is linked (then its Connect switch decides)
@@ -330,7 +338,8 @@ export class DesktopSync<D extends object, S> {
 			void this.#mirrorDataset();
 			await Promise.all([this.refreshPhones(), this.refreshPcs(), this.refreshBlocked().catch(() => undefined)]);
 		} catch (e) {
-			// (Keel's Connect is off: asking to take over gets its `paused`, with the reason to show)
+			// (not taken over; Keel's Connect is off: asking to take over gets its `paused`, with the reason to show)
+			this.keelActive = false;
 			if (this.#keel && this.keelLinked) void this.#keel.attach().catch(() => undefined);
 			// (Keel isn't linked yet: the app takes over once it links, `#keelLink`)
 			this.problem = this.#keel && !this.keelLinked ? `Keel syncs ${this.names.appName} on this PC, but it isn’t running. Start Keel.` : e instanceof Error ? e.message : String(e);
@@ -477,24 +486,28 @@ export class DesktopSync<D extends object, S> {
 			return this.#keelPaused(`Keel’s desktop app closed: ${this.names.appName} syncs again once it runs.`);
 		}
 		// (taken over already: once is enough, whatever told this window again)
-		if (this.#keelActive) return;
-		this.#keelActive = true;
+		if (this.keelActive) return;
+		this.keelActive = true;
 		this.problem = null;
 		try {
 			this.info = await this.#call<DesktopInfo>('sync_start');
 			await this.#keel?.attach();
-			await Promise.all([this.refreshPhones(), this.refreshPcs()]);
 		} catch (e) {
-			log.warn('sync', `Can’t take over from Keel: ${errorMessage(e)}`);
+			// (not taken over: the next `resume` or link tries again)
+			this.keelActive = false;
+			this.problem = `Can’t sync through Keel: ${errorMessage(e)}`;
+			log.warn('sync', this.problem);
+			return;
 		}
+		await Promise.all([this.refreshPhones(), this.refreshPcs()]).catch(() => undefined);
 	}
 
 	/** This window runs the sync of the connections Keel holds for the app (it attached) */
-	#keelActive = false;
+	keelActive = $state(false);
 
 	/** Keel doesn't run the networking for this app now: the connections (Keel's) are gone here */
 	#keelPaused(problem: string): void {
-		this.#keelActive = false;
+		this.keelActive = false;
 		for (const [conn, c] of this.#connections) {
 			c.closed();
 			this.#connections.delete(conn);
@@ -584,6 +597,7 @@ export class DesktopSync<D extends object, S> {
 
 	/** Turns networking on (listening, announcing this PC, connecting to paired PCs) or off. */
 	async setEnabled(enabled: boolean): Promise<void> {
+		if (this.#keel) throw new Error(`Keel syncs ${this.names.appName} on this PC: it’s switched there (Connect, or “Let Keel sync”).`);
 		const switched = this.#settings.then(() => this.#call<DesktopInfo>('sync_set_enabled', { enabled }));
 		this.#settings = switched.catch(() => undefined);
 		try {
@@ -614,6 +628,18 @@ export class DesktopSync<D extends object, S> {
 	async setPcAddress(peerId: string, address: string, priority: number | null, pinned: boolean): Promise<void> {
 		if (priority !== null && !(Number.isInteger(priority) && priority >= 0 && priority <= 255)) throw new Error('The priority is a whole number from 0 to 255.');
 		await this.#call('sync_pc_address_set', { peerId, address, priority, pinned });
+		await this.refreshPcs();
+	}
+
+	/** The user's address of a paired PC, by its IP: a new one, or in place of `replacing` */
+	async putPcAddress(peerId: string, ip: string, replacing: string | null = null): Promise<void> {
+		await this.#call('sync_pc_address_put', { peerId, ip, replacing });
+		await this.refreshPcs();
+	}
+
+	/** The order a paired PC's addresses are dialed in (the user's) */
+	async orderPcAddresses(peerId: string, addresses: readonly string[]): Promise<void> {
+		await this.#call('sync_pc_addresses_order', { peerId, addresses });
 		await this.refreshPcs();
 	}
 

@@ -655,7 +655,7 @@ impl Endpoint {
         // (a phone that isn't paired may only pair or ask from the home network or Tailscale)
         let source = self.sessions[i].source.ip();
         if matches!(hello, Hello::Pair { .. } | Hello::Ask { .. }) && !is_nearby(source) {
-            return self.refuse(i, "Pair this phone on the home network or over Tailscale.", Some("busy"), format!("a phone at {source} wants to pair or asks (not from the home network or Tailscale)"));
+            return self.refuse(i, "Pair this phone on your own network.", Some("busy"), format!("a phone at {source} wants to pair or asks (not from an own network)"));
         }
         let state = Arc::clone(&self.config.state);
         let mut state = state.lock().unwrap();

@@ -931,7 +931,7 @@ async fn incoming(shared: Arc<Shared>, tcp: TcpStream, source: IpAddr, pending: 
                 let refused = !nearby || shared.state.lock().unwrap().refuse_requests;
                 let claimed = if refused || cooling || !shared.answers_asks.load(Ordering::Relaxed) || ask_too_soon(&shared) { None } else { claim_pairing(&shared) };
                 let Some((attempt, commands)) = claimed else {
-                    log::info!("PC {name} ({id}) from {source} asks to sync: refused for now ({})", if !nearby { "not from the home network or Tailscale" } else if refused { "requests are turned off" } else { "busy" });
+                    log::info!("PC {name} ({id}) from {source} asks to sync: refused for now ({})", if !nearby { "not from an own network" } else if refused { "requests are turned off" } else { "busy" });
                     let _ = write_json(&mut tls, json!({ "t": "denied", "reason": "busy" })).await;
                     return;
                 };
@@ -979,7 +979,7 @@ async fn incoming(shared: Arc<Shared>, tcp: TcpStream, source: IpAddr, pending: 
         "pair" => {
             log::info!("PC {name} ({id}) from {source} wants to pair");
             if !nearby || blocked {
-                log::info!("PC {name}: pairing refused ({})", if blocked { "blocked here" } else { "not from the home network or Tailscale" });
+                log::info!("PC {name}: pairing refused ({})", if blocked { "blocked here" } else { "not from an own network" });
                 let _ = write_json(&mut tls, json!({ "t": "denied", "reason": "refused" })).await;
                 return;
             }
@@ -1092,25 +1092,37 @@ fn dial_groups(shared: &Shared, pc: &PairedPc) -> Vec<(u8, Vec<SocketAddr>)> {
     pc.addresses.groups(&found)
 }
 
-/// Dials all `addresses` at once; the first that shows `fingerprint` is kept, the others closed.
-/// Err: why each failed.
-async fn connect_first(shared: &Arc<Shared>, addresses: &[SocketAddr], fingerprint: &str) -> Result<(ClientTls, String, SocketAddr), Vec<String>> {
+/// How much of a head start each group of addresses gets over the next one (a dead address doesn't
+/// hold up the others for a whole `CONNECT_TIMEOUT`; a better one found later replaces the
+/// connection, `UPGRADE_INTERVAL`)
+const GROUP_HEAD_START: Duration = if cfg!(test) { Duration::from_millis(100) } else { Duration::from_millis(750) };
+
+/// Dials the groups of addresses, the best first, each group all at once and each next one a little
+/// later (`GROUP_HEAD_START`); the first that shows `fingerprint` is kept, the others closed (with
+/// the ones that failed before it: they aren't tried again). Err: why each failed.
+async fn connect_first(shared: &Arc<Shared>, groups: &[Vec<SocketAddr>], fingerprint: &str) -> Result<(ClientTls, String, SocketAddr, Vec<(SocketAddr, String)>), Vec<String>> {
     let mut attempts = tokio::task::JoinSet::new();
-    for address in addresses {
-        let (shared, address) = (Arc::clone(shared), *address);
-        attempts.spawn(async move { (address, connect(&shared, address).await) });
+    for (place, addresses) in groups.iter().enumerate() {
+        for address in addresses {
+            let (shared, address) = (Arc::clone(shared), *address);
+            let wait = GROUP_HEAD_START * u32::try_from(place).unwrap_or(u32::MAX);
+            attempts.spawn(async move {
+                sleep(wait).await;
+                (address, connect(&shared, address).await)
+            });
+        }
     }
-    let mut failures = Vec::new();
+    let mut failed = Vec::new();
     while let Some(done) = attempts.join_next().await {
         let Ok((address, result)) = done else { continue };
         match result {
             // another PC at that address, or one posing as it
-            Ok((_, fp)) if !constant_time_eq(&fp, fingerprint) => failures.push(format!("{address}: another PC (its key isn't the paired one)")),
-            Ok((tls, fp)) => return Ok((tls, fp, address)),
-            Err(e) => failures.push(format!("{address}: {e}")),
+            Ok((_, fp)) if !constant_time_eq(&fp, fingerprint) => failed.push((address, format!("{address}: another PC (its key isn't the paired one)"))),
+            Ok((tls, fp)) => return Ok((tls, fp, address, failed)),
+            Err(e) => failed.push((address, format!("{address}: {e}"))),
         }
     }
-    Err(failures)
+    Err(failed.into_iter().map(|(_, why)| why).collect())
 }
 
 /// Dials a paired PC: its addresses by priority, the best group first. `below`: it's connected over
@@ -1122,22 +1134,28 @@ async fn dial(shared: Arc<Shared>, pc: PairedPc, dialing: Dialing, below: Option
             return;
         }
     }
-    let groups: Vec<(u8, Vec<SocketAddr>)> = dial_groups(&shared, &pc).into_iter().filter(|(p, _)| below.is_none_or(|b| *p < b)).collect();
+    let mut groups: Vec<Vec<SocketAddr>> = dial_groups(&shared, &pc).into_iter().filter(|(p, _)| below.is_none_or(|b| *p < b)).map(|(_, a)| a).collect();
     if groups.is_empty() && below.is_none() {
         shared.dial_outcome(&pc, "no address known (not found on the network yet)".into());
     }
     let mut failures = Vec::new();
-    for (_, addresses) in groups {
+    while !groups.is_empty() {
         if shared.stopped() {
             return;
         }
-        let (mut tls, fp, address) = match connect_first(&shared, &addresses, &pc.fingerprint).await {
+        let (mut tls, fp, address, failed) = match connect_first(&shared, &groups, &pc.fingerprint).await {
             Ok(connected) => connected,
             Err(f) => {
                 failures.extend(f);
-                continue;
+                break;
             }
         };
+        // (if this one fails from here on, the others are tried again: not those that failed already)
+        for group in &mut groups {
+            group.retain(|a| *a != address && !failed.iter().any(|(f, _)| f == a));
+        }
+        failures.extend(failed.into_iter().map(|(_, why)| why));
+        groups.retain(|g| !g.is_empty());
         if shared.stopped() {
             return;
         }
@@ -2042,9 +2060,12 @@ mod tests {
         a.net.shared.wake_dialer.notify_one();
         let (old, _) = a.connected();
         assert_eq!(a.net.connected_addresses().get(&b.id), Some(&first));
-        // B told its other address: A learned it, and it's better (the default 10): A switches to it
-        let known = a.state.lock().unwrap().pc(&b.id).unwrap().addresses.0.iter().map(|k| k.address.clone()).collect::<Vec<_>>();
-        assert_eq!(known, [first.to_string(), second.to_string()]);
+        // B told its other address: A learned it, after the user's order (it stays on the first)
+        let known = a.state.lock().unwrap().pc(&b.id).unwrap().addresses.0.iter().map(|k| (k.address.clone(), k.priority)).collect::<Vec<_>>();
+        assert_eq!(known, [(first.to_string(), Some(30)), (second.to_string(), Some(40))]);
+        // the user moves it up: A switches to it
+        a.state.lock().unwrap().pc_mut(&b.id).unwrap().addresses.order(&[second.to_string(), first.to_string()]);
+        a.net.addresses_changed(&b.id);
         // (the new connection may come before the old one closes)
         let mut newer = None;
         a.wait(|e| match e {

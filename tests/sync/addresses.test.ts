@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addressesOf, addressKind, answerFor, dialOrder, learnAddress, MAX_ADDRESSES, type KnownAddress } from 'keel/sync';
+import { addressesOf, addressKind, answerFor, dialOrder, learnAddress, MAX_ADDRESSES, orderAddresses, putAddress, type KnownAddress } from 'keel/sync';
 
 describe('a PC’s addresses on the phone (the same rules as the crate’s net.rs)', () => {
 	it('knows home network and Tailscale addresses only', () => {
@@ -55,6 +55,27 @@ describe('a PC’s addresses on the phone (the same rules as the crate’s net.r
 			{ ip: '100.64.0.7', port: 47680 },
 		]);
 		expect(both.match(/^a=candidate:.*$/gm)).toEqual(['a=candidate:1 1 udp 2130706431 192.168.1.20 47680 typ host', 'a=candidate:2 1 udp 2130706175 100.64.0.7 47680 typ host']);
+	});
+});
+
+describe('the user’s addresses (as the crate’s Addresses::put and order)', () => {
+	const used: KnownAddress = { address: '192.168.1.10:47680', lastUsed: 5, lastSeen: 5 };
+	it('adds and changes an address by its IP, on the port it knows', () => {
+		expect(() => putAddress([], '192.168.1.20', null)).toThrow('let it connect once first');
+		const added = putAddress([used], '100.101.1.2', null);
+		expect(added[1]).toEqual({ address: '100.101.1.2:47680', pinned: true, lastUsed: 0, lastSeen: 0 });
+		expect(() => putAddress([used], '8.8.8.8', null)).toThrow('own networks');
+		expect(() => putAddress([used], 'laptop', null)).toThrow('isn’t an IP address');
+		expect(() => putAddress(added, '100.101.1.2', null)).toThrow('in the list already');
+		const changed = putAddress([{ ...used, priority: 30, pinned: true }], '192.168.1.11', used.address);
+		expect(changed).toEqual([{ address: '192.168.1.11:47680', priority: 30, pinned: true, lastUsed: 0, lastSeen: 0 }]);
+	});
+	it('orders them: tried one after the other', () => {
+		const list = orderAddresses(putAddress([used], '100.101.1.2', null), ['100.101.1.2:47680', used.address]);
+		expect(dialOrder(list).map((a) => a.address)).toEqual(['100.101.1.2:47680', used.address]);
+		// (once ordered, new ones go last)
+		expect(learnAddress(list, '192.168.1.12:47680', 9).list.at(-1)?.priority).toBe(30);
+		expect(putAddress(list, '10.0.0.9', null).at(-1)?.priority).toBe(30);
 	});
 });
 

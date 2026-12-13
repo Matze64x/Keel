@@ -179,7 +179,9 @@ class Pc {
 
 async function openSettings(page: Page) {
 	await page.getByRole('button', { name: 'Settings' }).click();
-	return page.getByRole('dialog', { name: 'Settings' });
+	const dialog = page.getByRole('dialog', { name: 'Settings' });
+	await dialog.getByRole('button', { name: 'Sync' }).click();
+	return dialog;
 }
 
 async function add(page: Page, text: string) {
@@ -232,8 +234,8 @@ test('pairing with a PC by its code, then syncing both ways; after a restart it 
 	// its details: the address it's connected over
 	await dialog.getByRole('button', { name: 'Details' }).click();
 	const details = dialog.getByRole('group', { name: 'Details of Desk' });
-	await expect(details).toContainText('Connected over 192.168.1.20:47680.');
-	await expect(details.getByRole('listitem').filter({ hasText: '192.168.1.20:47680' })).toContainText('Home network');
+	await expect(details.getByLabel('Address 1')).toHaveValue('192.168.1.20');
+	await expect(details.getByRole('listitem').first()).toContainText('In use now');
 	// the report shows above the open dialog (it floats over the dialog's bottom, as over a page:
 	// dismissed first, so it doesn't cover Done on a phone)
 	const report = page.getByRole('status').filter({ hasText: 'Synced with Desk. Notes: 2 added.' });
@@ -525,6 +527,8 @@ test('Keel renames the phone and its data set and sets its Updates choice while 
 	expect(done.dataset).toMatchObject({ id: dataset!.id, name: 'Home' });
 	const settings = await openSettings(page);
 	await expect(settings.getByLabel('Name')).toHaveValue('Pocket');
+	await settings.getByRole('button', { name: 'Settings', exact: true }).click();
+	await settings.getByRole('button', { name: 'Data', exact: true }).click();
 	await expect(settings.getByLabel('Data set')).toHaveValue('Home');
 });
 

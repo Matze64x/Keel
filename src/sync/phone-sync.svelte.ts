@@ -8,7 +8,7 @@ import { get, set, update } from '../kv';
 import { log } from '../log';
 import { errorMessage } from '../ui/errors';
 import { SyncManager } from './manager.svelte';
-import { dialOrder, learn, nowSeconds, splitAddress, type KnownAddress } from './addresses';
+import { dialOrder, learn, nowSeconds, order, put, splitAddress, type KnownAddress } from './addresses';
 import { checkNames, type SyncNames, type SyncOptions } from './options';
 import { isPcAddress, type PairingCode, type PcAddress } from './pairing-code';
 import { askMessage, authMessage, connectToPc, LinkError, pairMessage, RefusedError, type PcLink } from './phone-link';
@@ -614,6 +614,25 @@ export class PhoneSync<D extends object, S> {
 		if (!addressesOf(pairing).some((a) => a.address === address)) throw new Error('That address isn’t known any more.');
 		const list = addressesOf(pairing).map((a) => (a.address === address ? (({ priority: _, pinned: __, ...rest }) => ({ ...rest, ...(priority !== undefined ? { priority } : {}), ...(pinned ? { pinned } : {}) }))(a) : a));
 		await this.#replace(this.#withRoom({ ...pairing, addresses: list }));
+	}
+
+	/** The user's address of a PC, by its IP: a new one, or in place of `replacing` (see addresses.ts `put`) */
+	async putAddress(pcId: string, ip: string, replacing: string | null = null): Promise<void> {
+		this.#mayChange();
+		const pairing = this.pairings.find((p) => p.pcId === pcId);
+		if (!pairing) throw new Error('That PC isn’t paired any more.');
+		const addresses = put(addressesOf(pairing), ip, replacing);
+		// (the address it connects to first, if that's the one changed)
+		const changed = replacing === `${pairing.ip}:${pairing.port}` ? splitAddress(addresses.find((a) => !addressesOf(pairing).some((o) => o.address === a.address))?.address ?? '') : null;
+		await this.#replace(this.#withRoom({ ...pairing, addresses, ...(changed ? { ip: changed.ip, port: changed.port } : {}) }));
+	}
+
+	/** The order a PC's addresses are tried in (the user's) */
+	async orderAddresses(pcId: string, addresses: readonly string[]): Promise<void> {
+		this.#mayChange();
+		const pairing = this.pairings.find((p) => p.pcId === pcId);
+		if (!pairing) throw new Error('That PC isn’t paired any more.');
+		await this.#replace({ ...pairing, addresses: order(addressesOf(pairing), addresses) });
 	}
 
 	/** Removes a PC's address (it comes back if the PC tells it again: then it really has it) */

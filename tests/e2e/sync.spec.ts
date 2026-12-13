@@ -143,6 +143,7 @@ test('clearing the data on one device deletes nothing elsewhere: the next sync b
 	await pc.page.reload();
 	await expect(notes(phone.page)).toHaveCount(3);
 	await phone.page.getByRole('button', { name: 'Settings' }).click();
+	await phone.page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Data', exact: true }).click();
 	await phone.page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Clear data…' }).click();
 	await phone.page.getByRole('dialog', { name: 'Clear data?' }).getByRole('button', { name: 'Clear data' }).click();
 	await expect(notes(phone.page)).toHaveCount(0);

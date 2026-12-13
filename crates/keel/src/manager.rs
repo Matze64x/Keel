@@ -306,7 +306,7 @@ pub fn serve_phones(
     };
     let ips = crate::sync::net::local_addresses();
     if ips.is_empty() {
-        return Err(ChangeError::Failed("This PC isn't on the home network or Tailscale.".into()));
+        return Err(ChangeError::Failed("This PC isn't connected to a network.".into()));
     }
     // (exactly the app's port: its phones know that one)
     let sockets = crate::sync::net::bind_udp(&ips, state.port, 1).ok_or_else(|| ChangeError::Failed(format!("Can't use {}'s port {}.", app.name, state.port)))?;

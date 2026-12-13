@@ -86,6 +86,8 @@ macro_rules! __sync_commands {
                 $crate::sync::sync_phone_answer,
                 $crate::sync::sync_pc_address_set,
                 $crate::sync::sync_pc_address_remove,
+                $crate::sync::sync_pc_address_put,
+                $crate::sync::sync_pc_addresses_order,
                 $crate::sync::sync_blocked,
                 $crate::sync::sync_unblock,
                 $crate::sync::sync_set_refuse_requests,

@@ -227,7 +227,7 @@ it("a PC that can't be reached: the message names the app", async () => {
 	try {
 		const { connectToPc } = await import('keel/sync');
 		const attempt = connectToPc(parsePairingCode(code('CO1'), 'CO1')!, { t: 'pair', secret: 'x', id: 'y', name: 'z' }, APP_NAMES.Cogito);
-		const failed = expect(attempt).rejects.toThrow('The PC can’t be reached. Is Cogito running there, and is this device on the same network or on Tailscale?');
+		const failed = expect(attempt).rejects.toThrow('The PC can’t be reached. Is Cogito running there, and is this device on the same network?');
 		await vi.advanceTimersByTimeAsync(15_000);
 		await failed;
 	} finally {

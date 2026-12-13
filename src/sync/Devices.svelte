@@ -1,7 +1,7 @@
 <!--
 	Settings' Devices section: pairing (a PC shows a QR code, a phone scans it; PCs compare a code),
-	the paired devices with whether they're connected, removing one, a PC's details (its addresses:
-	priority, keep, remove), requests from new devices and the blocked ones (PCs), this device's name
+	the paired devices with whether they're connected, removing one, a PC's details (its addresses
+	in the order they're tried: move, change, add, keep, remove), requests from new devices and the blocked ones (PCs), this device's name
 	and whether sync is on at the start. Turning sync on and off is the header's switch (SyncSwitch).
 	Texts name the app (`sync.names.appName`).
 -->
@@ -9,7 +9,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { errorMessage } from '../ui/errors';
 	import Segmented from '../ui/Segmented.svelte';
-	import { addressKind, priorityOf, splitAddress } from './addresses';
+	import { priorityOf, splitAddress } from './addresses';
 	import { DesktopSync, type PairingQr } from './desktop-sync.svelte';
 	import { parsePairingCode } from './pairing-code';
 	import { addressesOf, type PhoneSync, type SyncStartup } from './phone-sync.svelte';
@@ -187,35 +187,71 @@
 	let open = $state<string | null>(null);
 
 	interface AddressRow {
+		/** "ip:port" */
 		readonly address: string;
-		readonly kind: 'home' | 'tailscale' | null;
+		/** The priority it's tried with (null: not tried, e.g. not on an own network) */
 		readonly priority: number | null;
-		readonly customPriority: boolean;
 		readonly pinned: boolean;
 		readonly lastUsed: number;
+		readonly lastSeen: number;
 	}
 
 	function toggle(id: string) {
 		open = open === id ? null : id;
+		adding = '';
 		// (where it's connected now changes without an event)
 		if (open && desktop) void desktop.refreshPcs();
+	}
+
+	/** In the order they're tried: by priority, then the most recently used first; the ones not tried last */
+	function tried(rows: AddressRow[]): AddressRow[] {
+		return [...rows].sort((x, y) => (x.priority ?? 999) - (y.priority ?? 999) || y.lastUsed - x.lastUsed);
 	}
 
 	function phoneRows(pcId: string): AddressRow[] {
 		const pairing = phone?.pairings.find((p) => p.pcId === pcId);
 		if (!pairing) return [];
-		return addressesOf(pairing).map((a) => {
-			const split = splitAddress(a.address);
-			return { address: a.address, kind: split ? addressKind(split.ip) : null, priority: priorityOf(a), customPriority: a.priority !== undefined, pinned: a.pinned === true, lastUsed: a.lastUsed };
+		return tried(addressesOf(pairing).map((a) => ({ address: a.address, priority: priorityOf(a), pinned: a.pinned === true, lastUsed: a.lastUsed, lastSeen: a.lastSeen })));
+	}
+
+	function desktopRows(pc: { addresses?: readonly { address: string; priority: number | null; pinned: boolean; lastUsed: number; lastSeen?: number }[] }): AddressRow[] {
+		return tried((pc.addresses ?? []).map((a) => ({ address: a.address, priority: a.priority, pinned: a.pinned, lastUsed: a.lastUsed, lastSeen: a.lastSeen ?? 0 })));
+	}
+
+	/** The IP of "ip:port" (ports never matter to the user) */
+	const ipOf = (address: string) => splitAddress(address)?.ip ?? address.replace(/:\d+$/, '').replace(/^\[(.*)\]$/, '$1');
+
+	function keep(pcId: string, row: AddressRow, pinned: boolean) {
+		void act(async () => {
+			if (desktop) {
+				const custom = desktop.pcs.find((p) => p.id === pcId)?.addresses?.find((a) => a.address === row.address)?.customPriority;
+				await desktop.setPcAddress(pcId, row.address, custom ? row.priority : null, pinned);
+			} else {
+				const priority = addressesOf(phone!.pairings.find((p) => p.pcId === pcId) ?? { ip: '', port: 0 }).find((a) => a.address === row.address)?.priority;
+				await phone!.setAddress(pcId, row.address, priority, pinned);
+			}
 		});
 	}
 
-	function setAddress(pcId: string, row: AddressRow, changes: { priority?: number | null; pinned?: boolean }) {
-		const priority = changes.priority !== undefined ? changes.priority : row.customPriority ? row.priority : null;
-		const pinned = changes.pinned ?? row.pinned;
+	/** Moves an address up (-1) or down (1) in the order they're tried */
+	function move(pcId: string, rows: AddressRow[], index: number, by: -1 | 1) {
+		const order = rows.filter((r) => r.priority !== null).map((r) => r.address);
+		const to = index + by;
+		if (to < 0 || to >= order.length) return;
+		[order[index], order[to]] = [order[to]!, order[index]!];
 		void act(async () => {
-			if (desktop) await desktop.setPcAddress(pcId, row.address, priority, pinned);
-			else await phone!.setAddress(pcId, row.address, priority ?? undefined, pinned);
+			if (desktop) await desktop.orderPcAddresses(pcId, order);
+			else await phone!.orderAddresses(pcId, order);
+		});
+	}
+
+	/** A new IP for an address, or a new address (`replacing` null) */
+	function putAddress(pcId: string, ip: string, replacing: string | null) {
+		if (replacing !== null && ip.trim() === ipOf(replacing)) return;
+		void act(async () => {
+			if (desktop) await desktop.putPcAddress(pcId, ip, replacing);
+			else await phone!.putAddress(pcId, ip, replacing);
+			if (replacing === null) adding = '';
 		});
 	}
 
@@ -226,18 +262,20 @@
 		});
 	}
 
-	/** The priority field: empty is the default */
-	function priorityChanged(pcId: string, row: AddressRow, field: HTMLInputElement) {
-		// (a number field reports text it can't read, e.g. "1e", as empty: that's no "default")
-		if (field.validity.badInput) {
-			failure = 'The priority is a whole number from 0 to 255.';
-			failures += 1;
-			return;
-		}
-		const text = field.value;
-		const value = text.trim() === '' ? null : Number(text);
-		if (value === (row.customPriority ? row.priority : null)) return;
-		setAddress(pcId, row, { priority: value });
+	/** The IP being typed into "Add" */
+	let adding = $state('');
+
+	/** What a row says besides its IP */
+	function noteOf(row: AddressRow, rows: AddressRow[], connectedAddress: string | null): string {
+		if (row.address === connectedAddress) return 'In use now';
+		const parts: string[] = [];
+		// (a connected PC told its addresses when it connected: the newest ones are what it has now)
+		const newest = Math.max(...rows.map((r) => r.lastSeen));
+		if (connectedAddress !== null && newest > 0 && row.lastSeen >= newest - 60) parts.push('current');
+		parts.push(row.lastUsed === 0 ? 'never used' : `last used ${formatDate(row.lastUsed * 1000)}`);
+		if (row.priority === null) parts.push('not tried');
+		const text = parts.join(', ');
+		return text.charAt(0).toUpperCase() + text.slice(1);
 	}
 
 	// ---- whether sync is on at the start
@@ -256,7 +294,7 @@
 		unpaired: '',
 		connecting: 'Connecting…',
 		connected: 'Connected.',
-		unreachable: `No paired PC reachable. Is ${appName} running on one, and is this device on the same network or on Tailscale?`,
+		unreachable: `No paired PC reachable. Is ${appName} running on one, and is this device on the same network?`,
 		'other-tab': 'Another tab syncs.',
 		off: '',
 	});
@@ -281,51 +319,69 @@
 
 {#snippet details(pcId: string, pcName: string, rows: AddressRow[], connectedAddress: string | null, waiting: string | null | undefined)}
 	<div class="details" id="details-{pcId}" role="group" aria-label="Details of {pcName}">
-		{#if connectedAddress}<p class="muted small">Connected over {connectedAddress}{addressKind(connectedAddress.replace(/:\d+$/, '')) === 'tailscale' ? ' (Tailscale)' : ''}.</p>{/if}
 		<h5>Addresses</h5>
 		{#if rows.length === 0}
-			<p class="muted small">None known yet: it tells them when it connects.</p>
+			<p class="muted small">None known yet: {pcName} tells them when it connects.</p>
 		{:else}
-			<p class="muted small">Tried by priority, lowest first (home network 10, Tailscale 20 unless you set one). A kept address isn’t replaced when there are 8.</p>
+			<p class="muted small">Tried from top to bottom. Kept ones aren’t replaced by new ones.</p>
 			<ul class="addresses">
-				{#each rows as row (`${row.address}:${failures}`)}
+				{#each rows as row, i (`${row.address}:${failures}`)}
 					<li>
 						<span class="address-line">
-							<span class="address">{row.address}</span>
-							<span class="muted small">{row.kind === 'tailscale' ? 'Tailscale' : row.kind === 'home' ? 'Home network' : 'Not tried'}{row.lastUsed === 0 ? ', never used' : ''}</span>
-						</span>
-						<label class="small inline">
-							Priority
 							<input
-								type="number"
-								min="0"
-								max="255"
-								inputmode="numeric"
-								placeholder={String(row.customPriority ? '' : (row.priority ?? ''))}
-								value={row.customPriority ? row.priority : ''}
+								class="ip"
+								type="text"
+								inputmode="decimal"
+								autocomplete="off"
+								spellcheck="false"
+								aria-label="Address {i + 1}"
+								value={ipOf(row.address)}
 								disabled={!canChange}
-								onchange={(e) => priorityChanged(pcId, row, e.currentTarget)}
+								onchange={(e) => putAddress(pcId, e.currentTarget.value, row.address)}
 							/>
-						</label>
-						<label class="small inline"><input type="checkbox" checked={row.pinned} disabled={!canChange} onchange={(e) => setAddress(pcId, row, { pinned: e.currentTarget.checked })} /> Keep</label>
+							<span class="muted small">{noteOf(row, rows, connectedAddress)}</span>
+						</span>
+						<button type="button" class="icon" aria-label="Move {ipOf(row.address)} up" title="Move up" disabled={!canChange || i === 0 || row.priority === null} onclick={() => move(pcId, rows, i, -1)}>↑</button>
+						<button
+							type="button"
+							class="icon"
+							aria-label="Move {ipOf(row.address)} down"
+							title="Move down"
+							disabled={!canChange || row.priority === null || (rows[i + 1]?.priority ?? null) === null}
+							onclick={() => move(pcId, rows, i, 1)}>↓</button
+						>
+						<label class="small inline"><input type="checkbox" checked={row.pinned} disabled={!canChange} onchange={(e) => keep(pcId, row, e.currentTarget.checked)} /> Keep</label>
 						<button type="button" class="end" disabled={!canChange} onclick={() => removeAddress(pcId, row.address)}>Remove</button>
 					</li>
 				{/each}
 			</ul>
 		{/if}
-		{#if waiting}<p class="muted small">It also has {waiting}, but all 8 are marked Keep: remove one to add this one.</p>{/if}
+		{#if waiting}<p class="muted small">It also has {ipOf(waiting)}, but all 8 are kept: remove one to add this one.</p>{/if}
+		{#if rows.length > 0}
+			<form
+				class="add"
+				onsubmit={(e) => {
+					e.preventDefault();
+					putAddress(pcId, adding, null);
+				}}
+			>
+				<input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="New address" placeholder="IP address" disabled={!canChange} bind:value={adding} />
+				<button type="submit" disabled={!canChange || !adding.trim()}>Add</button>
+			</form>
+		{/if}
 		{#if failure}<p class="error small" role="alert">{failure}</p>{/if}
 	</div>
 {/snippet}
 
 <section class="devices" aria-labelledby="devices-heading">
-	<h3 id="devices-heading">Devices</h3>
-	{#if !enabled}<p class="muted">Turn on sync at the top to pair.</p>{/if}
+	<h3 id="devices-heading">Sync</h3>
+	{#if desktop?.viaKeel && !desktop.keelActive}<p class="muted">Keel’s desktop app syncs {appName} on this PC, and it doesn’t now.</p>
+	{:else if !enabled}<p class="muted">Turn on sync at the top to pair.</p>{/if}
 	{#if desktop}
 		{#if desktop.problem}
 			<p class="error" role="alert">Syncing can’t start: {desktop.problem}</p>
 		{:else if desktop.enabled && desktop.info && !desktop.info.address}
-			<p class="muted">Not on the home network or Tailscale.</p>
+			<p class="muted">Not connected to a network.</p>
 		{/if}
 
 		<h4>Phones</h4>
@@ -370,7 +426,7 @@
 						<button type="button" aria-expanded={open === p.id} aria-controls="details-{p.id}" onclick={() => toggle(p.id)}>Details</button>
 						<button type="button" class:danger={confirming === p.id} onclick={() => remove(p.id, (id) => desktop.forgetPc(id))}>{confirming === p.id ? 'Remove for good' : 'Remove'}</button>
 						{@render problem(p.id)}
-						{#if open === p.id}{@render details(p.id, p.name, (p.addresses ?? []).map((a) => ({ ...a, kind: a.kind ?? null })), p.connectedAddress ?? null, p.waitingAddress)}{/if}
+						{#if open === p.id}{@render details(p.id, p.name, desktopRows(p), p.connectedAddress ?? null, p.waitingAddress)}{/if}
 					</li>
 				{/each}
 			</ul>
@@ -407,7 +463,7 @@
 				<input type="checkbox" checked={desktop.keelSyncs} onchange={(e) => void act(() => desktop.setKeelSyncs(e.currentTarget.checked))} />
 				Let Keel sync
 			</label>
-			<p class="muted small">Keel’s desktop app syncs {appName} on this PC, also while {appName} is closed.</p>
+			<p class="muted small">Keel’s desktop app syncs {appName} on this PC, also while {appName} is closed; sync is switched there.{desktop.keelSyncs && !desktop.keelLinked ? ` Keel isn’t running: turn this off to let ${appName} sync by itself again.` : ''}</p>
 		{/if}
 
 		<details class="requests">
@@ -503,7 +559,10 @@
 		<input id="device-name" type="text" autocomplete="off" maxlength="64" disabled={!canChange} bind:value={name} />
 		<button type="submit" disabled={!canChange}>Save</button>
 	</form>
-	<div class="startup">
+	{#if desktop?.enabled && desktop.info?.addresses?.length}
+		<p class="muted small">Addresses now: {desktop.info.addresses.map(ipOf).join(', ')}</p>
+	{/if}
+	{#if !desktop?.viaKeel}<div class="startup">
 		<span class="label">Sync when {appName} starts</span>
 		{#key failures}<Segmented
 			label="Sync when {appName} starts"
@@ -516,7 +575,7 @@
 			bind:value={() => startup, (v) => setStartup(v)}
 		/>{/key}
 		<p class="muted small">On this device only.</p>
-	</div>
+	</div>{/if}
 </section>
 
 <style>
@@ -678,12 +737,23 @@
 	.end {
 		margin-inline-start: auto;
 	}
-	.address {
+	.ip {
+		width: 11rem;
+		max-width: 100%;
 		font-variant-numeric: tabular-nums;
-		overflow-wrap: anywhere;
 	}
-	.addresses input[type='number'] {
-		width: 4.5rem;
+	.icon {
+		min-width: var(--tap, 2rem);
+		padding-inline: 0.4rem;
+	}
+	.add {
+		display: flex;
+		gap: 0.5rem;
+		flex-wrap: wrap;
+	}
+	.add input {
+		width: 11rem;
+		max-width: 100%;
 	}
 	.requests {
 		display: grid;

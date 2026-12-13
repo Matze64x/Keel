@@ -251,7 +251,7 @@ export async function connectToPc(
 		const offer = await peer.createOffer();
 		await peer.setLocalDescription(offer);
 		await peer.setRemoteDescription({ type: 'answer', sdp: answerFor(pc, offer.sdp ?? '', candidates) });
-		await withTimeout(opened, CONNECT_TIMEOUT_MS, `The PC can’t be reached. Is ${names.appName} running there, and is this device on the same network or on Tailscale?`);
+		await withTimeout(opened, CONNECT_TIMEOUT_MS, `The PC can’t be reached. Is ${names.appName} running there, and is this device on the same network?`);
 		const address = await selectedAddress(peer);
 
 		const next = (message: unknown, ms: number) =>

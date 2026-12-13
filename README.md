@@ -401,9 +401,12 @@ file wasn't written: it wouldn't read back correctly. Please report this."
 Phones (the web app) pair with a PC (the desktop app) by its QR code and connect over WebRTC; PCs
 pair with each other (a code to compare) and connect over TLS. Both work on the home network and
 over Tailscale (any 100.64.0.0/10 address): each PC tells the others, and phones, its home and
-Tailscale addresses; each device keeps up to 8 addresses per paired PC (priority, Keep, Remove in
-the Devices screen; the least recently used unpinned one is replaced) and tries them by priority,
-all of one priority at once. A paired device is accepted from any address (its key or token
+Tailscale addresses; each device keeps up to 8 addresses per paired PC (Settings → Sync → Details:
+in the order they're tried, moved up and down, changed or added by IP, Keep, Remove; the least
+recently used unpinned one is replaced) and tries them in that order: by default home network
+addresses first, all at once, then Tailscale (a PC gives each group a 750 ms head start over the
+next, and moves to a better address once it answers); once the user ordered them, new ones go last.
+User-facing texts never name Tailscale ("your own networks"). A paired device is accepted from any address (its key or token
 decides); pairing and asking to sync only from the home network or Tailscale. A device asking to
 sync gets Accept, Ignore (it may ask again later) or Block (refused until unblocked). The desktop app's
 Rust side is only the transport and the pairing; the sync itself (`PeerSession`: three-way merge
@@ -819,6 +822,8 @@ copies aren't found); the apps' identifiers are in `keel::known::APPS`, Keel's o
   while it's closed, Keel's stand-in does, on the same connections (none is dropped: the
   conversation starts over). The app never serves its own ports then; with Keel's Connect off it
   shows why and waits (`paused`/`resume`); without Keel at all it can turn the setting off itself.
+  Its sync switch is Keel's then: disabled, "Sync on through Keel" or "Waiting for Keel"
+  (`DesktopSync.viaKeel`/`keelActive`; `setEnabled` refuses), and the startup choice is hidden.
 - **In the background** (Settings; `keel-app.json` in Keel's data folder): "Keep running when the
   window is closed" (a tray icon with Open and Quit; on Linux only where libayatana-appindicator3
   is installed, else the setting says so), "Connect when Keel starts", and "Start with the PC"
@@ -877,8 +882,11 @@ key). Installed copies update themselves from this repository's releases.
 - `<SettingsDialog>`: the whole dialog, the same in every app and always in this order:
   **Appearance** (`ThemeSetting`, whose note already says "On this device only.", so the app's
   `appearance` snippet below it needs none), the app's own sections
-  (`children`), **Devices** (keel/sync's `Devices`), **Data**, **App**, then "Done". A line between
-  sections. A SettingsSection styles its direct children alike in every app: `label`, `.muted`
+  (`children`), **Sync** (keel/sync's `Devices`), **Data**, **App**, then "Done". A menu: the main
+  page has a button per section (each SettingsSection draws its own, `menu.ts`), each opens as a
+  pane with "‹ Settings" back (`section`: the one open at first). Titles are the sections' keys:
+  an app's own must be unique and not Appearance, Sync, Data or App. Devices' pairing is allowed
+  only while the Sync pane is open. A SettingsSection styles its direct children alike in every app: `label`, `.muted`
   (`.muted.note` for "On this device only." and the like), `.error`, `p` without margins. A dialog
   opened from Settings (e.g. Cartula's Editor colors) goes next to `<SettingsDialog>`, not inside it.
   - `clears`: what Clear data deletes ("Deletes all habits and entries on this device. Other
@@ -1012,9 +1020,9 @@ the rest is this list, which each app follows.
   right. Dialogs whose choices apply at once have only "Done". Screens that edit text autosave.
 - **Deleting**: at once, with a notice "Deleted “X”." offering Undo (Mod+Z). A confirmation only for
   what can't be undone, i.e. "Clear data?" (Cancel, then "Clear data" as `.primary.danger`).
-- **Settings** (the gear, Mod+,): keel/settings' `SettingsDialog`, a full-screen Modal "Settings". Every section has an h3 heading,
+- **Settings** (the gear, Mod+,): keel/settings' `SettingsDialog`, a full-screen Modal "Settings": a menu of its sections (each a pane with an h3 heading),
   in this order: **Appearance** (`ThemeSetting`, then other display settings of this device, e.g.
-  the date format), the app's own sections (e.g. Days, Piano, Keyboard), **Devices**
+  the date format), the app's own sections (e.g. Days, Piano, Keyboard), **Sync**
   (keel/sync's Devices), **Data** (Import, Export, "Clear data…", in a `.button-row`; the backup on
   desktop; undoing an import is the `UndoImportNotice` banner, not a button here), **App** (`AppSection`), then "Done". Notes say "On this
   device only." or "For all synced devices." The sync switch is in the top bar, not here.

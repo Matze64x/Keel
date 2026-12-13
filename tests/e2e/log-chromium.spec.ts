@@ -12,6 +12,7 @@ test('"Copy log" puts the text on the clipboard', async ({ page }, testInfo) => 
 	await expect(page.getByRole('switch', { name: 'Sync' })).toBeEnabled();
 	await page.evaluate(() => (window as never as { __keelLog: { info(area: string, message: string): void } }).__keelLog.info('test', 'On the clipboard'));
 	await page.getByRole('button', { name: 'Settings' }).click();
+	await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'App', exact: true }).click();
 	await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Copy log' }).click();
 	await expect(page.getByText('Log copied. Paste it into a message.')).toBeVisible();
 	const clipboard = await page.evaluate(() => navigator.clipboard.readText());

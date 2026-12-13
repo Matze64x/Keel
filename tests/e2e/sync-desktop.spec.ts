@@ -90,6 +90,8 @@ async function installFakeTauri(page: Page) {
 				sync_pc_answer: ({ code, answer }) => void fake.calls.push(`answer ${code} ${answer}`),
 				sync_pc_address_set: ({ peerId, address, priority, pinned }) => void fake.calls.push(`address ${peerId} ${address} ${priority} ${pinned}`),
 				sync_pc_address_remove: ({ peerId, address }) => void fake.calls.push(`remove address ${peerId} ${address}`),
+				sync_pc_address_put: ({ peerId, ip, replacing }) => void fake.calls.push(`put address ${peerId} ${ip} ${replacing}`),
+				sync_pc_addresses_order: ({ peerId, addresses }) => void fake.calls.push(`order ${peerId} ${(addresses as string[]).join(' ')}`),
 				sync_blocked: () => JSON.parse(JSON.stringify(fake.blocked)),
 				sync_unblock: ({ id }) => {
 					fake.calls.push(`unblock ${id}`);
@@ -164,7 +166,9 @@ async function turnOn(page: Page) {
 /** Opens Settings, which has the Devices section */
 async function openDevices(page: Page) {
 	await page.getByRole('button', { name: 'Settings' }).click();
-	return page.getByRole('dialog', { name: 'Settings' });
+	const dialog = page.getByRole('dialog', { name: 'Settings' });
+	await dialog.getByRole('button', { name: 'Sync' }).click();
+	return dialog;
 }
 
 const fake = (page: Page) => page.evaluate(() => JSON.parse(JSON.stringify((window as never as { fake: Fake }).fake)) as Fake);
@@ -453,6 +457,8 @@ test('a phone with another data set: nothing merged, Settings says so with both 
 	await importFixture(page);
 	// this PC's data set gets the user's name (in Settings → Data)
 	const settings = await openDevices(page);
+	await settings.getByRole('button', { name: 'Settings', exact: true }).click();
+	await settings.getByRole('button', { name: 'Data', exact: true }).click();
 	const data = settings.getByRole('region', { name: 'Data', exact: true });
 	await expect(data.getByLabel('Data set')).toHaveValue('');
 	await data.getByLabel('Data set').fill('Personal');
@@ -536,7 +542,7 @@ test('Keel linked before the window listened: the app tells it its state once it
 	expect((await fake(page)).calls.filter((c) => c.startsWith('keel ')).map((c) => JSON.parse(c.slice(5)) as Record<string, unknown>).at(-1)).toMatchObject({ backupPath: null });
 });
 
-test('a PC’s details: where it’s connected and its addresses, with priority, keep and remove', async ({ page }) => {
+test('a PC’s details: its addresses in the order they’re tried, moved, changed, added, kept and removed', async ({ page }) => {
 	await page.evaluate((id) => {
 		(window as never as { fake: Fake }).fake.pcs.push({
 			id,
@@ -545,8 +551,8 @@ test('a PC’s details: where it’s connected and its addresses, with priority,
 			connectedAddress: '100.64.0.9:47680',
 			waitingAddress: '10.9.9.9:47680',
 			addresses: [
-				{ address: '192.168.1.30:47680', kind: 'home', priority: 10, customPriority: false, pinned: false, lastUsed: 5 },
-				{ address: '100.64.0.9:47680', kind: 'tailscale', priority: 20, customPriority: false, pinned: true, lastUsed: 0 },
+				{ address: '100.64.0.9:47680', kind: 'tailscale', priority: 20, customPriority: false, pinned: true, lastUsed: 0, lastSeen: 2000 },
+				{ address: '192.168.1.30:47680', kind: 'home', priority: 10, customPriority: false, pinned: false, lastUsed: 5, lastSeen: 5 },
 			],
 		});
 	}, LAPTOP_ID);
@@ -555,23 +561,26 @@ test('a PC’s details: where it’s connected and its addresses, with priority,
 	const row = dialog.getByRole('listitem').filter({ hasText: 'Laptop' }).first();
 	await row.getByRole('button', { name: 'Details' }).click();
 	const details = dialog.getByRole('group', { name: 'Details of Laptop' });
-	await expect(details).toContainText('Connected over 100.64.0.9:47680 (Tailscale).');
-	await expect(details).toContainText('It also has 10.9.9.9:47680, but all 8 are marked Keep');
-	const home = details.getByRole('listitem').filter({ hasText: '192.168.1.30:47680' });
-	await expect(home).toContainText('Home network');
-	// (out of range: refused, and the field shows the saved value again)
-	await home.getByLabel('Priority').fill('300');
-	await home.getByLabel('Priority').press('Enter');
-	await expect(details.getByRole('alert')).toHaveText('The priority is a whole number from 0 to 255.');
-	await expect(details.getByRole('listitem').filter({ hasText: '192.168.1.30:47680' }).getByLabel('Priority')).toHaveValue('');
-	await home.getByLabel('Priority').fill('30');
-	await home.getByLabel('Priority').press('Enter');
-	await expect.poll(async () => (await fake(page)).calls).toContain(`address ${LAPTOP_ID} 192.168.1.30:47680 30 false`);
-	await home.getByLabel('Keep').check();
+	// (tried from top to bottom; no ports, no network names)
+	await expect(details.getByLabel('Address 1')).toHaveValue('192.168.1.30');
+	await expect(details.getByLabel('Address 2')).toHaveValue('100.64.0.9');
+	await expect(details).not.toContainText('47680');
+	await expect(details).not.toContainText('Tailscale');
+	const addresses = details.getByRole('listitem');
+	await expect(addresses.nth(0)).toContainText('Last used');
+	await expect(addresses.nth(1)).toContainText('In use now');
+	await expect(details).toContainText('It also has 10.9.9.9, but all 8 are kept');
+	await details.getByRole('button', { name: 'Move 100.64.0.9 up' }).click();
+	await expect.poll(async () => (await fake(page)).calls).toContain(`order ${LAPTOP_ID} 100.64.0.9:47680 192.168.1.30:47680`);
+	await details.getByLabel('Address 1').fill('192.168.1.31');
+	await details.getByLabel('Address 1').press('Enter');
+	await expect.poll(async () => (await fake(page)).calls).toContain(`put address ${LAPTOP_ID} 192.168.1.31 192.168.1.30:47680`);
+	await details.getByLabel('New address').fill('10.0.0.5');
+	await details.getByRole('button', { name: 'Add' }).click();
+	await expect.poll(async () => (await fake(page)).calls).toContain(`put address ${LAPTOP_ID} 10.0.0.5 null`);
+	await addresses.nth(0).getByLabel('Keep').check();
 	await expect.poll(async () => (await fake(page)).calls).toContain(`address ${LAPTOP_ID} 192.168.1.30:47680 null true`);
-	const tailscale = details.getByRole('listitem').filter({ hasText: '100.64.0.9:47680' });
-	await expect(tailscale).toContainText('Tailscale, never used');
-	await tailscale.getByRole('button', { name: 'Remove' }).click();
+	await addresses.nth(1).getByRole('button', { name: 'Remove' }).click();
 	await expect.poll(async () => (await fake(page)).calls).toContain(`remove address ${LAPTOP_ID} 100.64.0.9:47680`);
 });
 
@@ -611,12 +620,15 @@ test('Keel syncs for the app: its commands go to Keel, it takes over the connect
 	const calls = (await fake(page)).calls;
 	expect(calls).toContain('start');
 	expect(calls.some((c) => c.startsWith('keel {"t":"call","id":') && c.includes('"command":"sync_start"'))).toBe(true);
-	// the switch is Keel's networking for the app
-	await syncSwitch(page).check();
-	await expect.poll(async () => (await fake(page)).calls.some((c) => c.includes('"command":"sync_set_enabled"') && c.includes('"enabled":true'))).toBe(true);
+	// the switch is Keel's: on, and not switched here
 	await expect(syncSwitch(page)).toBeChecked();
-	// Keel quits: the app says so
+	await expect(syncSwitch(page)).toBeDisabled();
+	await expect(page.getByText('Sync on through Keel')).toBeVisible();
+	// Keel quits: the app says so, and offers to sync by itself again
 	await emit(page, 'keel-local', { event: 'closed' });
-	await page.getByRole('button', { name: 'Settings' }).click();
-	await expect(page.getByRole('dialog', { name: 'Settings' })).toContainText('Keel’s desktop app closed');
+	await expect(page.getByText('Waiting for Keel')).toBeVisible();
+	await expect(syncSwitch(page)).not.toBeChecked();
+	const dialog = await openDevices(page);
+	await expect(dialog).toContainText('turn this off to let');
+	await expect(dialog.getByLabel('Let Keel sync')).toBeChecked();
 });
