@@ -616,6 +616,16 @@ export class PhoneSync<D extends object, S> {
 		await this.#replace(this.#withRoom({ ...pairing, addresses: list }));
 	}
 
+	/** "Connect now": the next attempt right away, the pauses after failures forgotten */
+	retryNow(): void {
+		if (!this.enabled) return;
+		log.info('sync', 'Connecting now (asked in Settings)');
+		this.#retry = 0;
+		this.#pause = 0;
+		this.#failures.clear();
+		this.#wake?.();
+	}
+
 	/** The user's address of a PC, by its IP: a new one, or in place of `replacing` (see addresses.ts `put`) */
 	async putAddress(pcId: string, ip: string, replacing: string | null = null): Promise<void> {
 		this.#mayChange();

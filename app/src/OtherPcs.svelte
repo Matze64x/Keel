@@ -64,6 +64,9 @@
 				</li>
 			{/each}
 		</ul>
+		{#if net.enabled && net.pcs.some((pc) => !pc.refused && !net.connected.includes(pc.id))}
+			<button type="button" class="retry" onclick={() => void act(() => net.retry())}>Connect now</button>
+		{/if}
 	{/if}
 
 	{#if net.enabled}
@@ -113,6 +116,9 @@
 		padding: 0;
 		display: grid;
 		gap: 0.35rem;
+	}
+	.retry {
+		justify-self: start;
 	}
 	li,
 	.row {

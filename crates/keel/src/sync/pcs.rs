@@ -672,6 +672,15 @@ impl PcNet {
         conns.values().map(|c| (c.peer_id.clone(), c.address)).collect()
     }
 
+    /// The user asks to connect now: every paired PC not connected is dialed at once, its pause
+    /// after failures forgotten (one that refused this PC stays refused until "Ask again")
+    pub fn retry_now(&self) {
+        // (a PC whose user ignored this one keeps its pause: counted 0, `IGNORE_PAUSE`)
+        self.shared.backoff.lock().unwrap().retain(|_, (_, failures)| *failures == 0);
+        self.shared.dial_outcomes.lock().unwrap().clear();
+        self.shared.wake_dialer.notify_one();
+    }
+
     /// The addresses or priorities of a PC changed (the state has them already): dialed anew
     pub fn addresses_changed(&self, peer_id: &str) {
         self.shared.upgrades.lock().unwrap().remove(peer_id);
@@ -2082,6 +2091,16 @@ mod tests {
         // and stays on it (nothing better to try)
         std::thread::sleep(UPGRADE_INTERVAL * 3);
         assert!(!a.events.try_iter().any(|e| matches!(e, PcEvent::Closed { .. })));
+    }
+
+    #[test]
+    fn connect_now_forgets_the_pause_after_failures() {
+        let rt = runtime();
+        let a = Pc::start(&rt, "00000000000000d1", "Epsilon");
+        a.net.shared.connection_ended("00000000000000d2", Duration::ZERO);
+        assert!(!a.net.shared.may_dial("00000000000000d2"));
+        a.net.retry_now();
+        assert!(a.net.shared.may_dial("00000000000000d2"));
     }
 
     #[test]

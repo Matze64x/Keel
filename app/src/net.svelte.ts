@@ -61,6 +61,8 @@ export interface NetInfo {
 export interface KeelPc {
 	readonly id: string;
 	readonly name: string;
+	/** It refused this PC (not dialed until it's paired again) */
+	readonly refused?: boolean;
 }
 
 /** Another PC's copy of an app, as its Keel describes it */
@@ -325,6 +327,11 @@ export class KeelNet {
 	async rename(name: string): Promise<void> {
 		this.info = await this.#invoke<NetInfo>('sync_rename', { name });
 		this.sendInventory();
+	}
+
+	/** "Connect now": the paired PCs not connected are dialed at once */
+	async retry(): Promise<void> {
+		await this.#invoke('sync_retry');
 	}
 
 	async forget(peerId: string): Promise<void> {

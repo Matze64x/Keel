@@ -338,6 +338,31 @@ test('a PC that doesn’t answer yet is tried again soon: the pauses grow to 10 
 	expect(refused).toBe(5);
 });
 
+test('“Connect now” tries again right away instead of after the pause', async ({ page }) => {
+	const pc = new Pc(page);
+	await pc.install();
+	await page.clock.install();
+	await open(page);
+	await page.getByRole('switch', { name: 'Sync' }).check();
+	const dialog = await typeCode(page, CODE);
+	await expect(own(dialog.getByRole('status'))).toHaveText('Paired with Desk.');
+	await dialog.getByRole('button', { name: 'Done' }).click();
+
+	// the PC refuses until it's ready; the pause after the second try is 5 s (the clock stands still)
+	let refused = 0;
+	let ready = false;
+	pc.reply = (first) => (first.t === 'auth' && !ready ? (refused++, { t: 'denied', reason: 'Not ready.' }) : { t: 'ok', id: PC_ID, name: 'Desk' });
+	await page.reload();
+	await page.getByRole('switch', { name: 'Sync' }).check();
+	await expect.poll(() => refused).toBe(1);
+	await page.clock.fastForward(2_000);
+	await expect.poll(() => refused).toBe(2);
+	ready = true;
+	const settings = await openSettings(page);
+	await settings.getByRole('button', { name: 'Connect now' }).click();
+	await expect(syncState(page)).toHaveText('1 connected');
+});
+
 test('the log says why a connection attempt failed, and when the next one comes', async ({ page }) => {
 	const pc = new Pc(page);
 	await pc.install();

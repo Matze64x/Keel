@@ -107,7 +107,7 @@
 			{:else if asked.sameName}
 				<p class="warning">You have another device named {asked.peerName}: this may not be it. Check the code carefully.</p>
 			{/if}
-			<p class="muted small">Ignore: it may ask again later. Block: it’s refused without asking until you unblock it (Settings → Devices).</p>
+			<p class="muted small">Ignore: it may ask again later. Block: it’s refused without asking until you unblock it (Settings → Sync).</p>
 			<div class="buttons">
 				<button type="button" class="danger" disabled={answering} onclick={() => void answer('block')}>Block</button>
 				<button type="button" disabled={answering} onclick={() => void answer('ignore')}>Ignore</button>

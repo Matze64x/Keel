@@ -15,6 +15,7 @@
 		onclose,
 		wide = false,
 		compact = false,
+		top = false,
 		closeButton = true,
 		style,
 		children,
@@ -24,6 +25,8 @@
 		wide?: boolean;
 		/** A small card (as wide as its content needs, up to 22rem), on phones too, which show the others full screen: for short menus, a name prompt, a confirmation */
 		compact?: boolean;
+		/** Anchored near the top instead of centered (its height may change, e.g. a menu of panes: it doesn't jump); phones show it full screen anyway */
+		top?: boolean;
 		/** An × next to the title (labeled "Close"), which stays on top while the dialog scrolls; default true, the apps' one way out of every dialog on a phone */
 		closeButton?: boolean;
 		/** Inline style for the dialog, e.g. CSS variables for a different accent color */
@@ -82,6 +85,7 @@
 	tabindex="-1"
 	class:wide
 	class:compact
+	class:top
 	aria-labelledby={id}
 	oncancel={releaseFocus}
 	onclose={() => {
@@ -117,6 +121,9 @@
 		color: var(--text);
 		padding: 1.25rem;
 		overflow: auto;
+	}
+	dialog.top {
+		margin-block: 2rem auto;
 	}
 	dialog.wide {
 		width: min(52rem, calc(100% - 2rem));

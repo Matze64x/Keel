@@ -657,6 +657,7 @@ impl SyncNet {
             "sync_forget_pc" => json(self.forget_pc(arg(args, "peerId")?)),
             "sync_pc_address_set" => json(self.pc_address_set(arg(args, "peerId")?, arg(args, "address")?, arg(args, "priority")?, arg(args, "pinned")?)),
             "sync_pc_address_remove" => json(self.pc_address_remove(arg(args, "peerId")?, arg(args, "address")?)),
+            "sync_retry" => json(self.retry()),
             "sync_pc_address_put" => json(self.pc_address_put(arg(args, "peerId")?, arg(args, "ip")?, arg(args, "replacing")?)),
             "sync_pc_addresses_order" => json(self.pc_addresses_order(arg(args, "peerId")?, arg(args, "addresses")?)),
             "sync_blocked" => json(self.blocked()),
@@ -859,6 +860,13 @@ impl SyncNet {
             Ok(())
         })
     }
+    /// "Connect now": the paired PCs not connected are dialed at once (phones connect by themselves)
+    pub fn retry(&self) -> Result<(), String> {
+        with_inner(self, |inner| {
+            pcs_of(inner)?.retry_now();
+            Ok(())
+        })
+    }
     /// The user's address of a paired PC, by its IP (new, or in place of `replacing`): see `Addresses::put`
     pub fn pc_address_put(&self, peer_id: String, ip: String, replacing: Option<String>) -> Result<String, String> {
         self.change_addresses(&peer_id, |pc| pc.addresses.put(&ip, replacing.as_deref(), net::now_seconds()))
@@ -1050,6 +1058,12 @@ fn change_state(inner: &Inner, change: impl FnOnce(&mut SyncState) -> Result<(),
 #[tauri::command(async)]
 pub fn sync_pc_address_set(service: State<'_, SyncService>, peer_id: String, address: String, priority: Option<u8>, pinned: bool) -> Result<(), String> {
     service.net.pc_address_set(peer_id, address, priority, pinned)
+}
+
+/// "Connect now": the paired PCs not connected are dialed at once
+#[tauri::command(async)]
+pub fn sync_retry(service: State<'_, SyncService>) -> Result<(), String> {
+    service.net.retry()
 }
 
 /// The user's address of a paired PC, by its IP (new, or in place of `replacing`)

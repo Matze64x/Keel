@@ -631,6 +631,12 @@ export class DesktopSync<D extends object, S> {
 		await this.refreshPcs();
 	}
 
+	/** "Connect now": the paired PCs not connected are dialed at once (phones connect by themselves) */
+	async retry(): Promise<void> {
+		await this.#call('sync_retry');
+		log.info('sync', 'Connecting now (asked in Settings)');
+	}
+
 	/** The user's address of a paired PC, by its IP: a new one, or in place of `replacing` */
 	async putPcAddress(peerId: string, ip: string, replacing: string | null = null): Promise<void> {
 		await this.#call('sync_pc_address_put', { peerId, ip, replacing });

@@ -404,7 +404,7 @@
 			<div class="qr">
 				<!-- (an SVG made by this app's own desktop side) -->
 				<div class="code" aria-label="Pairing code">{@html qr.svg}</div>
-				<p>Scan it on the phone under Settings → “Pair with a PC”. Valid for {minutes(left)}.</p>
+				<p>Scan it on the phone under Settings → Sync → “Pair with a PC”. Valid for {minutes(left)}.</p>
 				<details>
 					<summary>Can’t scan it?</summary>
 					<code class="payload">{qr.payload}</code>
@@ -431,6 +431,9 @@
 				{/each}
 			</ul>
 		{/if}
+		{#if desktop.enabled && desktop.pcs.some((p) => !p.refused && !connected.has(p.id))}
+			<button type="button" class="retry" onclick={() => void act(() => desktop.retry())}>Connect now</button>
+		{/if}
 		{#if desktop.pcPairing}
 			{@const pairing = desktop.pcPairing}
 			<div class="pairing" role="group" aria-label="Pairing with {pairing.peerName}">
@@ -442,7 +445,7 @@
 				</div>
 			</div>
 		{:else if unpairedPcs.length > 0}
-			<p class="muted small">To pair, open Settings on the other PC too.</p>
+			<p class="muted small">To pair, open Settings → Sync on the other PC too.</p>
 			<ul aria-label="PCs on this network">
 				{#each unpairedPcs as f (f.id)}
 					<li>
@@ -524,13 +527,16 @@
 			</ul>
 		{/if}
 
+		{#if canChange && phone.enabled && phone.status !== 'connected' && phone.pairings.some((p) => p.token && !p.refused)}
+			<button type="button" class="retry" onclick={() => phone.retryNow()}>Connect now</button>
+		{/if}
 		{#if !canChange}
 			<p class="muted small">Change devices in the tab that syncs.</p>
 		{:else if scanning}
 			<QrScanner {appName} accept={(text) => parsePairingCode(text, codePrefix) !== null} onfound={pairWith} />
 			<button type="button" onclick={() => (scanning = false)}>Cancel</button>
 		{:else}
-			<p class="muted small">The code is on the PC under Settings → “Pair a phone”.</p>
+			<p class="muted small">The code is on the PC under Settings → Sync → “Pair a phone”.</p>
 			<button type="button" class="primary" disabled={pairing || !enabled} onclick={() => ((scanning = true), (failure = null), (message = null))}>
 				{pairing ? 'Pairing…' : 'Pair with a PC'}
 			</button>
@@ -614,6 +620,12 @@
 		flex: 1;
 		min-width: 0;
 		overflow-wrap: anywhere;
+	}
+	/* (narrow: the name on a line of its own, its state and buttons below) */
+	@media (max-width: 30rem) {
+		.name {
+			flex-basis: 100%;
+		}
 	}
 	.state {
 		color: var(--muted);
@@ -746,6 +758,9 @@
 		min-width: var(--tap, 2rem);
 		padding-inline: 0.4rem;
 	}
+	.retry {
+		justify-self: start;
+	}
 	.add {
 		display: flex;
 		gap: 0.5rem;
@@ -766,6 +781,17 @@
 		display: flex;
 		align-items: center;
 	}
+	/* (a flex summary loses the browser's marker) */
+	.requests > summary::before {
+		content: '▸';
+		display: inline-block;
+		width: 1em;
+		color: var(--muted);
+	}
+	.requests[open] > summary::before {
+		content: '▾';
+	}
+
 	.check {
 		display: flex;
 		gap: 0.5rem;

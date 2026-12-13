@@ -90,6 +90,7 @@ async function installFakeTauri(page: Page) {
 				sync_pc_answer: ({ code, answer }) => void fake.calls.push(`answer ${code} ${answer}`),
 				sync_pc_address_set: ({ peerId, address, priority, pinned }) => void fake.calls.push(`address ${peerId} ${address} ${priority} ${pinned}`),
 				sync_pc_address_remove: ({ peerId, address }) => void fake.calls.push(`remove address ${peerId} ${address}`),
+				sync_retry: () => void fake.calls.push('retry'),
 				sync_pc_address_put: ({ peerId, ip, replacing }) => void fake.calls.push(`put address ${peerId} ${ip} ${replacing}`),
 				sync_pc_addresses_order: ({ peerId, addresses }) => void fake.calls.push(`order ${peerId} ${(addresses as string[]).join(' ')}`),
 				sync_blocked: () => JSON.parse(JSON.stringify(fake.blocked)),
@@ -582,6 +583,15 @@ test('a PC’s details: its addresses in the order they’re tried, moved, chang
 	await expect.poll(async () => (await fake(page)).calls).toContain(`address ${LAPTOP_ID} 192.168.1.30:47680 null true`);
 	await addresses.nth(1).getByRole('button', { name: 'Remove' }).click();
 	await expect.poll(async () => (await fake(page)).calls).toContain(`remove address ${LAPTOP_ID} 100.64.0.9:47680`);
+});
+
+test('“Connect now” dials the paired PCs that aren’t connected', async ({ page }) => {
+	await page.evaluate((id) => (window as never as { fake: Fake }).fake.pcs.push({ id, name: 'Laptop', pairedAt: 0 }), LAPTOP_ID);
+	await expect((await openDevices(page)).getByRole('button', { name: 'Connect now' })).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await turnOn(page);
+	await (await openDevices(page)).getByRole('button', { name: 'Connect now' }).click();
+	await expect.poll(async () => (await fake(page)).calls).toContain('retry');
 });
 
 test('requests from new devices: turned off here, and a blocked device unblocked', async ({ page }) => {

@@ -95,6 +95,17 @@
 		display: flex;
 		align-items: center;
 	}
+	/* (a flex summary loses the browser's marker) */
+	summary::before {
+		content: '▸';
+		display: inline-block;
+		width: 1em;
+		color: var(--muted);
+	}
+	details[open] > summary::before {
+		content: '▾';
+	}
+
 	.controls,
 	.buttons {
 		display: flex;

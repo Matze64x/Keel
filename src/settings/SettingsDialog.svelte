@@ -93,7 +93,7 @@
 	});
 </script>
 
-<Modal title="Settings" {onclose}>
+<Modal title="Settings" top {onclose}>
 	<div class="settings" class:pane={open !== null} bind:this={content}>
 		{#if open !== null}<button type="button" class="back" onclick={() => void show(null)}><span aria-hidden="true">‹</span> Settings</button>{/if}
 		<SettingsSection title="Appearance">
