@@ -16,6 +16,9 @@
  * - installed by its installer, it checks as the web app does; with automatic updates it downloads
  *   a new version in the background and installs it when the app exits (the next start is the new
  *   version); otherwise "Update" (`apply`) installs it and restarts the app;
+ * - an app that runs on with its window hidden (`background`: Keel's desktop app) checks also while
+ *   hidden, and with automatic updates installs a downloaded update as soon as the app says it's a
+ *   good moment (hidden, nothing going on), restarting hidden;
  * - a portable copy (or one installed another way, e.g. a .deb, or built locally) never updates itself and never
  *   checks by itself: `check()` on request tells whether a newer version is out (`manual`,
  *   `newVersion`), and `apply()` opens its download page;
@@ -47,6 +50,8 @@ const RETRY_EVERY_MS = 3000;
 const SWITCH_FALLBACK_MS = 3000;
 /** How long the switch to a new version waits at most for the log to be saved */
 const LOG_FLUSH_MS = 500;
+/** Desktop, in the background: how often a downloaded update asks whether it may install now */
+const RESTART_ASK_EVERY_MS = 60_000;
 
 /** The app's version: the day and commit it was built from, e.g. "2026-11-25 92e6f68" */
 export const APP_VERSION = __APP_VERSION__;
@@ -65,6 +70,12 @@ export interface UpdatesOptions {
 	readonly isAutomatic: () => boolean;
 	/** Changes the app's update setting (`Updates.setAutomatic`) */
 	readonly setAutomatic: (auto: boolean) => void;
+	/**
+	 * Desktop: the app runs on with its window hidden (Keel's desktop app). It checks also while
+	 * hidden, and with automatic updates installs a downloaded update once `mayRestart` says so (its
+	 * window is hidden and nothing is going on), restarting hidden; else when it exits, as any app.
+	 */
+	readonly background?: { readonly mayRestart: () => boolean | Promise<boolean> };
 }
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -134,6 +145,8 @@ export class Updates {
 	#desktop: typeof Desktop | undefined;
 	/** Desktop: the background download of the update found (automatic updates) */
 	#preparing: Promise<void> | undefined;
+	/** Desktop, automatic updates: an update is downloaded, to install */
+	#downloaded = false;
 
 	constructor(options: UpdatesOptions) {
 		this.#options = options;
@@ -186,10 +199,10 @@ export class Updates {
 		return this.#checkRegularly(onVisibility);
 	}
 
-	/** Checks every CHECK_EVERY_MS while visible, and when the app comes back after that long */
+	/** Checks every CHECK_EVERY_MS while visible (in the background: also while hidden), and when the app comes back after that long */
 	#checkRegularly(onVisibility: () => void = () => this.#checkIfDue()) {
 		document.addEventListener('visibilitychange', onVisibility);
-		const timer = setInterval(() => document.visibilityState === 'visible' && void this.check(), CHECK_EVERY_MS);
+		const timer = setInterval(() => (this.#options.background || document.visibilityState === 'visible') && void this.check(), CHECK_EVERY_MS);
 		return () => {
 			document.removeEventListener('visibilitychange', onVisibility);
 			clearInterval(timer);
@@ -218,7 +231,13 @@ export class Updates {
 		// (a copy that doesn't update itself never checks unasked)
 		if (this.manual) return () => {};
 		void this.check();
-		return this.#checkRegularly();
+		const stop = this.#checkRegularly();
+		if (!this.#options.background) return stop;
+		const asking = setInterval(() => void this.#installInBackground(desktop), RESTART_ASK_EVERY_MS);
+		return () => {
+			stop();
+			clearInterval(asking);
+		};
 	}
 
 	/** Asks for a new version. Returns whether one is available. */
@@ -254,6 +273,7 @@ export class Updates {
 		try {
 			const found = await desktop.check();
 			this.available = found !== null;
+			if (!found) this.#downloaded = false;
 			// (as the web app names its versions; the release's number for a release without it)
 			this.newVersion = found ? (found.display ?? found.version) : null;
 			// (the window logs the check, by the versions' names; the Rust side downloading and installing)
@@ -276,6 +296,7 @@ export class Updates {
 			try {
 				await desktop.download();
 				await desktop.installOnExit(this.#options.isAutomatic());
+				this.#downloaded = true;
 			} catch (e) {
 				this.failure = errorText(e);
 				log.warn('updates', `Download failed: ${this.failure}`);
@@ -331,6 +352,41 @@ export class Updates {
 			await desktop.openPage().catch((e: unknown) => (this.failure = errorText(e)));
 			return;
 		}
+		await this.#installDesktop(desktop, false);
+	}
+
+	/** Desktop, in the background: installs a downloaded update now if the app says it may restart (hidden) */
+	async #installInBackground(desktop: typeof Desktop): Promise<void> {
+		const background = this.#options.background;
+		if (!background || !this.#downloaded || this.busy || !this.#options.isAutomatic()) return;
+		const may = () => Promise.resolve(background.mayRestart()).catch(() => false);
+		if (!(await may())) return;
+		// (one try per version: a release that still finds itself newer after the restart mustn't
+		// restart the app unseen again and again)
+		const key = `${this.#options.policyKey}-background-install`;
+		const version = this.newVersion ?? '';
+		const tried = (() => {
+			try {
+				return localStorage.getItem(key);
+			} catch {
+				return null;
+			}
+		})();
+		if (tried === version) return;
+		// (a failed install waits for the next check, which downloads it again)
+		this.#downloaded = false;
+		try {
+			localStorage.setItem(key, version);
+		} catch {
+			// (without storage: no guard, but no harm either)
+		}
+		log.info('updates', `Installing ${version || 'the new version'} in the background`);
+		await this.#installDesktop(desktop, true, may);
+	}
+
+	/** Installs the update and restarts the app into it (`hidden`: in the background, if `may` still says so right before) */
+	async #installDesktop(desktop: typeof Desktop, hidden: boolean, may: () => Promise<boolean> = async () => true): Promise<void> {
+		if (this.busy) return;
 		this.busy = true;
 		this.updating = true;
 		try {
@@ -339,7 +395,14 @@ export class Updates {
 			await this.#preparing;
 			// (the log's lines so far are kept; a storage that doesn't answer never holds up the update)
 			await log.flushWithin(LOG_FLUSH_MS);
-			await desktop.install();
+			if (!(await may())) {
+				// (asked again: the window was shown meanwhile, or other work began; the next ask tries again)
+				this.#downloaded = true;
+				this.busy = false;
+				this.updating = false;
+				return;
+			}
+			await desktop.install(hidden);
 		} catch (e) {
 			// (keel::updater's messages say what failed)
 			this.failure = errorText(e);

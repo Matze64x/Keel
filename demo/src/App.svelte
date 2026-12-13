@@ -21,6 +21,8 @@
 			automatic = auto;
 			localStorage.setItem(SETTING_KEY, auto ? 'auto' : 'ask');
 		},
+		// (`?background`: an app that runs on hidden, as Keel's desktop app; the tests say when it may restart)
+		...(new URLSearchParams(location.search).has('background') ? { background: { mayRestart: () => (window as { keelDemoMayRestart?: boolean }).keelDemoMayRestart === true } } : {}),
 	});
 	let dialog: HTMLDialogElement | undefined = $state();
 	let updateDismissed = $state(false);

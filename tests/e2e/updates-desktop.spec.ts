@@ -38,7 +38,7 @@ async function installFakeTauri(page: Page, fake: Omit<Fake, 'calls' | 'failures
 			__TAURI_INTERNALS__: {
 				metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } },
 				invoke: async (cmd: string, args: Record<string, unknown>) => {
-					fake.calls.push(cmd === 'updater_install_on_exit' ? `${cmd}(${String(args['enabled'])})` : cmd);
+					fake.calls.push(cmd === 'updater_install_on_exit' ? `${cmd}(${String(args['enabled'])})` : cmd === 'updater_install' && args['hidden'] ? `${cmd}(hidden)` : cmd);
 					const failure = fake.failures[cmd];
 					if (failure) throw failure;
 					const command = commands[cmd];
@@ -55,9 +55,9 @@ const calls = (page: Page) => page.evaluate(() => (window as unknown as { fake: 
 const setFake = (page: Page, change: Partial<Fake>) => page.evaluate((change) => Object.assign((window as unknown as { fake: Fake }).fake, change), change);
 const updateNotice = (page: Page) => page.getByRole('status').filter({ hasText: 'New version available.' });
 
-async function open(page: Page, automatic: boolean) {
+async function open(page: Page, automatic: boolean, query = '') {
 	await page.addInitScript((automatic) => localStorage.setItem('keel-demo-updates', automatic ? 'auto' : 'ask'), automatic);
-	await page.goto('/');
+	await page.goto(`/${query}`);
 	await expect(page.getByRole('heading', { name: 'Keel demo' })).toBeVisible();
 }
 
@@ -98,6 +98,34 @@ test('installed, automatic updates: downloaded in the background, installed when
 	await expect(updateNotice(page)).toBeVisible();
 	await page.getByLabel('Automatic').check();
 	await expect.poll(async () => (await calls(page)).slice(4)).toEqual(['updater_install_on_exit(false)', 'updater_download', 'updater_install_on_exit(true)']);
+});
+
+test('an app that runs on hidden (Keel): checks while hidden, installs a downloaded update once it may restart, restarting hidden', async ({ page }) => {
+	await page.clock.install();
+	await installFakeTauri(page, { mode: 'installed', found: null });
+	await open(page, true, '?background');
+	await expect.poll(() => calls(page)).toEqual(['updater_status', 'updater_check']);
+	// (hidden: the regular check still runs; it finds the new version and downloads it)
+	await page.evaluate(() => Object.defineProperty(document, 'visibilityState', { get: () => 'hidden' }));
+	await setFake(page, { found: NEW });
+	await page.clock.runFor(60 * 60_000);
+	await expect.poll(() => calls(page)).toEqual(['updater_status', 'updater_check', 'updater_check', 'updater_download', 'updater_install_on_exit(true)']);
+	// not yet: the app says it may not restart now (e.g. its window is shown)
+	await page.clock.runFor(2 * 60_000);
+	expect(await calls(page)).toHaveLength(5);
+	await page.evaluate(() => Object.assign(window, { keelDemoMayRestart: true }));
+	await page.clock.runFor(60_000);
+	await expect.poll(async () => (await calls(page)).slice(5)).toEqual(['settled', 'updater_install(hidden)']);
+});
+
+test('installed, automatic updates, an app without the background: never installs before it exits', async ({ page }) => {
+	await page.clock.install();
+	await installFakeTauri(page, { mode: 'installed', found: NEW });
+	await page.addInitScript(() => Object.assign(window, { keelDemoMayRestart: true }));
+	await open(page, true);
+	await expect.poll(() => calls(page)).toEqual(['updater_status', 'updater_check', 'updater_download', 'updater_install_on_exit(true)']);
+	await page.clock.runFor(5 * 60_000);
+	expect(await calls(page)).toHaveLength(4);
 });
 
 test('installed: up to date, and checking again', async ({ page }) => {

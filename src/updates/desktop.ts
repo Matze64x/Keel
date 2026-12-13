@@ -48,7 +48,7 @@ async function invoke<T>(command: string, args: Record<string, unknown> = {}): P
 export const status = (): Promise<DesktopStatus | null> => invoke<DesktopStatus>('updater_status').catch(() => null);
 export const check = (): Promise<DesktopUpdate | null> => invoke<DesktopUpdate | null>('updater_check');
 export const download = (): Promise<void> => invoke('updater_download');
-/** Installs the update and restarts the app into it (doesn't come back when it works) */
-export const install = (): Promise<void> => invoke('updater_install');
+/** Installs the update and restarts the app into it, `hidden`: in the background (doesn't come back when it works) */
+export const install = (hidden = false): Promise<void> => invoke('updater_install', hidden ? { hidden } : {});
 export const installOnExit = (enabled: boolean): Promise<void> => invoke('updater_install_on_exit', { enabled });
 export const openPage = (): Promise<void> => invoke('updater_open_page');

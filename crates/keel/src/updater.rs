@@ -472,11 +472,27 @@ pub fn run_linux_installer(script: &[u8], dir: &Path, timeout: Duration) -> Resu
     result
 }
 
-/// Installs the downloaded update. `restart`: the app restarts into the new version (Windows: the
-/// installer starts it; Linux: here). Without it (the app is exiting), the next start is the new
-/// version. On Windows this ends the process.
-pub fn install_package<R: Runtime>(app: &AppHandle<R>, update: Update, package: &[u8], restart: bool) -> Result<(), String> {
-    log::info!("installing {}{}", name_of(&update), if restart { " and restarting" } else { " (the app is exiting)" });
+/// How the app comes back after an update is installed
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Restart {
+    /// It doesn't: the app is exiting (the next start is the new version)
+    No,
+    /// The new version starts as this one did
+    AsBefore,
+    /// The new version starts hidden, in the background ([`crate::desktop::BACKGROUND_ARG`]): an app
+    /// that runs on with its window hidden updated itself unseen
+    Hidden,
+}
+
+/// Installs the downloaded update and restarts the app into the new version as `restart` says
+/// (Windows: the installer starts it; Linux: here). On Windows this ends the process.
+pub fn install_package<R: Runtime>(app: &AppHandle<R>, update: Update, package: &[u8], restart: Restart) -> Result<(), String> {
+    let how = match restart {
+        Restart::No => " (the app is exiting)",
+        Restart::AsBefore => " and restarting",
+        Restart::Hidden => " and restarting in the background",
+    };
+    log::info!("installing {}{how}", name_of(&update));
     let result = install_os_package(app, update, package, restart);
     match &result {
         Ok(()) => log::info!("installed"),
@@ -485,16 +501,18 @@ pub fn install_package<R: Runtime>(app: &AppHandle<R>, update: Update, package: 
     result
 }
 
-fn install_os_package<R: Runtime>(app: &AppHandle<R>, update: Update, package: &[u8], restart: bool) -> Result<(), String> {
+fn install_os_package<R: Runtime>(app: &AppHandle<R>, update: Update, package: &[u8], restart: Restart) -> Result<(), String> {
     let data_dir = app.try_state::<DataDir>().map(|dir| dir.path.clone());
     match Os::CURRENT {
         Os::Windows => {
             // (the installer ends this process: Keel's desktop app learns the version before it runs)
             update.verify(package).map_err(|e| format!("Can’t install the update: {e}"))?;
+            // (the installer restarts the app with this process's arguments: one more for hidden)
+            let update = if restart == Restart::Hidden && !started_hidden(app) { with_background_arg(app, &update)? } else { update };
             if let Some(dir) = &data_dir {
                 mark_installed(dir, &update.version);
             }
-            update.restart_after_install(restart).install(package).map_err(|e| format!("Can’t install the update: {e}"))
+            update.restart_after_install(restart != Restart::No).install(package).map_err(|e| format!("Can’t install the update: {e}"))
         }
         Os::Linux => {
             // (verified when downloaded; again here, as Tauri's install would)
@@ -503,12 +521,45 @@ fn install_os_package<R: Runtime>(app: &AppHandle<R>, update: Update, package: &
             if let Some(dir) = &data_dir {
                 mark_installed(dir, &update.version);
             }
-            if restart {
-                app.restart();
+            match restart {
+                Restart::No => {}
+                Restart::AsBefore => app.restart(),
+                Restart::Hidden => restart_hidden(app),
             }
             Ok(())
         }
         Os::Other => Err("Updates aren’t available on this system.".into()),
+    }
+}
+
+/// Whether this process was started hidden, in the background
+fn started_hidden<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.env().args_os.iter().skip(1).any(|a| a == crate::desktop::BACKGROUND_ARG)
+}
+
+/// The update again, with the background argument for the program the Windows installer restarts
+/// (after its `/ARGS`, as this process's arguments)
+fn with_background_arg<R: Runtime>(app: &AppHandle<R>, update: &Update) -> Result<Update, String> {
+    let fail = |e: tauri_plugin_updater::Error| format!("Can’t install the update: {e}");
+    let os_target = target(Os::CURRENT, std::env::consts::ARCH).ok_or("Updates aren’t available on this system.")?;
+    let updater = app.updater_builder().target(os_target).installer_arg(crate::desktop::BACKGROUND_ARG).build().map_err(fail)?;
+    updater.restore_update(update.raw_json.clone()).map_err(fail)?.ok_or_else(|| "Can’t install the update: it’s no longer newer.".into())
+}
+
+/// Restarts into the new version hidden, in the background (as `AppHandle::restart` does, with the
+/// background argument added; on the main thread, where that cleans up before exiting)
+fn restart_hidden<R: Runtime>(app: &AppHandle<R>) {
+    let mut env = app.env();
+    if !started_hidden(app) {
+        env.args_os.push(crate::desktop::BACKGROUND_ARG.into());
+    }
+    let handle = app.clone();
+    if let Err(e) = app.run_on_main_thread(move || {
+        handle.cleanup_before_exit();
+        tauri::process::restart(&env);
+    }) {
+        log::error!("can't restart: {e}");
+        app.restart();
     }
 }
 
@@ -771,13 +822,14 @@ pub async fn updater_download(app: AppHandle) -> Result<(), String> {
     download(&app).await
 }
 
-/// Installs the update the last check found and restarts the app into it.
+/// Installs the update the last check found and restarts the app into it. `hidden`: the new version
+/// starts hidden, in the background (an app that runs on with its window hidden updated unseen).
 #[tauri::command(async)]
-pub async fn updater_install(app: AppHandle) -> Result<(), String> {
+pub async fn updater_install(app: AppHandle, hidden: Option<bool>) -> Result<(), String> {
     require_installed(&app)?;
     download(&app).await?;
     let (update, package) = take_downloaded(&app).ok_or("No update to install: check first.")?;
-    install_package(&app, update, &package, true)
+    install_package(&app, update, &package, if hidden == Some(true) { Restart::Hidden } else { Restart::AsBefore })
 }
 
 /// Whether the downloaded update installs when the app exits (automatic updates).
@@ -835,7 +887,7 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
                 let wanted = app.try_state::<UpdaterState>().is_some_and(|state| state.lock().on_exit);
                 if wanted && let Some((update, package)) = take_downloaded(app) {
                     // (install_package logs how it went)
-                    let _ = install_package(app, update, &package, false);
+                    let _ = install_package(app, update, &package, Restart::No);
                 }
             }
         })

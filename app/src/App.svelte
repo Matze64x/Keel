@@ -25,7 +25,7 @@
 	import { NetHub } from './nets.svelte';
 	import { settings } from './settings.svelte';
 	import { DeviceStore } from './store.svelte';
-	import { updates } from './updates.svelte';
+	import { restartWhen, updates } from './updates.svelte';
 
 	/** How often the apps' state is read while connected (an app opened or closed here) */
 	const POLL_MS = 3_000;
@@ -71,6 +71,8 @@
 	// (updated: Keel syncs its data anew, with the new version's Keel module; one it answers phones
 	// for is served anew by the next load)
 	const appUpdates = new AppUpdates(invoke, () => load(), (identifier) => (nets.nets[identifier] ? nets.restart(identifier) : hub.stopOne(identifier)));
+	// (Keel updates itself in the background between its apps' updates)
+	restartWhen(() => appUpdates.installing.size === 0);
 	const ctx: Context = {
 		net,
 		hub,
