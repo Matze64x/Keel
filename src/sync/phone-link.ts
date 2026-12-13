@@ -12,6 +12,7 @@
  */
 import { Reassembler, splitFrames } from './framing';
 import type { SyncNames } from './options';
+import { splitAddress } from './addresses';
 import type { PcAddress } from './pairing-code';
 
 /** Messages carry the whole data (e.g. about 3 MB for 10 habits over 10 years of daily entries, 5 MB at 20 000 transactions) */
@@ -26,7 +27,7 @@ const LOW_WATER = 256 * 1024;
 export type FirstMessage = { t: 'pair'; secret: string; id: string; name: string } | { t: 'auth'; id: string; token: string; name: string } | { t: 'ask'; id: string; name: string };
 /** `refusal` (to a phone that asked, since 2026-12-11): "refused" by the user, "removed" earlier, "busy".
  * `addresses` (since 2026-12-13): where the PC can be reached ("ip:port", home network and Tailscale) */
-export type Reply = { t: 'ok'; id: string; name: string; token?: string; addresses?: unknown } | { t: 'denied'; reason: string; refusal?: string };
+export type Reply = { t: 'ok'; id: string; name: string; token?: string; addresses?: unknown; via?: unknown } | { t: 'denied'; reason: string; refusal?: string };
 
 /** How long the PC's user has to answer a phone asking (the PC waits 120 s) */
 const ASK_TIMEOUT_MS = 130_000;
@@ -282,7 +283,9 @@ export async function connectToPc(
 		if (reply.t !== 'ok') throw new LinkError(reply.t === 'denied' && typeof reply.reason === 'string' ? reply.reason : 'The PC refused the connection.');
 		if (typeof reply.id !== 'string' || typeof reply.name !== 'string') throw new LinkError('The PC answered strangely.');
 		authenticated = true;
-		Object.assign(link, { reply, address });
+		// (the PC says which of its addresses it was reached at, since 2026-12-14: browsers may not say)
+		const via = typeof reply.via === 'string' && splitAddress(reply.via) ? reply.via : null;
+		Object.assign(link, { reply, address: via ?? address });
 		return link;
 	} catch (e) {
 		shutdown('connecting failed');

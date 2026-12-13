@@ -187,7 +187,16 @@ enum Hello {
 #[serde(tag = "t", rename_all = "lowercase")]
 enum Reply<'a> {
     /// `addresses`: where the phone can reach this PC ("ip:port", home network and Tailscale; since 2026-12-13)
-    Ok { id: &'a str, name: &'a str, #[serde(skip_serializing_if = "Option::is_none")] token: Option<String>, addresses: Vec<String> },
+    /// `via`: this PC's address the phone reached it at (since 2026-12-14; a browser may not say which
+    /// address it took)
+    Ok {
+        id: &'a str,
+        name: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        token: Option<String>,
+        addresses: Vec<String>,
+        via: String,
+    },
     /// `refusal`: why, for a phone that asked ("refused" by the user, "removed" earlier, "busy")
     Denied { reason: &'a str, #[serde(skip_serializing_if = "Option::is_none")] refusal: Option<&'a str> },
     /// To a phone asking: this PC's number, committed to (its hash)
@@ -225,6 +234,8 @@ struct Session {
     why: Option<&'static str>,
     /// Where the phone's first packet came from (for the log)
     source: SocketAddr,
+    /// This PC's address its latest data packet (not STUN) arrived at: the one the connection is over
+    via: SocketAddr,
     /// It asks to sync (not authenticated yet)
     asking: Option<Asking>,
 }
@@ -470,13 +481,15 @@ impl Endpoint {
     fn receive(&mut self, packet: &[u8], source: SocketAddr, destination: SocketAddr) {
         let now = Instant::now();
         // STUN requests are routed by the phone's ufrag: all sessions share our credentials
-        let index = if let Some((ours, theirs)) = stun_usernames(packet) {
+        let stun = stun_usernames(packet);
+        let is_stun = stun.is_some();
+        let index = if let Some((ours, theirs)) = stun {
             if ours != self.config.ice.ufrag {
                 return;
             }
             match self.sessions.iter().position(|s| s.remote_ufrag == theirs && !s.dead) {
                 Some(i) => Some(i),
-                None if self.may_start(&theirs, now) => Some(self.start_session(theirs, source, now)),
+                None if self.may_start(&theirs, now) => Some(self.start_session(theirs, source, destination, now)),
                 None => {
                     log::debug!("phone connection from {source} not served (too many, or its ufrag ended recently)");
                     return;
@@ -489,6 +502,11 @@ impl Endpoint {
         let input = Input::Receive(now, Receive { proto: Protocol::Udp, source, destination, contents });
         let index = index.or_else(|| self.sessions.iter().rposition(|s| !s.dead && s.rtc.accepts(&input)));
         let Some(i) = index else { return };
+        // (DTLS and SCTP travel only on the selected pair; STUN checks also on the others, e.g. while
+        // the user answers a phone that asks)
+        if !is_stun {
+            self.sessions[i].via = destination;
+        }
         if let Err(e) = self.sessions[i].rtc.handle_input(input) {
             log::debug!("phone connection {}: {e}", self.sessions[i].conn);
             // (a bad packet, perhaps forged by someone else, mustn't end a working connection)
@@ -509,7 +527,7 @@ impl Endpoint {
         self.sessions.len() < MAX_SESSIONS && pending < MAX_PENDING && !self.ended.iter().any(|(u, _)| u == remote_ufrag)
     }
 
-    fn start_session(&mut self, remote_ufrag: String, source: SocketAddr, now: Instant) -> usize {
+    fn start_session(&mut self, remote_ufrag: String, source: SocketAddr, via: SocketAddr, now: Instant) -> usize {
         let mut rtc = RtcConfig::new()
             .set_ice_lite(true)
             .set_local_ice_credentials(self.config.ice.clone())
@@ -546,6 +564,7 @@ impl Endpoint {
             dead: false,
             why: None,
             source,
+            via,
             asking: None,
         });
         self.sessions.len() - 1
@@ -770,7 +789,8 @@ impl Endpoint {
         self.failed.remove(&s.source.ip());
         let device_id = self.config.device_id.clone();
         let addresses = self.addresses();
-        self.reply(i, &Reply::Ok { id: &device_id, name: &pc_name, token, addresses });
+        let via = self.sessions[i].via.to_string();
+        self.reply(i, &Reply::Ok { id: &device_id, name: &pc_name, token, addresses, via });
         let s = &mut self.sessions[i];
         s.phone = Some(phone_id.clone());
         s.phone_name = Some(phone_name.clone());
@@ -1242,6 +1262,8 @@ mod tests {
         assert_eq!(ok["t"], "ok");
         let port = server.address.port();
         assert_eq!(ok["addresses"], serde_json::json!([format!("127.0.0.1:{port}"), format!("127.0.0.2:{port}")]));
+        // and which one it reached (its browser may not say)
+        assert_eq!(ok["via"], format!("127.0.0.2:{port}"));
     }
 
     #[test]
@@ -1258,7 +1280,7 @@ mod tests {
         let mut endpoint = Endpoint::new(vec![UdpSocket::bind("127.0.0.1:0").unwrap()], config, Box::new(|_| {})).unwrap();
         endpoint.pairing = Some(("the-secret".into(), Instant::now() + Duration::from_secs(60)));
         let now = Instant::now();
-        let session = |endpoint: &mut Endpoint, ufrag: &str, source: &str| endpoint.start_session(ufrag.into(), source.parse().unwrap(), now);
+        let session = |endpoint: &mut Endpoint, ufrag: &str, source: &str| endpoint.start_session(ufrag.into(), source.parse().unwrap(), "192.168.1.10:47680".parse().unwrap(), now);
         // from the internet: the token counts, pairing and asking don't
         let i = session(&mut endpoint, "u1", "203.0.113.5:40000");
         endpoint.hello(i, r#"{"t":"auth","id":"0123456789abcdef","token":"the-token","name":"Phone"}"#);
@@ -1290,7 +1312,7 @@ mod tests {
         // unauthenticated connections are capped
         for i in 0..MAX_PENDING {
             assert!(endpoint.may_start(&format!("u{i}"), now));
-            endpoint.start_session(format!("u{i}"), "192.168.1.30:50000".parse().unwrap(), now);
+            endpoint.start_session(format!("u{i}"), "192.168.1.30:50000".parse().unwrap(), "192.168.1.10:47680".parse().unwrap(), now);
         }
         assert!(!endpoint.may_start("another", now));
         // connection numbers never repeat

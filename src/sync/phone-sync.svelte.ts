@@ -122,6 +122,8 @@ export class PhoneSync<D extends object, S> {
 	status = $state<PhoneSyncStatus>('starting');
 	/** The PC connected to, by id */
 	connectedTo = $state<string | null>(null);
+	/** The PC's address the connection is over ("ip:port"; null: not known) */
+	connectedAddress = $state<string | null>(null);
 	/** Why the last attempt to connect or sync failed */
 	problem = $state<string | null>(null);
 	/** Whether this tab may change the pairings: only the tab that syncs does (others would overwrite them) */
@@ -390,7 +392,7 @@ export class PhoneSync<D extends object, S> {
 				// (from the pairing as it is now: the user may have changed its addresses meanwhile)
 				const current = this.pairings.find((p) => p.pcId === pairing.pcId) ?? pairing;
 				await this.#replace({ ...learned(current, used, link.reply.addresses), name: link.reply.name });
-				this.#attach(link, pairing.pcId);
+				this.#attach(link, pairing.pcId, used);
 				return;
 			} catch (e) {
 				link?.close();
@@ -411,13 +413,14 @@ export class PhoneSync<D extends object, S> {
 		if (this.enabled) this.status = 'unreachable';
 	}
 
-	#attach(link: PcLink, pcId: string): void {
+	#attach(link: PcLink, pcId: string, address: string | null): void {
 		// (turned off or stopped meanwhile)
 		if (!this.#running || !this.enabled) return link.close();
 		this.#link?.close();
 		this.#link = link;
 		this.status = 'connected';
 		this.connectedTo = pcId;
+		this.connectedAddress = address;
 		let synced = false;
 		const handlers = this.manager.attach({ peerId: pcId, send: (text) => link.send(text), close: () => link.close() }, false, {
 			synced: () => {
@@ -446,6 +449,7 @@ export class PhoneSync<D extends object, S> {
 				log.info('sync', `Keel on ${name} closed the connection`);
 				this.#link = null;
 				this.connectedTo = null;
+				this.connectedAddress = null;
 				this.status = this.enabled ? 'connecting' : 'off';
 				this.#pause = RECONNECT_MS * 5;
 				this.#wake?.();
@@ -455,6 +459,7 @@ export class PhoneSync<D extends object, S> {
 			if (this.#link === link) {
 				this.#link = null;
 				this.connectedTo = null;
+				this.connectedAddress = null;
 				this.status = this.enabled ? 'connecting' : 'off';
 				const failure = this.manager.problems[pcId];
 				if (failure) this.problem = failure;
@@ -572,7 +577,8 @@ export class PhoneSync<D extends object, S> {
 			}
 			const { secret: _, ...address } = code;
 			const paired: Pairing = { ...address, pcId: id, name, token, pairedAt: Date.now() };
-			const pairing = learned(paired, link.address ?? `${code.ip}:${code.port}`, link.reply.addresses);
+			const used = link.address ?? `${code.ip}:${code.port}`;
+			const pairing = learned(paired, used, link.reply.addresses);
 			this.pairings = [...this.pairings.filter((p) => p.pcId !== id), pairing];
 			try {
 				await this.#save();
@@ -583,7 +589,7 @@ export class PhoneSync<D extends object, S> {
 			this.#retry = 0;
 			this.manager.forgetProblem(id);
 			log.info('sync', `Paired with ${describePc({ name, ip: code.ip, port: code.port })} in ${Date.now() - started} ms`);
-			this.#attach(link, id);
+			this.#attach(link, id, used);
 			return name;
 		} catch (e) {
 			log.warn('sync', `Pairing with ${describePc(code)} failed after ${Date.now() - started} ms: ${errorMessage(e)}`);

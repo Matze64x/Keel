@@ -521,7 +521,7 @@
 						<button type="button" aria-expanded={open === p.pcId} aria-controls="details-{p.pcId}" onclick={() => toggle(p.pcId)}>Details</button>
 						<button type="button" class:danger={confirming === p.pcId} disabled={!canChange} onclick={() => remove(p.pcId)}>{confirming === p.pcId ? 'Remove for good' : 'Remove'}</button>
 						{@render problem(p.pcId)}
-						{#if open === p.pcId}{@render details(p.pcId, p.name, phoneRows(p.pcId), connected.has(p.pcId) ? `${p.ip}:${p.port}` : null, p.waitingAddress)}{/if}
+						{#if open === p.pcId}{@render details(p.pcId, p.name, phoneRows(p.pcId), phone.connectedTo === p.pcId ? phone.connectedAddress : null, p.waitingAddress)}{/if}
 					</li>
 				{/each}
 			</ul>
