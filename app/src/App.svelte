@@ -50,6 +50,7 @@
 	const nets = new NetHub(standIns);
 	nets.backupPathOf = hub.backupPathOf;
 	nets.release = (identifier) => hub.stopOne(identifier);
+	nets.phones = hub;
 	const sessions = (): PeerSession[] => hub.sessions.map((s) => ({ identifier: s.identifier, phoneId: s.phoneId, name: s.name, pairings: s.pairings, dataset: s.dataset, updates: s.updates }));
 	const net = new KeelNet(
 		() => apps ?? [],
@@ -104,7 +105,7 @@
 			void links.sync(loaded);
 			await nets.sync(loaded, net.enabled);
 			// (Keel answers phones in the place of a closed app it doesn't sync for: the old way)
-			if (net.enabled) await hub.serve(loaded.filter((a) => a.settings?.keelSyncs !== true));
+			if (net.enabled) await hub.serve(loaded.filter((a) => a.settings?.keelSyncs !== true && !nets.nets[a.identifier]));
 		} catch (e) {
 			if (n === loads) loadError = errorMessage(e);
 		}
@@ -242,7 +243,8 @@
 		}
 	}
 
-	const serving = $derived(Object.keys(hub.serving).map((id) => known.find((k) => k.identifier === id)?.name ?? id));
+	// (the apps phones reach through Keel: closed ones it answers for, and all it syncs for)
+	const serving = $derived([...new Set([...Object.keys(hub.serving), ...Object.keys(nets.nets)])].map((id) => known.find((k) => k.identifier === id)?.name ?? id));
 	const problems = $derived(
 		[...Object.entries(hub.problems), ...Object.entries(standIns.states).flatMap(([id, s]) => (s.problem ? [[id, s.problem] as const] : []))].map(([id, p]) => `${known.find((k) => k.identifier === id)?.name ?? id}: ${p}`),
 	);
@@ -287,8 +289,8 @@
 		{:else}
 			<span class="muted"
 				>{peersConnected ? `Connected with ${peersConnected} other PC${peersConnected === 1 ? '' : 's'}. ` : ''}{serving.length
-					? `Phones that open ${serving.join(', ')} with sync on connect to Keel.`
-					: 'No app is closed on this PC: phones can’t connect to Keel.'}</span
+					? `Phones connect to Keel for ${serving.join(', ')}.`
+					: 'Phones connect to Keel for apps that are closed here or that Keel syncs for.'}</span
 			>
 		{/if}
 		{#each problems as problem (problem)}<span class="error">{problem}</span>{/each}

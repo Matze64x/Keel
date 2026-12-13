@@ -27,9 +27,8 @@
 		if (phone?.status === 'other-tab') return { text: 'Other tab syncs', look: enabled ? 'on' : 'off' };
 		if (desktop?.viaKeel) {
 			if (!desktop.keelActive) return { text: 'Waiting for Keel', look: 'problem', details: desktop.problem ?? 'Keel’s desktop app syncs for this app.' };
-			if (connections > 0) return { text: `${connections} connected`, look: 'on', details: 'Through Keel’s desktop app' };
 			if (failure) return { text: 'Sync problem', look: 'problem', details: failure };
-			return { text: 'Sync on through Keel', look: 'on', details: 'Keel’s desktop app syncs for this app: switch it there.' };
+			return { text: 'Sync on through Keel', look: 'on', details: `${connections ? `${connections} connected. ` : ''}Keel’s desktop app syncs for this app: switch it there.` };
 		}
 		if (!enabled) return { text: 'Sync off', look: 'off' };
 		if (desktop?.problem) return { text: 'Sync problem', look: 'problem', details: `Syncing can’t start: ${desktop.problem}` };

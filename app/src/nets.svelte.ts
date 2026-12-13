@@ -14,6 +14,7 @@ import type { DeviceInfo } from 'keel/sync';
 import { errorMessage } from 'keel/ui';
 import type { InstalledApp } from './apps';
 import type { Backend } from './net.svelte';
+import type { PhoneHub } from './phones.svelte';
 import type { PeerKind, StandInApp, StandIns, StandInTransport } from './stand-ins.svelte';
 
 interface NetEvent {
@@ -36,6 +37,8 @@ export class NetHub {
 	problems = $state.raw<Readonly<Record<string, string>>>({});
 	/** The app's backup file, for the stand-in */
 	backupPathOf: (identifier: string) => string | null = () => null;
+	/** Keel's sessions with the phones (their settings, changed from the grid), while an app is closed */
+	phones: Pick<PhoneHub, 'external' | 'dropApp'> | null = null;
 	/** Frees an app's ports before Keel syncs for it (the old way of answering phones in its place) */
 	release: (identifier: string) => Promise<void> = async () => {};
 	/** Connect is on (Keel syncs for the apps only then) */
@@ -91,7 +94,9 @@ export class NetHub {
 	async sync(apps: readonly InstalledApp[], connect: boolean): Promise<void> {
 		this.#connect = connect;
 		for (const app of apps) this.#apps.set(app.identifier, app);
-		const wanted = new Set(connect ? apps.filter((a) => a.settings?.keelSyncs === true).map((a) => a.identifier) : []);
+		// (settings that couldn't be read this time, e.g. while the app rewrites them on Windows,
+		// change nothing: Keel goes on as it is)
+		const wanted = new Set(connect ? apps.filter((a) => a.settings?.keelSyncs === true || (a.settings === null && this.nets[a.identifier])).map((a) => a.identifier) : []);
 		for (const identifier of Object.keys(this.nets)) if (!wanted.has(identifier)) await this.#stop(identifier);
 		await Promise.allSettled([...wanted].filter((id) => !this.nets[id] && !this.#starting.has(id)).map((id) => this.#start(this.#apps.get(id)!)));
 	}
@@ -123,6 +128,7 @@ export class NetHub {
 	async #stop(identifier: string): Promise<void> {
 		const { [identifier]: _, ...rest } = this.nets;
 		this.nets = rest;
+		this.phones?.dropApp(identifier);
 		await this.#standIns.stop(identifier, { flush: true });
 		await this.#backend.invoke('keel_net_stop', { identifier }).catch(() => undefined);
 	}
@@ -145,17 +151,32 @@ export class NetHub {
 		await this.#backend.invoke('keel_link_send', { identifier, text: JSON.stringify({ t: 'mode', keel: on }) }).catch(() => undefined);
 	}
 
+	/** A phone's session for Keel's own messages (`PhoneHub.external`) */
+	#phone(identifier: string, event: 'connected' | 'message' | 'closed', conn: number, more: { phoneId?: string; phoneName?: string; text?: string } = {}): void {
+		// (only while Keel syncs for the app and its window doesn't: events queued from before don't count)
+		const net = this.nets[identifier];
+		if (!net || net.attached) return;
+		const send = (c: number, text: string) => this.#backend.invoke('keel_net_call', { identifier, command: 'sync_send', args: { conn: c, text } });
+		this.phones?.external({ identifier, event, conn, ...more }, send);
+	}
+
 	#event({ identifier, name, payload }: NetEvent): void {
 		if (name === 'sync-connected') {
 			const c = payload as Connection;
 			this.#kinds.set(`${identifier}:${c.conn}`, c.kind);
 			this.#standIns.connected(identifier, c.conn, c.peerId, c.kind);
+			if (c.kind === 'phone') this.#phone(identifier, 'connected', c.conn, { phoneId: c.peerId, phoneName: c.peerName });
 		} else if (name === 'sync-message') {
 			const m = payload as { conn: number; text: string };
-			this.#standIns.message(identifier, m.conn, m.text, this.#kinds.get(`${identifier}:${m.conn}`) ?? 'phone');
+			const kind = this.#kinds.get(`${identifier}:${m.conn}`) ?? 'phone';
+			// (a phone's answer to Keel's own message isn't the sync's)
+			if (!m.text.startsWith('{"type":"keel-done"')) this.#standIns.message(identifier, m.conn, m.text, kind);
+			if (kind === 'phone') this.#phone(identifier, 'message', m.conn, { text: m.text });
 		} else if (name === 'sync-closed') {
 			const conn = payload as number;
-			this.#standIns.closed(identifier, conn, this.#kinds.get(`${identifier}:${conn}`) ?? 'phone');
+			const kind = this.#kinds.get(`${identifier}:${conn}`) ?? 'phone';
+			this.#standIns.closed(identifier, conn, kind);
+			if (kind === 'phone') this.#phone(identifier, 'closed', conn);
 			this.#kinds.delete(`${identifier}:${conn}`);
 		}
 	}
@@ -164,6 +185,7 @@ export class NetHub {
 	async #attached(identifier: string): Promise<void> {
 		if (this.nets[identifier]) this.nets = { ...this.nets, [identifier]: { attached: true } };
 		log.info('keel', `${this.#apps.get(identifier)?.name ?? identifier} runs its sync through Keel`);
+		this.phones?.dropApp(identifier);
 		await this.#standIns.stop(identifier, { flush: false });
 	}
 
@@ -179,6 +201,7 @@ export class NetHub {
 		for (const c of connections) {
 			this.#kinds.set(`${identifier}:${c.conn}`, c.kind);
 			this.#standIns.connected(identifier, c.conn, c.peerId, c.kind);
+			if (c.kind === 'phone') this.#phone(identifier, 'connected', c.conn, { phoneId: c.peerId, phoneName: c.peerName });
 		}
 	}
 }

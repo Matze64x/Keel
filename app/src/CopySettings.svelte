@@ -122,7 +122,7 @@
 
 	<div class="field">
 		{#if copy.keelSyncs !== undefined && ctx.nets}
-			<label class="keel-syncs">
+			<label class="keel-syncs" title="Keel syncs {appName} on this PC, also while it’s closed (while Connect is on)">
 				<input
 					type="checkbox"
 					checked={copy.keelSyncs}
@@ -137,7 +137,6 @@
 				/>
 				Let Keel sync
 			</label>
-			<p class="note small">Keel syncs {appName} on this PC, also while it’s closed (while Connect is on).</p>
 		{/if}
 		<label for="updates-{copy.key}">Updates</label>
 		<select
@@ -275,6 +274,14 @@
 		min-width: 0;
 		width: 100%;
 		box-sizing: border-box;
+	}
+	.field .keel-syncs {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+	}
+	.field .keel-syncs input {
+		width: auto;
 	}
 	ul {
 		list-style: none;

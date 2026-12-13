@@ -547,20 +547,39 @@ fn with_server<T>(serving: &Serving, identifier: &str, f: impl FnOnce(&PhoneServ
     f(server)
 }
 
+/// The app's data files for Keel's stand-in: through Keel's hold on the app while it answers
+/// phones in its place, or, while Keel syncs for the app ("Let Keel sync") and the app's window
+/// doesn't run the sync, directly (the store's data lock keeps a commit whole against the app's)
+fn with_store<T>(app: &AppHandle, serving: &Serving, identifier: &str, served: impl FnOnce(&PhoneServer) -> Result<T, String>, direct: impl FnOnce(&std::path::Path) -> Result<T, String>) -> Result<T, String> {
+    if serving.0.lock().unwrap().get(identifier).is_some_and(|s| s.serving()) {
+        return with_server(serving, identifier, served);
+    }
+    let net = net_of(app, identifier).ok_or("Keel doesn't sync for that app now.")?;
+    if net.attached.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err("The app syncs its data itself now.".into());
+    }
+    let known = known(identifier)?;
+    let dir = data_root(app)?.join(known.identifier);
+    if !keel::desktop::store::exists(&dir) {
+        return Err(format!("Update {} on this PC and open it once: its version keeps its data where Keel can't sync it.", known.name));
+    }
+    direct(&dir)
+}
+
 /// The app's data files while Keel stands in for it (keel/workspace's file store in the app's folder)
 #[tauri::command(async)]
-fn keel_workspace_open(serving: State<'_, Serving>, identifier: String) -> Result<keel::desktop::store::Opened, String> {
-    with_server(&serving, &identifier, |s| s.workspace_open())
+fn keel_workspace_open(app: AppHandle, serving: State<'_, Serving>, identifier: String) -> Result<keel::desktop::store::Opened, String> {
+    with_store(&app, &serving, &identifier, |s| s.workspace_open(), keel::desktop::store::open)
 }
 
 #[tauri::command(async)]
-fn keel_workspace_read(serving: State<'_, Serving>, identifier: String, keys: Vec<String>, prefixes: Vec<String>) -> Result<keel::desktop::store::Read, String> {
-    with_server(&serving, &identifier, |s| s.workspace_read(&keys, &prefixes))
+fn keel_workspace_read(app: AppHandle, serving: State<'_, Serving>, identifier: String, keys: Vec<String>, prefixes: Vec<String>) -> Result<keel::desktop::store::Read, String> {
+    with_store(&app, &serving, &identifier, |s| s.workspace_read(&keys, &prefixes), |dir| keel::desktop::store::read(dir, &keys, &prefixes))
 }
 
 #[tauri::command(async)]
-fn keel_workspace_commit(serving: State<'_, Serving>, identifier: String, check: keel::desktop::store::Check, ops: Vec<keel::desktop::store::Op>) -> Result<(), String> {
-    with_server(&serving, &identifier, |s| s.workspace_commit(&check, &ops))
+fn keel_workspace_commit(app: AppHandle, serving: State<'_, Serving>, identifier: String, check: keel::desktop::store::Check, ops: Vec<keel::desktop::store::Op>) -> Result<(), String> {
+    with_store(&app, &serving, &identifier, |s| s.workspace_commit(&check, &ops), |dir| keel::desktop::store::commit(dir, &check, &ops))
 }
 
 // ------------------------------------------------------------------------------------- Keel syncs for the apps

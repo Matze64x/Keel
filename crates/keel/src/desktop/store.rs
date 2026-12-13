@@ -11,9 +11,10 @@
 //! a crash leaves either the old state or the new one (and at most a few unused blobs, removed by
 //! the next `open`). Equal values share a blob (a device's base is usually the working copy).
 //!
-//! Only one process uses an app's store at a time (`desktop::lock`); within it, operations run one
-//! at a time. The index is read anew by each one: after Keel's desktop app synced while the app was
-//! closed, the app sees it.
+//! The app and Keel's desktop app (syncing for it while it's closed) may both use an app's store:
+//! the data lock (`data_lock`) keeps each commit whole against the other process, and a commit
+//! checks the revision it was based on (a stale one is refused, and the workspace reloads). The
+//! index is read anew by each operation: after Keel synced while the app was closed, the app sees it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;

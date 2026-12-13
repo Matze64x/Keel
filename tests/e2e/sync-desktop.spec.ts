@@ -639,6 +639,6 @@ test('Keel syncs for the app: its commands go to Keel, it takes over the connect
 	await expect(page.getByText('Waiting for Keel')).toBeVisible();
 	await expect(syncSwitch(page)).not.toBeChecked();
 	const dialog = await openDevices(page);
-	await expect(dialog).toContainText('turn this off to let');
+	await expect(dialog).toContainText('Keel isn’t running: turn this off to sync without it.');
 	await expect(dialog.getByLabel('Let Keel sync')).toBeChecked();
 });

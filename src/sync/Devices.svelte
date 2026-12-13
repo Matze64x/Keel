@@ -462,11 +462,11 @@
 		{/if}
 
 		{#if desktop.keelLinked || desktop.keelSyncs}
-			<label class="check">
+			<label class="check" title="Keel’s desktop app syncs {appName} on this PC, also while {appName} is closed">
 				<input type="checkbox" checked={desktop.keelSyncs} onchange={(e) => void act(() => desktop.setKeelSyncs(e.currentTarget.checked))} />
 				Let Keel sync
 			</label>
-			<p class="muted small">Keel’s desktop app syncs {appName} on this PC, also while {appName} is closed; sync is switched there.{desktop.keelSyncs && !desktop.keelLinked ? ` Keel isn’t running: turn this off to let ${appName} sync by itself again.` : ''}</p>
+			{#if desktop.keelSyncs && !desktop.keelLinked}<p class="muted small">Keel isn’t running: turn this off to sync without it.</p>{/if}
 		{/if}
 
 		<details class="requests">

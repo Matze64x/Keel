@@ -63,6 +63,44 @@ describe('Keel syncing for the apps', () => {
 		expect(nets.nets).toEqual({});
 	});
 
+	it('hands a closed app’s phones to Keel’s phone sessions (their settings), not the answers to Keel to the stand-in', async () => {
+		const t = setup();
+		const nets = new NetHub(t.standIns, t.backend);
+		const phones: string[] = [];
+		const sent: string[] = [];
+		nets.phones = {
+			external: (e, send) => {
+				phones.push(`${e.event} ${e.identifier} ${e.conn}${e.phoneId ? ` ${e.phoneId}` : ''}`);
+				if (e.event === 'connected') void send(e.conn, '{"type":"keel"}').then(() => sent.push('sent'));
+			},
+			dropApp: (identifier) => void phones.push(`drop ${identifier}`),
+		};
+		await nets.start();
+		await nets.sync([app('a.app', true)], true);
+		t.emit('keel-net', { identifier: 'a.app', name: 'sync-connected', payload: { conn: 7, peerId: 'p1', peerName: 'iPhone', kind: 'phone' } });
+		t.emit('keel-net', { identifier: 'a.app', name: 'sync-message', payload: { conn: 7, text: '{"type":"keel-done","pairings":[]}' } });
+		t.emit('keel-net', { identifier: 'a.app', name: 'sync-connected', payload: { conn: 8, peerId: 'pc2', peerName: 'Laptop', kind: 'pc' } });
+		await settle();
+		expect(phones).toEqual(['connected a.app 7 p1', 'message a.app 7']);
+		expect(t.calls).toContain('keel_net_call a.app sync_send');
+		expect(t.standIn.filter((l) => l.startsWith('message'))).toEqual([]);
+		t.emit('keel-net-attached', 'a.app');
+		await settle();
+		expect(phones.at(-1)).toBe('drop a.app');
+	});
+
+	it('goes on for an app whose settings couldn’t be read this time (e.g. being rewritten on Windows)', async () => {
+		const t = setup();
+		const nets = new NetHub(t.standIns, t.backend);
+		await nets.start();
+		await nets.sync([app('a.app', true)], true);
+		await nets.sync([{ ...app('a.app', true), settings: null } as InstalledApp], true);
+		expect(nets.nets).toEqual({ 'a.app': { attached: false } });
+		expect(t.calls).not.toContain('keel_net_stop a.app');
+		await nets.sync([app('a.app', false)], true);
+		expect(t.calls.at(-1)).toBe('keel_net_stop a.app');
+	});
+
 	it('lets the stand-in go when the app takes over, and takes the connections back when it closes', async () => {
 		const t = setup();
 		const nets = new NetHub(t.standIns, t.backend);

@@ -214,18 +214,37 @@ export class PhoneHub {
 		this.onChange?.();
 	}
 
-	#event(e: PhoneEvent): void {
+	/**
+	 * A phone of an app Keel syncs for ("Let Keel sync", nets.svelte.ts), while the app is closed:
+	 * its session here, so its settings can be changed (`send`: the app's networking). Its sync is
+	 * the stand-in's, fed by NetHub.
+	 */
+	external(e: PhoneEvent, send: (conn: number, text: string) => Promise<unknown>): void {
+		this.#senders.set(e.identifier, send);
+		this.#event(e, false);
+	}
+
+	/** The app's window took over its phones (it's open): their sessions here end */
+	dropApp(identifier: string): void {
+		this.#senders.delete(identifier);
+		this.#drop((s) => s.identifier === identifier);
+	}
+
+	/** How Keel's messages reach an app's phones when it isn't Keel answering in the app's place */
+	readonly #senders = new Map<string, (conn: number, text: string) => Promise<unknown>>();
+
+	#event(e: PhoneEvent, served = true): void {
 		if (e.event === 'connected') {
 			// (the same phone again: the newer connection counts)
 			for (const old of this.sessions.filter((s) => s.identifier === e.identifier && s.phoneId === e.phoneId)) {
-				void this.#backend.invoke('keel_phone_close', { identifier: old.identifier, conn: old.conn }).catch(() => undefined);
+				if (served) void this.#backend.invoke('keel_phone_close', { identifier: old.identifier, conn: old.conn }).catch(() => undefined);
 			}
 			this.#drop((s) => s.identifier === e.identifier && s.phoneId === e.phoneId);
 			const session: PhoneSession = { identifier: e.identifier, conn: e.conn, phoneId: e.phoneId ?? '', name: e.phoneName ?? 'Phone', pairings: null, dataset: null, renames: false, outdated: false, updates: null };
 			this.sessions = [...this.sessions, session];
 			log.info('keel', `${session.name} connected to Keel (${e.identifier})`);
 			this.onChange?.();
-			this.#standIns?.connected(e.identifier, e.conn, session.phoneId);
+			if (served) this.#standIns?.connected(e.identifier, e.conn, session.phoneId);
 			// (what it has)
 			void this.change(e.identifier, session.phoneId, {}).catch(() => undefined);
 			return;
@@ -233,14 +252,14 @@ export class PhoneHub {
 		const session = this.sessions.find((s) => s.conn === e.conn && s.identifier === e.identifier);
 		if (!session) return;
 		if (e.event === 'closed') {
-			this.#standIns?.closed(e.identifier, e.conn);
+			if (served) this.#standIns?.closed(e.identifier, e.conn);
 			log.info('keel', `${session.name} disconnected from Keel (${e.identifier})`);
 			this.#drop((s) => s.conn === e.conn && s.identifier === e.identifier);
 			return;
 		}
 		const text = e.text ?? '';
 		// (the phone's sync: everything but the answers to Keel's own messages)
-		if (!text.startsWith('{"type":"keel-done"')) this.#standIns?.message(e.identifier, e.conn, text);
+		if (served && !text.startsWith('{"type":"keel-done"')) this.#standIns?.message(e.identifier, e.conn, text);
 		if (text.startsWith('{"type":"hello"')) {
 			// (its data set, also from a phone that can't tell it in its answer)
 			try {
@@ -288,7 +307,9 @@ export class PhoneHub {
 		});
 		const message = { type: 'keel', v: 1, from: this.from, add: change.add ?? [], remove: change.remove ?? [], ...(change.name ? { name: change.name } : {}), ...(change.dataset ? { dataset: change.dataset } : {}), ...(change.updates ? { updates: change.updates } : {}) };
 		try {
-			await this.#backend.invoke('keel_phone_send', { identifier: session.identifier, conn: session.conn, text: JSON.stringify(message) });
+			const send = this.#senders.get(session.identifier);
+			if (send) await send(session.conn, JSON.stringify(message));
+			else await this.#backend.invoke('keel_phone_send', { identifier: session.identifier, conn: session.conn, text: JSON.stringify(message) });
 			const answer = await reply;
 			const device = answer.device as { name?: unknown } | undefined;
 			const pairings = (Array.isArray(answer.pairings) ? answer.pairings : []).filter((p): p is PhonePairing => typeof p?.pcId === 'string' && typeof p?.name === 'string');
