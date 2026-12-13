@@ -104,14 +104,30 @@ fn each_apps_sync_json_loads_and_is_written_back_byte_for_byte() {
 }
 
 #[test]
-fn paired_phones_and_pcs_are_written_back_byte_for_byte() {
+fn paired_phones_and_pcs_load_and_a_pcs_last_address_becomes_its_first_address() {
     let text = fixture("sync-paired-discipline.json");
     let state = SyncState::parse(&text, 47680).unwrap();
     assert_eq!((state.port, state.tcp_port), (47681, 47682));
     assert_eq!(state.phones[0].name, "Grüße phone");
-    assert_eq!(state.pcs[0].last_address.as_deref(), Some("192.168.1.20:47680"));
-    assert_eq!(state.pcs[1].last_address, None);
-    assert_eq!(saved(&state), text);
+    let addresses = |i: usize| state.pcs[i].addresses.0.iter().map(|a| a.address.clone()).collect::<Vec<_>>();
+    assert_eq!(addresses(0), ["192.168.1.20:47680"]);
+    assert!(addresses(1).is_empty());
+    // written back as it was, plus `addresses` (2026-12-13); `lastAddress` stays for older versions
+    let mut expected: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for pc in expected["pcs"].as_array_mut().unwrap() {
+        let pc = pc.as_object_mut().unwrap();
+        match pc.get("lastAddress").and_then(|a| a.as_str()).map(str::to_string) {
+            Some(address) => {
+                pc.insert("addresses".into(), serde_json::json!([{ "address": address, "lastUsed": 0, "lastSeen": 0 }]));
+            }
+            None => {
+                pc.remove("lastAddress");
+            }
+        }
+    }
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&saved(&state)).unwrap(), expected);
+    // and loads again as saved
+    assert_eq!(saved(&SyncState::parse(&saved(&state), 47680).unwrap()), saved(&state));
 }
 
 #[test]

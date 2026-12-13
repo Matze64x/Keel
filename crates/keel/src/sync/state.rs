@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::net::Addresses;
 use crate::desktop::write_private;
 
 /// The file in the app's data folder
@@ -33,13 +34,69 @@ pub struct PairedPc {
     pub fingerprint: String,
     /// Unix seconds
     pub paired_at: u64,
-    /// "ip:port" it was reached at last (besides finding it on the network)
-    #[serde(default)]
+    /// Where it can be reached (its home and Tailscale addresses, as it told them or was reached
+    /// there). Replaced `lastAddress` (one "ip:port") on 2026-12-13: see `SyncState::parse`.
+    #[serde(default, skip_serializing_if = "is_empty")]
+    pub addresses: Addresses,
+    /// An address it has that wasn't kept, as all its addresses are pinned (the user removes one)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_address: Option<String>,
+    /// The most recently used address, written only for older versions, which read nothing else
+    /// (`save` fills it; on loading it becomes part of `addresses`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_address: Option<String>,
     /// When it refused to sync with this PC (Unix seconds): not asked again until the user says so.
     /// Added 2026-12-11 (asking a PC that doesn't know this one yet).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused_at: Option<u64>,
+}
+
+fn is_empty(addresses: &Addresses) -> bool {
+    addresses.0.is_empty()
+}
+
+impl PairedPc {
+    pub fn new(id: String, name: String, fingerprint: String, paired_at: u64) -> Self {
+        PairedPc { id, name, fingerprint, paired_at, addresses: Addresses::default(), waiting_address: None, last_address: None, refused_at: None }
+    }
+
+    /// Learns an address it has (see `Addresses::learn`); true if anything changed
+    pub fn learn(&mut self, address: std::net::SocketAddr, now: u64, used: bool) -> bool {
+        use super::net::Learned;
+        let before = self.addresses.clone();
+        let learned = if used { self.addresses.used(address, now) } else { self.addresses.learn(address, now) };
+        let waiting = match learned {
+            Learned::Full => Some(address.to_string()),
+            Learned::Ignored | Learned::Known => self.waiting_address.clone(),
+            Learned::Added | Learned::Replaced(_) => self.waiting_address.clone().filter(|w| *w != address.to_string()),
+        };
+        let changed = before != self.addresses || waiting != self.waiting_address;
+        self.waiting_address = waiting;
+        changed
+    }
+
+    /// The address waiting for room takes a place, if there is one now (after the user removed or
+    /// unpinned one)
+    pub fn make_room(&mut self, now: u64) {
+        if let Some(waiting) = self.waiting_address.clone().and_then(|w| w.parse().ok()) {
+            self.learn(waiting, now, false);
+        }
+    }
+}
+
+/// A device the user blocked: its requests are refused without asking
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockedDevice {
+    pub id: String,
+    pub name: String,
+    /// "phone" or "pc"
+    pub kind: String,
+    /// A PC's certificate fingerprint (a phone has no fixed key)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    /// Unix seconds
+    pub blocked_at: u64,
 }
 
 /// keel/workspace's `Dataset` as mirrored in `sync.json`
@@ -88,6 +145,13 @@ pub struct SyncState {
     /// asking the user; pairing again takes it off. Added 2026-12-11.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<String>,
+    /// Devices the user blocked (added 2026-12-13)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked: Vec<BlockedDevice>,
+    /// Requests to sync from devices that aren't paired are refused without asking (the user's
+    /// setting; added 2026-12-13)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refuse_requests: bool,
     /// Fields a newer version wrote: kept as they are when this version saves (Keel's desktop app
     /// changes every app's file, whatever Keel version the app is on)
     #[serde(flatten)]
@@ -172,16 +236,31 @@ impl SyncState {
             pcs: Vec::new(),
             dataset: None,
             removed: Vec::new(),
+            blocked: Vec::new(),
+            refuse_requests: false,
             other: serde_json::Map::new(),
         }
     }
 
     /// Reads `sync.json`. A file from before PCs synced has no `tcpPort` (and no `pcs`): it gets
     /// `default_port`, the app's (`Config::default_port`), as it did when the port was a constant.
+    /// A paired PC's `lastAddress` (before 2026-12-13) becomes the first of its `addresses`.
     pub fn parse(text: &str, default_port: u16) -> serde_json::Result<Self> {
         let mut value: serde_json::Value = serde_json::from_str(text)?;
         if let Some(fields) = value.as_object_mut() {
             fields.entry("tcpPort").or_insert(default_port.into());
+            if let Some(pcs) = fields.get_mut("pcs").and_then(serde_json::Value::as_array_mut) {
+                for pc in pcs.iter_mut().filter_map(serde_json::Value::as_object_mut) {
+                    if let Some(last) = pc.remove("lastAddress")
+                        && let Some(address) = last.as_str().and_then(|a| a.parse::<std::net::SocketAddr>().ok())
+                        && !pc.contains_key("addresses")
+                    {
+                        let mut addresses = Addresses::default();
+                        addresses.learn(address, 0);
+                        pc.insert("addresses".into(), serde_json::to_value(addresses)?);
+                    }
+                }
+            }
         }
         serde_json::from_value(value)
     }
@@ -211,7 +290,12 @@ impl SyncState {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
+        // (for an app on an older version, whose file Keel's desktop app may write)
+        let mut written = self.clone();
+        for pc in &mut written.pcs {
+            pc.last_address = pc.addresses.0.iter().max_by_key(|a| (a.last_used, a.last_seen)).map(|a| a.address.clone());
+        }
+        let text = serde_json::to_string_pretty(&written).map_err(std::io::Error::other)?;
         // it holds the key: only for this user
         write_private(path, &text)
     }
@@ -231,6 +315,7 @@ impl SyncState {
     /// Adds or replaces a paired phone.
     pub fn pair_phone(&mut self, phone: Phone) {
         self.removed.retain(|r| *r != phone.id);
+        self.blocked.retain(|b| b.id != phone.id);
         self.phones.retain(|p| p.id != phone.id);
         self.phones.push(phone);
     }
@@ -259,6 +344,31 @@ impl SyncState {
         }
     }
 
+    /// Whether the user blocked this device (a PC: its id or its key)
+    pub fn is_blocked(&self, id: &str, fingerprint: Option<&str>) -> bool {
+        self.blocked.iter().any(|b| b.id == id || (fingerprint.is_some() && b.fingerprint.as_deref() == fingerprint))
+    }
+
+    /// Blocks a device (kept until the user unblocks it, at most 256: the oldest goes)
+    pub fn block(&mut self, device: BlockedDevice) {
+        const KEPT: usize = 256;
+        self.blocked.retain(|b| b.id != device.id);
+        self.blocked.push(device);
+        if self.blocked.len() > KEPT {
+            self.blocked.remove(0);
+        }
+    }
+
+    pub fn unblock(&mut self, id: &str) -> bool {
+        let before = self.blocked.len();
+        self.blocked.retain(|b| b.id != id);
+        self.blocked.len() != before
+    }
+
+    pub fn pc_mut(&mut self, id: &str) -> Option<&mut PairedPc> {
+        self.pcs.iter_mut().find(|p| p.id == id)
+    }
+
     pub fn pc(&self, id: &str) -> Option<&PairedPc> {
         self.pcs.iter().find(|p| p.id == id)
     }
@@ -266,6 +376,7 @@ impl SyncState {
     /// Adds or replaces a paired PC.
     pub fn pair_pc(&mut self, pc: PairedPc) {
         self.removed.retain(|r| *r != pc.id);
+        self.blocked.retain(|b| b.id != pc.id && b.fingerprint.as_deref() != Some(&pc.fingerprint));
         self.pcs.retain(|p| p.id != pc.id);
         self.pcs.push(pc);
     }
@@ -335,6 +446,45 @@ mod tests {
         assert!(!constant_time_eq("abc", "abd"));
         assert!(!constant_time_eq("abc", "ab"));
         assert_eq!(sha256_hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn a_pcs_last_address_becomes_its_first_address() {
+        let text = r#"{"deviceId":"00000000000000aa","name":"Desk","certificate":"00","privateKey":"00","iceUfrag":"u","icePass":"p","port":1,"tcpPort":2,
+            "pcs":[{"id":"a","name":"A","fingerprint":"f","pairedAt":1,"lastAddress":"192.168.1.20:47680"},{"id":"b","name":"B","fingerprint":"g","pairedAt":1,"lastAddress":null}]}"#;
+        let state = SyncState::parse(text, 47680).unwrap();
+        assert_eq!(state.pcs[0].addresses.0.iter().map(|a| a.address.as_str()).collect::<Vec<_>>(), ["192.168.1.20:47680"]);
+        assert!(state.pcs[1].addresses.0.is_empty());
+        assert!(state.other.is_empty() && !serde_json::to_string(&state).unwrap().contains("lastAddress"));
+    }
+
+    #[test]
+    fn blocking() {
+        let mut state = SyncState::create(&[1], &[2], 47680);
+        state.block(BlockedDevice { id: "pc1".into(), name: "X".into(), kind: "pc".into(), fingerprint: Some("fp".into()), blocked_at: 1 });
+        assert!(state.is_blocked("pc1", None));
+        assert!(state.is_blocked("other-id", Some("fp")));
+        assert!(!state.is_blocked("other-id", Some("fp2")));
+        // pairing it on purpose unblocks it
+        state.pair_pc(PairedPc::new("pc2".into(), "X".into(), "fp".into(), 1));
+        assert!(state.blocked.is_empty());
+        state.block(BlockedDevice { id: "ph".into(), name: "P".into(), kind: "phone".into(), fingerprint: None, blocked_at: 1 });
+        assert!(state.unblock("ph") && !state.unblock("ph"));
+    }
+
+    #[test]
+    fn a_full_list_of_pinned_addresses_keeps_the_new_one_waiting() {
+        let mut pc = PairedPc::new("a".into(), "A".into(), "f".into(), 0);
+        for i in 0..8 {
+            assert!(pc.learn(format!("10.0.0.{i}:1").parse().unwrap(), 1, false));
+            pc.addresses.set(&format!("10.0.0.{i}:1"), None, true);
+        }
+        assert!(pc.learn("100.64.0.1:1".parse().unwrap(), 2, false));
+        assert_eq!(pc.waiting_address.as_deref(), Some("100.64.0.1:1"));
+        assert!(!pc.learn("100.64.0.1:1".parse().unwrap(), 2, false));
+        pc.addresses.remove("10.0.0.0:1");
+        assert!(pc.learn("100.64.0.1:1".parse().unwrap(), 3, false));
+        assert_eq!(pc.waiting_address, None);
     }
 
     #[test]

@@ -317,16 +317,18 @@ fn keel_link_pc(app: AppHandle, serving: State<'_, Serving>, identifier: String,
     let name = if name.is_empty() { "PC".to_string() } else { name };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     change_app(&app, &serving, &identifier, |s| {
+        let address = pc.last_address.as_deref().and_then(|a| a.parse::<std::net::SocketAddr>().ok());
         if let Some(known) = s.pcs.iter_mut().find(|p| p.id == pc.id && p.fingerprint == pc.fingerprint) {
-            // (paired already: only a newer address, and it's asked again if it refused)
+            // (paired already: only a new address, and it's asked again if it refused)
             let refused = known.refused_at.take().is_some();
-            if pc.last_address.is_none() || known.last_address == pc.last_address {
-                return refused;
-            }
-            known.last_address = pc.last_address;
-            return true;
+            let learned = address.is_some_and(|a| known.learn(a, now, false));
+            return refused || learned;
         }
-        s.pair_pc(keel::sync::state::PairedPc { id: pc.id, name, fingerprint: pc.fingerprint, paired_at: now, last_address: pc.last_address, refused_at: None });
+        let mut paired = keel::sync::state::PairedPc::new(pc.id, name, pc.fingerprint, now);
+        if let Some(address) = address {
+            paired.learn(address, now, false);
+        }
+        s.pair_pc(paired);
         true
     })
 }

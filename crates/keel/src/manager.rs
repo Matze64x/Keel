@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use std::net::{SocketAddr, UdpSocket};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
@@ -289,9 +289,13 @@ pub fn serve_phones(
     let (Some(certificate), Some(private_key)) = (state.certificate_der(), state.private_key_der()) else {
         return Err(ChangeError::Failed(format!("{}'s key is damaged.", app.name)));
     };
-    let ip = crate::sync::lan_ip().ok_or_else(|| ChangeError::Failed("This PC isn't on a local network.".into()))?;
-    let socket = UdpSocket::bind(SocketAddr::new(ip, state.port)).map_err(|e| ChangeError::Failed(format!("Can't use {}'s port {}: {e}", app.name, state.port)))?;
-    let address = socket.local_addr().map_err(|e| ChangeError::Failed(e.to_string()))?;
+    let ips = crate::sync::net::local_addresses();
+    if ips.is_empty() {
+        return Err(ChangeError::Failed("This PC isn't on the home network or Tailscale.".into()));
+    }
+    // (exactly the app's port: its phones know that one)
+    let sockets = crate::sync::net::bind_udp(&ips, state.port, 1).ok_or_else(|| ChangeError::Failed(format!("Can't use {}'s port {}.", app.name, state.port)))?;
+    let address = sockets[0].local_addr().map_err(|e| ChangeError::Failed(e.to_string()))?;
     let pc_keys = (certificate.clone(), private_key.clone());
     let cert = DtlsCert { certificate, private_key };
     let server_fingerprint = crate::sync::fingerprint_hex(&cert);
@@ -310,7 +314,7 @@ pub fn serve_phones(
         answers_asks: false,
     };
     let (commands, receiver) = mpsc::channel();
-    let endpoint = Endpoint::new(socket, config, events).map_err(|e| ChangeError::Failed(format!("Can't answer phones: {e}")))?;
+    let endpoint = Endpoint::new(sockets, config, events).map_err(|e| ChangeError::Failed(format!("Can't answer phones: {e}")))?;
     let thread = std::thread::Builder::new()
         .name("keel-phones".into())
         .spawn(move || endpoint.run(receiver))
@@ -335,8 +339,9 @@ pub fn serve_phones(
             discovery: true,
             // (a PC asking to sync asks the app itself: nobody here would answer)
             answers_asks: false,
+            addresses: crate::sync::net::local_addresses,
         };
-        match crate::sync::pcs::PcNet::start(tauri::async_runtime::handle().inner(), ip, config, events) {
+        match crate::sync::pcs::PcNet::start(tauri::async_runtime::handle().inner(), std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), config, events) {
             Ok(pcs) => Some(pcs),
             Err(e) => {
                 log::warn!("can't serve {}'s other PCs: {e}", app.name);
@@ -468,7 +473,7 @@ mod tests {
         rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap();
         assert!(!server.serving());
         assert!(matches!(server.change(|_| true), Err(ChangeError::Running("Discipline"))));
-        assert!(UdpSocket::bind(port).is_ok(), "the port is free again");
+        assert!(std::net::UdpSocket::bind(port).is_ok(), "the port is free again");
         // (and Keel doesn't answer again while the app starts or runs)
         assert!(matches!(serve_phones(app, &dir, Box::new(|_| {}), None, Box::new(|| {})), Err(ChangeError::Running("Discipline"))));
         drop(server);

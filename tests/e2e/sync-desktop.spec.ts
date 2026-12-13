@@ -69,7 +69,7 @@ async function installFakeTauri(page: Page) {
 				sync_pc_pair_confirm: ({ code }) => void fake.calls.push(`confirm ${code}`),
 				sync_pc_pairing_allowed: ({ allowed }) => void fake.calls.push(`allowed ${allowed}`),
 				sync_pc_pair_cancel: () => void fake.calls.push('cancel'),
-				sync_pc_answer: ({ code, accept }) => void fake.calls.push(`answer ${code} ${accept}`),
+				sync_pc_answer: ({ code, answer }) => void fake.calls.push(`answer ${code} ${answer}`),
 				sync_pc_ask_again: ({ peerId }) => {
 					fake.calls.push(`ask again ${peerId}`);
 					fake.pcs = fake.pcs.map((p) => (p.id === peerId ? { ...p, refused: false } : p));
@@ -296,12 +296,12 @@ test('a PC that knows this one asks to sync: the popup shows its code anywhere; 
 	await expect(popup.getByLabel('Code')).toHaveText('123 4567');
 	await popup.getByRole('button', { name: 'Refuse' }).click();
 	await expect(popup).toBeHidden();
-	await expect.poll(async () => (await fake(page)).calls).toContain('answer 123 4567 false');
+	await expect.poll(async () => (await fake(page)).calls).toContain('answer 123 4567 ignore');
 
 	await emit(page, 'sync-pc-ask', { state: 'asked', code: '765 4321', peerId: LAPTOP_ID, peerName: 'Laptop' });
 	popup = page.getByRole('dialog', { name: 'Sync with Laptop?' });
 	await popup.getByRole('button', { name: 'Accept' }).click();
-	await expect.poll(async () => (await fake(page)).calls).toContain('answer 765 4321 true');
+	await expect.poll(async () => (await fake(page)).calls).toContain('answer 765 4321 accept');
 	await emit(page, 'sync-pc-ask', { state: 'accepted', peerId: LAPTOP_ID, peerName: 'Laptop' });
 	await expect(page.getByText('Syncing with Laptop from now on.')).toBeVisible();
 

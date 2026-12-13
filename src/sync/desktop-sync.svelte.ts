@@ -121,6 +121,9 @@ async function invoke<T>(command: string, args: Record<string, unknown> = {}): P
 	}
 }
 
+/** The user's answer to a device asking to sync */
+export type AskAnswer = 'accept' | 'ignore' | 'block';
+
 export class DesktopSync<D extends object, S> {
 	readonly #options: SyncOptions<D, S>;
 	/** The app's names (literal) */
@@ -330,14 +333,16 @@ export class DesktopSync<D extends object, S> {
 		this.askedList = [...this.askedList.filter((a) => !(a.kind === asked.kind && a.peerId === asked.peerId)), asked];
 	}
 
-	/** The user's answer to the device asking first (`asked`) */
-	async answerAsk(accept: boolean): Promise<void> {
+	/** The user's answer to the device asking first (`asked`): accept it, ignore it (it may ask
+	 * again after a pause) or block it (refused without asking until unblocked) */
+	async answerAsk(answer: AskAnswer): Promise<void> {
 		const shown = this.asked;
 		if (!shown) return;
 		this.askedList = this.askedList.filter((a) => a !== shown);
-		log.info('sync', `${accept ? 'Accepted' : 'Refused'} ${shown.kind === 'phone' ? 'phone' : 'PC'} ${shown.peerName}`);
-		if (shown.kind === 'phone') await invoke('sync_phone_answer', { conn: shown.conn, code: shown.code, accept });
-		else await invoke('sync_pc_answer', { code: shown.code, accept });
+		const done = { accept: 'Accepted', ignore: 'Ignored', block: 'Blocked' }[answer];
+		log.info('sync', `${done} ${shown.kind === 'phone' ? 'phone' : 'PC'} ${shown.peerName}`);
+		if (shown.kind === 'phone') await invoke('sync_phone_answer', { conn: shown.conn, code: shown.code, answer });
+		else await invoke('sync_pc_answer', { code: shown.code, answer });
 		void (shown.kind === 'phone' ? this.refreshPhones() : this.refreshPcs());
 	}
 

@@ -17,7 +17,7 @@ export { default as Devices } from './Devices.svelte';
 export { default as QrScanner } from './QrScanner.svelte';
 export { default as SyncSwitch } from './SyncSwitch.svelte';
 export * from './core';
-export { DesktopSync, type DesktopInfo, type FoundPc, type PairedPc, type PairedPhone, type PairingQr, type PcPairing } from './desktop-sync.svelte';
+export { DesktopSync, type AskAnswer, type DesktopInfo, type FoundPc, type PairedPc, type PairedPhone, type PairingQr, type PcPairing } from './desktop-sync.svelte';
 export { isMerger, SyncManager, type ConnectionState, type SyncConnection } from './manager.svelte';
 export { PhoneSync, type Pairing, type PhoneSyncStatus, type StoredSync } from './phone-sync.svelte';
 

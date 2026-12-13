@@ -1,4 +1,4 @@
-//! Syncing with phones and other PCs on the local network: the window loads the sync state
+//! Syncing with phones and other PCs on the home network and over Tailscale: the window loads the sync state
 //! (`sync_start`) once it's ready for connections; the user turns networking on (`sync_set_enabled`;
 //! off at every start: nothing listens, announces or connects until then), pairs devices, and exchanges the sync messages
 //! with connected devices through commands (`sync_send`) and events (`sync-connected`,
@@ -11,12 +11,13 @@
 pub mod endpoint;
 pub mod framing;
 pub mod local;
+pub mod net;
 pub mod pcs;
 pub mod state;
 pub mod test_endpoint;
 
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
@@ -57,6 +58,19 @@ pub struct Config {
     pub thread_name: &'static str,
 }
 
+/// The user's answer to a device asking to sync (it has this PC's address and key, but this PC
+/// doesn't know it)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Answer {
+    /// Paired from now on
+    Accept,
+    /// Not now: it may ask again after a pause
+    Ignore,
+    /// Refused for good, without asking, until the user unblocks it
+    Block,
+}
+
 /// What the pairing QR code holds: `<prefix>|ip|port|ufrag|pass|fingerprint|secret|pcId` (as
 /// keel/sync's `parsePairingCode` reads it).
 pub fn pairing_payload(code_prefix: &str, address: SocketAddr, ufrag: &str, pass: &str, fingerprint: &str, secret: &str, device_id: &str) -> String {
@@ -65,24 +79,16 @@ pub fn pairing_payload(code_prefix: &str, address: SocketAddr, ufrag: &str, pass
 
 /// How long a pairing QR code works
 const PAIRING_TIME: Duration = Duration::from_secs(5 * 60);
-/// How often the PC checks whether its network address changed
+/// How often the PC checks whether its network addresses changed
 const ADDRESS_CHECK: Duration = Duration::from_secs(20);
 /// Ports tried after the configured one is taken
-const PORT_TRIES: u16 = 10;
-
-/// The address used to reach other machines on the network (no packet is sent)
-/// This PC's address on the local network (None: not on one)
-pub fn lan_ip() -> Option<IpAddr> {
-    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
-    socket.connect("192.0.2.1:9").ok()?;
-    let ip = socket.local_addr().ok()?.ip();
-    (!ip.is_unspecified() && endpoint::is_local(ip)).then_some(ip)
-}
+pub const PORT_TRIES: u16 = 10;
 
 struct Running {
     commands: Sender<Command>,
     thread: Option<JoinHandle<()>>,
-    address: SocketAddr,
+    /// Where phones connect (home network first, then Tailscale), all on one port
+    addresses: Vec<SocketAddr>,
     /// Connections to other PCs (None if it couldn't start)
     pcs: Option<PcNet>,
 }
@@ -144,8 +150,13 @@ pub struct SyncInfo {
     name: String,
     /// Networking is on
     enabled: bool,
-    /// "ip:port" phones connect to, or null if networking is off or this PC isn't on a local network
+    /// "ip:port" phones connect to (the first of `addresses`), or null if networking is off or
+    /// this PC isn't on a network
     address: Option<String>,
+    /// Every "ip:port" phones connect to: home network, then Tailscale (since 2026-12-13)
+    addresses: Vec<String>,
+    /// Requests to sync from devices that aren't paired are refused without asking
+    refuse_requests: bool,
     /// The data set as mirrored in sync.json (Keel's desktop app may have renamed it meanwhile)
     dataset: Option<state::DatasetMirror>,
 }
@@ -187,6 +198,32 @@ pub struct PcInfo {
     paired_at: u64,
     /// It refused this PC (not asked again until the user says so; since 2026-12-11)
     refused: bool,
+    /// Where it can be reached (since 2026-12-13)
+    addresses: Vec<AddressInfo>,
+    /// An address it has that wasn't kept: all its addresses are pinned
+    waiting_address: Option<String>,
+    /// The address it's connected over now (None: not connected)
+    connected_address: Option<String>,
+}
+
+/// A paired PC's address, as the Devices screen shows it
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct AddressInfo {
+    address: String,
+    kind: Option<net::AddressKind>,
+    /// The priority it's dialed with (lower first)
+    priority: Option<u8>,
+    /// The user set the priority (else the kind's default)
+    custom_priority: bool,
+    pinned: bool,
+    /// Unix seconds, 0: never
+    last_used: u64,
+}
+
+fn pc_info(pc: &state::PairedPc, connected: Option<&SocketAddr>) -> PcInfo {
+    let addresses = pc.addresses.0.iter().map(|a| AddressInfo { address: a.address.clone(), kind: a.kind(), priority: a.effective_priority(), custom_priority: a.priority.is_some(), pinned: a.pinned, last_used: a.last_used }).collect();
+    PcInfo { id: pc.id.clone(), name: pc.name.clone(), paired_at: pc.paired_at, refused: pc.refused_at.is_some(), addresses, waiting_address: pc.waiting_address.clone(), connected_address: connected.map(SocketAddr::to_string) }
 }
 
 #[derive(Serialize, Clone)]
@@ -246,30 +283,35 @@ fn load(app: &AppHandle, config: Config) -> Result<Inner, String> {
     Ok(Inner { config, fingerprint: fingerprint_hex(&cert), state: Arc::new(Mutex::new(state)), path, cert, running: None, enabled: false, pairing_allowed: false, generation: 0, reported: HashMap::new() })
 }
 
-/// Binds the endpoint's socket on the LAN address and starts serving.
-fn start_endpoint(app: &AppHandle, inner: &mut Inner) -> Option<SocketAddr> {
+/// Binds the endpoint's sockets on this PC's addresses (`ips`: home network, Tailscale) and starts serving.
+/// Serving PCs goes on (it listens on all interfaces): only announced anew.
+fn start_endpoint(app: &AppHandle, inner: &mut Inner, ips: &[IpAddr]) -> Option<Vec<SocketAddr>> {
+    let mut pcs = None;
     if let Some(mut running) = inner.running.take() {
+        pcs = running.pcs.take();
         running.stop();
     }
-    let Some(ip) = lan_ip() else {
-        report(inner, "phones", log::Level::Warn, "no address on a local network: phones and PCs can't connect".into());
+    if ips.is_empty() {
+        report(inner, "phones", log::Level::Warn, "no address on the home network or Tailscale: phones and PCs can't connect".into());
         return None;
-    };
+    }
     let (port, ice) = {
         let s = inner.state.lock().unwrap();
         (s.port, IceCreds { ufrag: s.ice_ufrag.clone(), pass: s.ice_pass.clone() })
     };
-    let Some(socket) = (0..PORT_TRIES).find_map(|i| UdpSocket::bind(SocketAddr::new(ip, port.wrapping_add(i))).ok()) else {
-        report(inner, "phones", log::Level::Warn, format!("can't serve phones: UDP ports {port} to {} on {ip} are all taken", port.wrapping_add(PORT_TRIES - 1)));
+    let shown = ips.iter().map(IpAddr::to_string).collect::<Vec<_>>().join(", ");
+    let Some(sockets) = net::bind_udp(ips, port, PORT_TRIES) else {
+        report(inner, "phones", log::Level::Warn, format!("can't serve phones: UDP ports {port} to {} on {shown} are all taken", port.wrapping_add(PORT_TRIES - 1)));
         return None;
     };
-    let address = socket.local_addr().ok()?;
-    report(inner, "phones", log::Level::Info, format!("serving phones at {address} (UDP){}", if address.port() != port { format!(", as port {port} is taken") } else { String::new() }));
+    let addresses: Vec<SocketAddr> = sockets.iter().filter_map(|s| s.local_addr().ok()).collect();
+    let bound = addresses.first()?.port();
+    report(inner, "phones", log::Level::Info, format!("serving phones at {shown}, port {bound} (UDP){}", if bound != port { format!(", as port {port} is taken") } else { String::new() }));
     // phones paired from now on know this port: keep it (also for when the usual one is free again)
-    if address.port() != port {
+    if bound != port {
         let mut s = inner.state.lock().unwrap();
         let mut next = s.clone();
-        next.port = address.port();
+        next.port = bound;
         match next.save(&inner.path) {
             Ok(()) => *s = next,
             Err(e) => log::warn!("can't save the sync port: {e}"),
@@ -296,7 +338,7 @@ fn start_endpoint(app: &AppHandle, inner: &mut Inner) -> Option<SocketAddr> {
             EndpointEvent::AskEnded { conn } => events_app.emit("sync-phone-ask-ended", conn),
         };
     });
-    let endpoint = match Endpoint::new(socket, config, events) {
+    let endpoint = match Endpoint::new(sockets, config, events) {
         Ok(endpoint) => endpoint,
         Err(e) => {
             report(inner, "phones", log::Level::Warn, format!("can't serve phones: {e}"));
@@ -311,12 +353,18 @@ fn start_endpoint(app: &AppHandle, inner: &mut Inner) -> Option<SocketAddr> {
             return None;
         }
     };
-    let pcs = start_pcs(app, inner, ip);
-    inner.running = Some(Running { commands, thread: Some(thread), address, pcs });
-    Some(address)
+    let pcs = match pcs {
+        Some(pcs) => {
+            pcs.renamed();
+            Some(pcs)
+        }
+        None => start_pcs(app, inner),
+    };
+    inner.running = Some(Running { commands, thread: Some(thread), addresses: addresses.clone(), pcs });
+    Some(addresses)
 }
 
-fn start_pcs(app: &AppHandle, inner: &mut Inner, ip: IpAddr) -> Option<PcNet> {
+fn start_pcs(app: &AppHandle, inner: &mut Inner) -> Option<PcNet> {
     let app = app.clone();
     let events: pcs::Events = Arc::new(move |event: PcEvent| {
         let _ = match event {
@@ -338,8 +386,10 @@ fn start_pcs(app: &AppHandle, inner: &mut Inner, ip: IpAddr) -> Option<PcNet> {
         save: Arc::new(move |s: &SyncState| s.save(&path)),
         discovery: true,
         answers_asks: true,
+        addresses: net::local_addresses,
     };
-    let pcs = match PcNet::start(tauri::async_runtime::handle().inner(), ip, config, events) {
+    // (on all interfaces: a paired PC proves its key, from wherever it connects)
+    let pcs = match PcNet::start(tauri::async_runtime::handle().inner(), IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), config, events) {
         Ok(pcs) => pcs,
         Err(e) => {
             report(inner, "pcs", log::Level::Warn, format!("can't serve other PCs: {e}"));
@@ -353,14 +403,15 @@ fn start_pcs(app: &AppHandle, inner: &mut Inner, ip: IpAddr) -> Option<PcNet> {
 
 fn info(inner: &Inner) -> SyncInfo {
     let s = inner.state.lock().unwrap();
-    SyncInfo { device_id: s.device_id.clone(), name: s.name.clone(), enabled: inner.enabled, address: inner.running.as_ref().map(|r| r.address.to_string()), dataset: s.dataset.clone() }
+    let addresses: Vec<String> = inner.running.as_ref().map(|r| r.addresses.iter().map(SocketAddr::to_string).collect()).unwrap_or_default();
+    SyncInfo { device_id: s.device_id.clone(), name: s.name.clone(), enabled: inner.enabled, address: addresses.first().cloned(), addresses, refuse_requests: s.refuse_requests, dataset: s.dataset.clone() }
 }
 
 fn pcs_of(inner: &Inner) -> Result<&PcNet, String> {
     if !inner.enabled {
         return Err("Turn on syncing first.".into());
     }
-    inner.running.as_ref().and_then(|r| r.pcs.as_ref()).ok_or_else(|| "This PC isn't connected to a local network.".into())
+    inner.running.as_ref().and_then(|r| r.pcs.as_ref()).ok_or_else(|| "This PC isn't connected to a network.".into())
 }
 
 fn send(inner: &Inner, command: Command) {
@@ -413,17 +464,16 @@ fn stop_serving(inner: &mut Inner) {
 fn serve(app: &AppHandle, inner: &mut Inner) {
     log::info!("sync networking on");
     inner.enabled = true;
-    start_endpoint(app, inner);
+    let mut ips = net::local_addresses();
+    start_endpoint(app, inner, &ips);
     inner.generation += 1;
     let generation = inner.generation;
-    let address = inner.running.as_ref().map(|r| r.address);
+    let addresses = inner.running.as_ref().map(|r| r.addresses.clone());
 
-    // a new network address (other Wi-Fi, a new lease): serve there instead
+    // new network addresses (other Wi-Fi, a new lease, Tailscale turned on): serve there instead
     let watcher = app.clone();
     std::thread::spawn(move || {
-        let mut current = address;
-        // the network address last seen (it may be there while serving on it fails)
-        let mut last_ip = lan_ip();
+        let mut current = addresses;
         loop {
             std::thread::sleep(ADDRESS_CHECK);
             let service = watcher.state::<SyncService>();
@@ -434,25 +484,26 @@ fn serve(app: &AppHandle, inner: &mut Inner) {
             }
             // (also if the endpoint stopped, e.g. it panicked)
             let stopped = inner.running.as_ref().is_some_and(|r| r.thread.as_ref().is_none_or(|t| t.is_finished()));
-            let ip = lan_ip();
-            if stopped || ip != current.map(|a| a.ip()) {
+            // (the addresses last seen: they may be there while serving on them fails)
+            let now = net::local_addresses();
+            // (not serving although it has addresses, e.g. the port was taken: tried again)
+            if stopped || now != ips || (current.is_none() && !now.is_empty()) {
                 if stopped {
                     log::warn!("the phones' endpoint stopped: restarting it");
-                } else if ip != last_ip {
-                    log::info!("network address changed: {} -> {}", last_ip.map_or("none".into(), |ip| ip.to_string()), ip.map_or("none".into(), |ip| ip.to_string()));
+                } else if now != ips {
+                    let shown = |ips: &[IpAddr]| if ips.is_empty() { "none".to_string() } else { ips.iter().map(IpAddr::to_string).collect::<Vec<_>>().join(", ") };
+                    log::info!("network addresses changed: {} -> {}", shown(&ips), shown(&now));
                 }
-                last_ip = ip;
-                let previous = current;
-                current = start_endpoint(&watcher, inner);
+                ips = now;
+                let previous = current.clone();
+                current = start_endpoint(&watcher, inner, &ips);
                 // (the window logs each: only a change, or a restart)
                 if current != previous || stopped {
-                    let _ = watcher.emit("sync-address", current.map(|a| a.to_string()));
+                    let _ = watcher.emit("sync-address", current.as_ref().and_then(|a| a.first()).map(SocketAddr::to_string));
                 }
-            } else if let Some(address) = current
-                && inner.running.as_ref().is_some_and(|r| r.pcs.is_none())
-            {
+            } else if inner.running.as_ref().is_some_and(|r| r.pcs.is_none()) {
                 // (serving PCs couldn't start: try again)
-                let pcs = start_pcs(&watcher, inner, address.ip());
+                let pcs = start_pcs(&watcher, inner);
                 if let Some(running) = inner.running.as_mut() {
                     running.pcs = pcs;
                 }
@@ -474,7 +525,7 @@ pub fn sync_pairing_start(service: State<'_, SyncService>) -> Result<PairingCode
         if !inner.enabled {
             return Err("Turn on syncing first.".into());
         }
-        let address = inner.running.as_ref().map(|r| r.address).ok_or("This PC isn't connected to a local network.")?;
+        let address = inner.running.as_ref().and_then(|r| r.addresses.first().copied()).ok_or("This PC isn't connected to a network.")?;
         let secret = random_text(20);
         let (ufrag, pass, id) = {
             let s = inner.state.lock().unwrap();
@@ -590,7 +641,8 @@ pub fn sync_close(service: State<'_, SyncService>, conn: u64) -> Result<(), Stri
 #[tauri::command(async)]
 pub fn sync_pcs(service: State<'_, SyncService>) -> Result<PcsInfo, String> {
     with_inner(&service, |inner| {
-        let paired = inner.state.lock().unwrap().pcs.iter().map(|p| PcInfo { id: p.id.clone(), name: p.name.clone(), paired_at: p.paired_at, refused: p.refused_at.is_some() }).collect();
+        let connected = pcs_of(inner).map(PcNet::connected_addresses).unwrap_or_default();
+        let paired = inner.state.lock().unwrap().pcs.iter().map(|p| pc_info(p, connected.get(&p.id))).collect();
         let found = pcs_of(inner).map(PcNet::found).unwrap_or_default();
         Ok(PcsInfo { paired, found })
     })
@@ -598,18 +650,18 @@ pub fn sync_pcs(service: State<'_, SyncService>) -> Result<PcsInfo, String> {
 
 /// The user's answer to a PC asking to sync (`sync-pc-ask` with state `asked` and this code)
 #[tauri::command(async)]
-pub fn sync_pc_answer(service: State<'_, SyncService>, code: String, accept: bool) -> Result<(), String> {
+pub fn sync_pc_answer(service: State<'_, SyncService>, code: String, answer: Answer) -> Result<(), String> {
     with_inner(&service, |inner| {
-        pcs_of(inner)?.answer(&code, accept);
+        pcs_of(inner)?.answer(&code, answer);
         Ok(())
     })
 }
 
 /// The user's answer to a phone asking to sync (`sync-phone-ask` with this connection and code)
 #[tauri::command(async)]
-pub fn sync_phone_answer(service: State<'_, SyncService>, conn: u64, code: String, accept: bool) -> Result<(), String> {
+pub fn sync_phone_answer(service: State<'_, SyncService>, conn: u64, code: String, answer: Answer) -> Result<(), String> {
     with_inner(&service, |inner| {
-        send(inner, Command::Answer { conn, code, accept });
+        send(inner, Command::Answer { conn, code, answer });
         Ok(())
     })
 }
@@ -672,5 +724,80 @@ pub fn sync_forget_pc(service: State<'_, SyncService>, peer_id: String) -> Resul
             }
             Ok(())
         }
+    })
+}
+
+/// Changes the sync state and saves it (unchanged if saving fails)
+fn change_state(inner: &Inner, change: impl FnOnce(&mut SyncState) -> Result<(), String>) -> Result<(), String> {
+    let mut s = inner.state.lock().unwrap();
+    let mut next = s.clone();
+    change(&mut next)?;
+    next.save(&inner.path).map_err(|e| format!("Can't save: {e}"))?;
+    *s = next;
+    Ok(())
+}
+
+/// The user's priority (None: the kind's default) and pin of a paired PC's address
+#[tauri::command(async)]
+pub fn sync_pc_address_set(service: State<'_, SyncService>, peer_id: String, address: String, priority: Option<u8>, pinned: bool) -> Result<(), String> {
+    with_inner(&service, |inner| {
+        change_state(inner, |s| {
+            let pc = s.pc_mut(&peer_id).ok_or("That PC isn't paired any more.")?;
+            if !pc.addresses.set(&address, priority, pinned) {
+                return Err("That address isn't known any more.".into());
+            }
+            pc.make_room(net::now_seconds());
+            Ok(())
+        })?;
+        if let Ok(pcs) = pcs_of(inner) {
+            pcs.addresses_changed(&peer_id);
+        }
+        Ok(())
+    })
+}
+
+/// Removes an address of a paired PC (one that was waiting for room takes its place)
+#[tauri::command(async)]
+pub fn sync_pc_address_remove(service: State<'_, SyncService>, peer_id: String, address: String) -> Result<(), String> {
+    with_inner(&service, |inner| {
+        change_state(inner, |s| {
+            let pc = s.pc_mut(&peer_id).ok_or("That PC isn't paired any more.")?;
+            // (it comes back if the PC tells it again: then it's really one of its addresses)
+            pc.addresses.remove(&address);
+            pc.make_room(net::now_seconds());
+            Ok(())
+        })?;
+        if let Ok(pcs) = pcs_of(inner) {
+            pcs.addresses_changed(&peer_id);
+        }
+        Ok(())
+    })
+}
+
+/// The devices the user blocked
+#[tauri::command(async)]
+pub fn sync_blocked(service: State<'_, SyncService>) -> Result<Vec<state::BlockedDevice>, String> {
+    with_inner(&service, |inner| Ok(inner.state.lock().unwrap().blocked.clone()))
+}
+
+#[tauri::command(async)]
+pub fn sync_unblock(service: State<'_, SyncService>, id: String) -> Result<(), String> {
+    with_inner(&service, |inner| {
+        change_state(inner, |s| {
+            s.unblock(&id);
+            Ok(())
+        })
+    })
+}
+
+/// Whether requests to sync from devices that aren't paired are refused without asking
+#[tauri::command(async)]
+pub fn sync_set_refuse_requests(service: State<'_, SyncService>, refuse: bool) -> Result<SyncInfo, String> {
+    with_inner(&service, |inner| {
+        change_state(inner, |s| {
+            s.refuse_requests = refuse;
+            Ok(())
+        })?;
+        Ok(info(inner))
     })
 }

@@ -22,6 +22,7 @@ sync = [
   "dep:tokio-rustls",
   "dep:tokio",
   "dep:mdns-sd",
+  "dep:if-addrs",
 ]
 # Keel's own desktop app: the installed apps' sync state
 manager = ["sync"]
@@ -45,6 +46,8 @@ rustls = { version = "0.23.46", default-features = false, features = ["std", "aw
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"], optional = true }
 tokio = { version = "1.54.1", features = ["net", "io-util", "time", "macros", "rt", "sync"], optional = true }
 mdns-sd = { version = "0.22.0", features = ["async"], optional = true }
+# (this PC's Tailscale addresses; mdns-sd uses it too)
+if-addrs = { version = "0.15", optional = true }
 # (no zip: the releases have the Windows installer itself, and Linux installs with Keel's own step)
 tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls"], optional = true }
 

@@ -50,7 +50,7 @@
 	async function answer(accept: boolean) {
 		answering = true;
 		try {
-			await desktop!.answerAsk(accept);
+			await desktop!.answerAsk(accept ? 'accept' : 'ignore');
 		} catch (e) {
 			showError(`Couldn’t answer: ${errorMessage(e)}`);
 		} finally {

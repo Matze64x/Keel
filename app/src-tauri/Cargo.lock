@@ -2608,6 +2608,7 @@ name = "keel"
 version = "0.0.0"
 dependencies = [
  "getrandom 0.3.4",
+ "if-addrs",
  "log",
  "mdns-sd",
  "qrcode",

@@ -9,15 +9,19 @@
 //!
 //! Each connection attempt gets its own `Rtc` (one per remote ICE ufrag, learned from the phone's
 //! first STUN request: an ICE-lite endpoint never sends checks, so it needs no remote password).
-//! Only addresses on the local network are served; nothing goes through STUN/TURN servers.
+//! The endpoint serves one UDP socket per address of this PC (home network, Tailscale: see
+//! `net.rs`), all on the same port, and tells a phone these addresses once it proved who it is, so
+//! the phone tries them all next time. Nothing goes through STUN/TURN servers. A paired phone is
+//! served from any address (its token decides); pairing and asking only from the home network or
+//! Tailscale.
 //! After authentication, messages pass between the phone and the app's window (framed, see
 //! `framing.rs`); the sync itself happens in the window.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::ErrorKind;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
-use std::sync::mpsc::{Receiver, TryRecvError};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -29,7 +33,9 @@ use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event as RtcEvent, IceConnectionState, IceCreds, Input, Output, Rtc, RtcConfig};
 
 use super::framing::{split, Reassembler};
-use super::state::{constant_time_eq, random_hex, sha256_hex, Phone, SyncState};
+use super::net::{is_nearby, now_seconds};
+use super::state::{constant_time_eq, random_hex, sha256_hex, BlockedDevice, Phone, SyncState};
+use super::Answer;
 
 /// Connections served at once (more are ignored until one ends)
 const MAX_SESSIONS: usize = 16;
@@ -87,7 +93,7 @@ pub enum Command {
     /// Forgets a phone: closes its connections (the state was updated already)
     Forget { phone_id: String },
     /// The user's answer to a phone asking (`EndpointEvent::Asked` with this code)
-    Answer { conn: u64, code: String, accept: bool },
+    Answer { conn: u64, code: String, answer: Answer },
     Stop,
 }
 
@@ -95,8 +101,8 @@ pub enum Command {
 const ASK_TIME: Duration = Duration::from_secs(120);
 /// The least time between two phones asking (asking needs no open dialog)
 const ASK_INTERVAL: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(30) };
-/// An address whose asking was refused, or that gave up asking, isn't heard again for this long
-const ASK_COOLDOWN: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(300) };
+/// An address whose asking was ignored, or that gave up asking, isn't heard again for this long
+const ASK_COOLDOWN: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(600) };
 
 /// The code a phone asking to sync and the PC both show: from both ids, the PC's key and two
 /// numbers, each committed to before the other is known (as the PCs' pairing code)
@@ -136,17 +142,6 @@ pub struct EndpointConfig {
     pub answers_asks: bool,
 }
 
-/// Only devices on the local network: private, link-local and loopback addresses
-pub fn is_local(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => v4.is_private() || v4.is_link_local() || v4.is_loopback(),
-        IpAddr::V6(v6) => {
-            let first = v6.segments()[0];
-            v6.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
-        }
-    }
-}
-
 /// The USERNAME of a STUN binding request ("receiver:sender" ufrags), if the packet is one
 pub fn stun_usernames(packet: &[u8]) -> Option<(String, String)> {
     // STUN: first two bits 0, magic cookie at 4..8, class/method "binding request" (0x0001)
@@ -180,7 +175,8 @@ enum Hello {
 #[derive(Serialize)]
 #[serde(tag = "t", rename_all = "lowercase")]
 enum Reply<'a> {
-    Ok { id: &'a str, name: &'a str, #[serde(skip_serializing_if = "Option::is_none")] token: Option<String> },
+    /// `addresses`: where the phone can reach this PC ("ip:port", home network and Tailscale; since 2026-12-13)
+    Ok { id: &'a str, name: &'a str, #[serde(skip_serializing_if = "Option::is_none")] token: Option<String>, addresses: Vec<String> },
     /// `refusal`: why, for a phone that asked ("refused" by the user, "removed" earlier, "busy")
     Denied { reason: &'a str, #[serde(skip_serializing_if = "Option::is_none")] refusal: Option<&'a str> },
     /// To a phone asking: this PC's number, committed to (its hash)
@@ -230,9 +226,16 @@ impl Session {
     }
 }
 
+/// A packet that arrived on one of the endpoint's sockets
+struct Packet {
+    data: Vec<u8>,
+    source: SocketAddr,
+    destination: SocketAddr,
+}
+
 pub struct Endpoint {
-    socket: UdpSocket,
-    local: SocketAddr,
+    /// One per address of this PC, each with its address
+    sockets: Vec<(UdpSocket, SocketAddr)>,
     config: EndpointConfig,
     sessions: Vec<Session>,
     /// ICE ufrags of ended sessions, and when they ended
@@ -242,26 +245,90 @@ pub struct Endpoint {
     /// Per address: how its last connection that didn't get through ended (logged only when it
     /// changes: a refused phone tries again every 10 s); forgotten once one gets through
     failed: HashMap<IpAddr, String>,
-    /// Addresses that asked and were refused, or gave up: not heard again until then
+    /// Addresses that asked and were ignored, or gave up: not heard again until then
     ask_cooldown: HashMap<IpAddr, Instant>,
+    /// Phones whose asking was ignored: not heard again until then
+    ask_cooldown_ids: HashMap<String, Instant>,
     /// When a phone last asked
     last_ask: Option<Instant>,
 }
 
 impl Endpoint {
-    pub fn new(socket: UdpSocket, config: EndpointConfig, events: Box<dyn Fn(EndpointEvent) + Send>) -> std::io::Result<Self> {
-        let local = socket.local_addr()?;
-        Ok(Endpoint { socket, local, config, sessions: Vec::new(), ended: VecDeque::new(), pairing: None, events, failed: HashMap::new(), ask_cooldown: HashMap::new(), last_ask: None })
+    /// Serves phones on these sockets (one per address of this PC)
+    pub fn new(sockets: Vec<UdpSocket>, config: EndpointConfig, events: Box<dyn Fn(EndpointEvent) + Send>) -> std::io::Result<Self> {
+        if sockets.is_empty() {
+            return Err(std::io::Error::other("no address to serve on"));
+        }
+        let sockets = sockets.into_iter().map(|s| Ok((s.local_addr()?, s))).map(|r: std::io::Result<_>| r.map(|(a, s)| (s, a))).collect::<std::io::Result<Vec<_>>>()?;
+        Ok(Endpoint { sockets, config, sessions: Vec::new(), ended: VecDeque::new(), pairing: None, events, failed: HashMap::new(), ask_cooldown: HashMap::new(), ask_cooldown_ids: HashMap::new(), last_ask: None })
+    }
+
+    /// The addresses it serves on ("ip:port")
+    pub fn addresses(&self) -> Vec<String> {
+        self.sockets.iter().map(|(_, a)| a.to_string()).collect()
+    }
+
+    /// Reads each socket in a thread of its own, into one channel (until `stop`; then join the
+    /// threads, so the sockets are closed when `run` returns: the port is bound again right after)
+    fn read_sockets(&self, stop: &Arc<AtomicBool>) -> (Receiver<Packet>, Vec<std::thread::JoinHandle<()>>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut readers = Vec::new();
+        for (socket, local) in &self.sockets {
+            let Ok(socket) = socket.try_clone() else {
+                log::warn!("sync socket {local}: can't read it");
+                continue;
+            };
+            let (tx, stop, destination) = (tx.clone(), Arc::clone(stop), *local);
+            let _ = socket.set_read_timeout(Some(Duration::from_millis(100)));
+            let spawned = std::thread::Builder::new().name("keel-sync-socket".into()).spawn(move || {
+                let mut buf = vec![0u8; 2048];
+                while !stop.load(Ordering::Relaxed) {
+                    match socket.recv_from(&mut buf) {
+                        Ok((n, source)) => {
+                            if tx.send(Packet { data: buf[..n].to_vec(), source, destination }).is_err() {
+                                return;
+                            }
+                        }
+                        Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {}
+                        // e.g. ICMP "port unreachable" from an earlier send, reported on Windows
+                        Err(e) if e.kind() == ErrorKind::ConnectionReset => {}
+                        Err(e) => {
+                            log::warn!("sync socket {destination}: {e}");
+                            std::thread::sleep(POLL);
+                        }
+                    }
+                }
+            });
+            match spawned {
+                Ok(reader) => readers.push(reader),
+                Err(e) => log::warn!("sync socket {local}: {e}"),
+            }
+        }
+        (rx, readers)
     }
 
     /// Serves until `Command::Stop` or the command channel closes.
     pub fn run(mut self, commands: Receiver<Command>) {
-        let mut buf = vec![0u8; 2048];
+        /// Stops the socket readers when `run` ends, also by a panic (they'd keep the port)
+        struct StopReaders(Arc<AtomicBool>);
+        impl Drop for StopReaders {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let _stop_readers = StopReaders(Arc::clone(&stop));
+        let (packets, readers) = self.read_sockets(&stop);
         loop {
             loop {
                 match commands.try_recv() {
                     Ok(Command::Stop) | Err(TryRecvError::Disconnected) => {
                         self.close_all();
+                        stop.store(true, Ordering::Relaxed);
+                        drop(packets);
+                        for reader in readers {
+                            let _ = reader.join();
+                        }
                         return;
                     }
                     Ok(command) => self.command(command),
@@ -288,17 +355,22 @@ impl Endpoint {
             self.reap();
 
             let wake = self.sessions.iter().map(|s| s.next_timeout).min().map_or(POLL, |t| t.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(1), POLL));
-            self.socket.set_read_timeout(Some(wake)).expect("a non-zero read timeout");
-            match self.socket.recv_from(&mut buf) {
-                Ok((n, source)) => self.receive(&buf[..n], source),
-                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {}
-                // e.g. ICMP "port unreachable" from an earlier send, reported on Windows
-                Err(e) if e.kind() == ErrorKind::ConnectionReset => {}
-                Err(e) => {
-                    log::warn!("sync socket: {e}");
+            match packets.recv_timeout(wake) {
+                Ok(packet) => self.receive(&packet.data, packet.source, packet.destination),
+                Err(RecvTimeoutError::Timeout) => {}
+                // (every socket's reader ended)
+                Err(RecvTimeoutError::Disconnected) => {
+                    log::warn!("sync sockets: none can be read");
                     std::thread::sleep(POLL);
                 }
             }
+        }
+    }
+
+    /// Sends from the socket of the session's local address
+    fn transmit(&self, source: SocketAddr, destination: SocketAddr, contents: &[u8]) {
+        if let Some((socket, _)) = self.sockets.iter().find(|(_, a)| *a == source).or(self.sockets.first()) {
+            let _ = socket.send_to(contents, destination);
         }
     }
 
@@ -325,16 +397,14 @@ impl Endpoint {
                 }
                 self.reap();
             }
-            Command::Answer { conn, code, accept } => self.answer(conn, &code, accept),
+            Command::Answer { conn, code, answer } => self.answer(conn, &code, answer),
             Command::Stop => unreachable!("handled in run"),
         }
     }
 
-    fn receive(&mut self, packet: &[u8], source: SocketAddr) {
-        // local network only
-        if !is_local(source.ip()) {
-            return;
-        }
+    /// A packet from `source`, arrived at this PC's `destination` (from any address: what a phone
+    /// may do is decided by who it proves to be, see `hello`)
+    fn receive(&mut self, packet: &[u8], source: SocketAddr, destination: SocketAddr) {
         let now = Instant::now();
         // STUN requests are routed by the phone's ufrag: all sessions share our credentials
         let index = if let Some((ours, theirs)) = stun_usernames(packet) {
@@ -353,7 +423,7 @@ impl Endpoint {
             None
         };
         let Ok(contents) = packet.try_into() else { return };
-        let input = Input::Receive(now, Receive { proto: Protocol::Udp, source, destination: self.local, contents });
+        let input = Input::Receive(now, Receive { proto: Protocol::Udp, source, destination, contents });
         let index = index.or_else(|| self.sessions.iter().rposition(|s| !s.dead && s.rtc.accepts(&input)));
         let Some(i) = index else { return };
         if let Err(e) = self.sessions[i].rtc.handle_input(input) {
@@ -384,7 +454,9 @@ impl Endpoint {
             // the phone's certificate isn't known in advance; it authenticates inside the channel
             .set_fingerprint_verification(false)
             .build(now);
-        rtc.add_local_candidate(Candidate::host(self.local, "udp").expect("the bound address is valid")).expect("a host candidate");
+        for (_, local) in &self.sockets {
+            rtc.add_local_candidate(Candidate::host(*local, "udp").expect("the bound address is valid")).expect("a host candidate");
+        }
         let mut api = rtc.direct_api();
         // str0m wants a remote fingerprint before DTLS; with verification off, any certificate passes
         api.set_remote_fingerprint(Fingerprint { hash_func: "sha-256".into(), bytes: vec![0; 32] });
@@ -428,9 +500,7 @@ impl Endpoint {
                     self.sessions[i].next_timeout = t;
                     return;
                 }
-                Ok(Output::Transmit(t)) => {
-                    let _ = self.socket.send_to(&t.contents, t.destination);
-                }
+                Ok(Output::Transmit(t)) => self.transmit(t.source, t.destination, &t.contents),
                 Ok(Output::Event(event)) => match event {
                     RtcEvent::IceConnectionStateChange(IceConnectionState::Disconnected) => self.sessions[i].end("ICE disconnected"),
                     RtcEvent::ChannelClose(_) => self.sessions[i].end("the data channel closed"),
@@ -518,6 +588,11 @@ impl Endpoint {
         let Ok(hello) = serde_json::from_str::<Hello>(message) else {
             return self.deny(i, "Unexpected first message.", "unexpected first message".into());
         };
+        // (a phone that isn't paired may only pair or ask from the home network or Tailscale)
+        let source = self.sessions[i].source.ip();
+        if matches!(hello, Hello::Pair { .. } | Hello::Ask { .. }) && !is_nearby(source) {
+            return self.refuse(i, "Pair this phone on the home network or over Tailscale.", Some("busy"), format!("a phone at {source} wants to pair or asks (not from the home network or Tailscale)"));
+        }
         let state = Arc::clone(&self.config.state);
         let mut state = state.lock().unwrap();
         let (phone_id, phone_name, token) = match hello {
@@ -563,8 +638,15 @@ impl Endpoint {
                     drop(state);
                     return self.refuse(i, "This PC removed this phone.", Some("removed"), format!("{name} ({id}) asks to sync (removed here)"));
                 }
-                let source = self.sessions[i].source.ip();
-                if self.ask_cooldown.get(&source).is_some_and(|until| Instant::now() < *until) {
+                if state.is_blocked(&id, None) {
+                    drop(state);
+                    return self.refuse(i, "This PC refused to sync with this phone.", Some("refused"), format!("{name} ({id}) asks to sync (blocked here)"));
+                }
+                if state.refuse_requests {
+                    drop(state);
+                    return self.refuse(i, "This PC doesn't take requests from new devices right now.", Some("busy"), format!("{name} ({id}) asks to sync (requests are turned off)"));
+                }
+                if self.ask_cooldown.get(&source).is_some_and(|until| Instant::now() < *until) || self.ask_cooldown_ids.get(&id).is_some_and(|until| Instant::now() < *until) {
                     drop(state);
                     return self.refuse(i, "This PC isn't taking requests from this device right now. Try again later.", Some("busy"), format!("{name} ({id}) asks to sync (refused or gave up a moment ago)"));
                 }
@@ -623,7 +705,8 @@ impl Endpoint {
         log::info!("phone connection {} from {}: {phone_name} ({phone_id}) connected{}", s.conn, s.source, if token.is_some() { " (paired now)" } else { "" });
         self.failed.remove(&s.source.ip());
         let device_id = self.config.device_id.clone();
-        self.reply(i, &Reply::Ok { id: &device_id, name: &pc_name, token });
+        let addresses = self.addresses();
+        self.reply(i, &Reply::Ok { id: &device_id, name: &pc_name, token, addresses });
         let s = &mut self.sessions[i];
         s.phone = Some(phone_id.clone());
         s.reassembler.set_limit(MESSAGE_LIMIT);
@@ -656,16 +739,34 @@ impl Endpoint {
         (self.events)(EndpointEvent::Asked { conn: s.conn, phone_id, phone_name: name, code, same_name, replaces });
     }
 
-    /// The user's answer to a phone asking: accepted (it gets a token, as if it had paired here) or refused
-    fn answer(&mut self, conn: u64, code: &str, accept: bool) {
+    /// The user's answer to a phone asking: accepted (it gets a token, as if it had paired here),
+    /// ignored (it may ask again later) or blocked
+    fn answer(&mut self, conn: u64, code: &str, answer: Answer) {
         let Some(i) = self.sessions.iter().position(|s| s.conn == conn && !s.dead && matches!(&s.asking, Some(Asking::Shown { code: c, .. }) if c == code)) else {
             return;
         };
         let Some(Asking::Shown { phone_id, name, .. }) = self.sessions[i].asking.take() else { return };
         (self.events)(EndpointEvent::AskEnded { conn });
-        if !accept {
-            self.ask_cooldown.insert(self.sessions[i].source.ip(), Instant::now() + ASK_COOLDOWN);
-            return self.refuse(i, "This PC refused to sync with this phone.", Some("refused"), format!("{name} ({phone_id}) asked to sync"));
+        match answer {
+            Answer::Accept => {}
+            Answer::Ignore => {
+                self.ask_cooldown.insert(self.sessions[i].source.ip(), Instant::now() + ASK_COOLDOWN);
+                self.ask_cooldown_ids.insert(phone_id.clone(), Instant::now() + ASK_COOLDOWN);
+                return self.refuse(i, "This PC didn't accept this phone yet. Try again later.", Some("busy"), format!("{name} ({phone_id}) asked to sync: ignored"));
+            }
+            Answer::Block => {
+                let device = BlockedDevice { id: phone_id.clone(), name: name.clone(), kind: "phone".into(), fingerprint: None, blocked_at: now_seconds() };
+                let state = Arc::clone(&self.config.state);
+                let mut state = state.lock().unwrap();
+                let mut next = state.clone();
+                next.block(device);
+                match (self.config.save)(&next) {
+                    Ok(()) => *state = next,
+                    Err(e) => log::warn!("can't save the blocked phone: {e}"),
+                }
+                drop(state);
+                return self.refuse(i, "This PC refused to sync with this phone.", Some("refused"), format!("{name} ({phone_id}) asked to sync: blocked"));
+            }
         }
         let state = Arc::clone(&self.config.state);
         let mut state = state.lock().unwrap();
@@ -750,16 +851,6 @@ mod tests {
     }
 
     #[test]
-    fn local_addresses_only() {
-        for ip in ["192.168.1.2", "10.0.0.1", "172.16.5.4", "169.254.1.1", "127.0.0.1", "::1", "fd00::1", "fe80::1"] {
-            assert!(is_local(ip.parse().unwrap()), "{ip}");
-        }
-        for ip in ["8.8.8.8", "172.32.0.1", "100.64.0.1", "2001:db8::1"] {
-            assert!(!is_local(ip.parse().unwrap()), "{ip}");
-        }
-    }
-
-    #[test]
     fn reads_the_ufrags_of_a_binding_request() {
         // header: binding request, length 12, magic cookie, transaction id; USERNAME "ab:cd" (padded)
         let mut packet = vec![0x00, 0x01, 0x00, 0x0c, 0x21, 0x12, 0xA4, 0x42];
@@ -774,7 +865,7 @@ mod tests {
         assert_eq!(stun_usernames(b"\x16\xfe\xfd hello dtls"), None);
     }
 
-    /// The PC's endpoint, serving on this machine's LAN address (None if there is none)
+    /// The PC's endpoint, serving on this machine's loopback address (a home address too)
     struct Server {
         address: SocketAddr,
         ice: IceCreds,
@@ -785,22 +876,19 @@ mod tests {
     }
 
     fn server() -> Option<Server> {
+        server_on(&["127.0.0.1".parse().unwrap()])
+    }
+
+    /// Serving on each of `ips` (one port); phones connect to the last one
+    fn server_on(ips: &[IpAddr]) -> Option<Server> {
         crypto();
-        let ip = {
-            let s = UdpSocket::bind("0.0.0.0:0").ok()?;
-            s.connect("192.0.2.1:9").ok()?;
-            s.local_addr().ok()?.ip()
-        };
-        if !is_local(ip) {
-            return None;
-        }
         let cert = str0m::crypto::from_feature_flags().dtls_provider.generate_certificate().unwrap();
         let state = Arc::new(Mutex::new(serde_json::from_value::<SyncState>(serde_json::json!({
             "deviceId": "00000000000000aa", "name": "Test PC", "certificate": "00", "privateKey": "00",
             "iceUfrag": "pcufrag1", "icePass": "pcpassword-0123456789ab", "port": 0, "tcpPort": 0, "phones": []
         })).unwrap()));
-        let socket = UdpSocket::bind(SocketAddr::new(ip, 0)).unwrap();
-        let address = socket.local_addr().unwrap();
+        let sockets = crate::sync::net::bind_udp(ips, 0, 5).unwrap();
+        let address = sockets.last().unwrap().local_addr().unwrap();
         let ice = IceCreds { ufrag: "pcufrag1".into(), pass: "pcpassword-0123456789ab".into() };
         let fingerprint = {
             let mut probe = RtcConfig::new().set_dtls_cert(cert.clone()).build(Instant::now());
@@ -808,7 +896,7 @@ mod tests {
         };
         let (event_tx, events) = mpsc::channel();
         let config = EndpointConfig { channel_label: "discipline", cert, ice: ice.clone(), device_id: "00000000000000aa".into(), state: Arc::clone(&state), save: Box::new(|_| Ok(())), answers_asks: true };
-        let endpoint = Endpoint::new(socket, config, Box::new(move |e| { let _ = event_tx.send(e); })).unwrap();
+        let endpoint = Endpoint::new(sockets, config, Box::new(move |e| { let _ = event_tx.send(e); })).unwrap();
         let (commands, receiver) = mpsc::channel();
         std::thread::spawn(move || endpoint.run(receiver));
         Some(Server { address, ice, fingerprint, commands, events, state })
@@ -907,8 +995,8 @@ mod tests {
         serde_json::from_str(&phone.inbox.remove(0)).unwrap()
     }
 
-    /// A phone handed this PC asks: the code exchange, then the user's answer (`accept`)
-    fn ask(server: &Server, phone: &mut Phone, accept: Option<bool>) -> serde_json::Value {
+    /// A phone handed this PC asks: the code exchange, then the user's answer
+    fn ask(server: &Server, phone: &mut Phone, answer: Option<Answer>) -> serde_json::Value {
         phone.send(r#"{"t":"ask","id":"0123456789abcdef","name":"Handed phone"}"#);
         let asked = reply(phone);
         assert_eq!(asked["t"], "ask");
@@ -927,12 +1015,12 @@ mod tests {
         assert!(!same_name);
         assert_eq!(replaces, None);
         assert_eq!((phone_id.as_str(), shown.as_str()), ("0123456789abcdef", code.as_str()));
-        let Some(accept) = accept else { return serde_json::Value::Null };
+        let Some(answer) = answer else { return serde_json::Value::Null };
         // (more from the phone meanwhile changes nothing: the user's answer still counts)
         phone.send(r#"{"t":"nonce","nonce":"junk"}"#);
         // (another code is the wrong one: nothing happens)
-        server.commands.send(Command::Answer { conn, code: "000 000".into(), accept: true }).unwrap();
-        server.commands.send(Command::Answer { conn, code, accept }).unwrap();
+        server.commands.send(Command::Answer { conn, code: "000 000".into(), answer: Answer::Accept }).unwrap();
+        server.commands.send(Command::Answer { conn, code, answer }).unwrap();
         reply(phone)
     }
 
@@ -940,7 +1028,7 @@ mod tests {
     fn a_phone_handed_this_pc_asks_and_is_accepted_with_a_token() {
         let Some(server) = server() else { return eprintln!("no local network address: skipped") };
         let mut phone = Phone::connect(&server, server.fingerprint.clone());
-        let ok = ask(&server, &mut phone, Some(true));
+        let ok = ask(&server, &mut phone, Some(Answer::Accept));
         assert_eq!(ok["t"], "ok");
         let token = ok["token"].as_str().unwrap().to_string();
         // the popup closes, the phone is stored and connected
@@ -952,13 +1040,26 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_phone_is_told_and_one_removed_here_is_refused_without_asking() {
+    fn an_ignored_phone_may_ask_later_a_blocked_one_is_refused_without_asking() {
         let Some(server) = server() else { return eprintln!("no local network address: skipped") };
         let mut phone = Phone::connect(&server, server.fingerprint.clone());
-        let denied = ask(&server, &mut phone, Some(false));
-        assert_eq!((denied["t"].as_str(), denied["refusal"].as_str()), (Some("denied"), Some("refused")));
+        let denied = ask(&server, &mut phone, Some(Answer::Ignore));
+        assert_eq!((denied["t"].as_str(), denied["refusal"].as_str()), (Some("denied"), Some("busy")));
         assert!(server.state.lock().unwrap().phone("0123456789abcdef").is_none());
 
+        // (ignored: not heard for a moment)
+        std::thread::sleep(ASK_COOLDOWN + Duration::from_millis(200));
+        // (the first popup's closing)
+        while server.events.try_recv().is_ok() {}
+        let mut again = Phone::connect(&server, server.fingerprint.clone());
+        let denied = ask(&server, &mut again, Some(Answer::Block));
+        assert_eq!(denied["refusal"], "refused");
+        assert_eq!(server.state.lock().unwrap().blocked.iter().map(|b| (b.id.as_str(), b.kind.as_str())).collect::<Vec<_>>(), [("0123456789abcdef", "phone")]);
+        let mut blocked = Phone::connect(&server, server.fingerprint.clone());
+        blocked.send(r#"{"t":"ask","id":"0123456789abcdef","name":"Handed phone"}"#);
+        assert_eq!(reply(&mut blocked)["refusal"], "refused");
+
+        server.state.lock().unwrap().blocked.clear();
         server.state.lock().unwrap().removed.push("0123456789abcdef".into());
         // (refused: that address isn't heard for a moment)
         std::thread::sleep(ASK_COOLDOWN + Duration::from_millis(200));
@@ -980,6 +1081,8 @@ mod tests {
         assert_eq!(ok["t"], "ok");
         assert_eq!(ok["id"], "00000000000000aa");
         assert_eq!(ok["name"], "Test PC");
+        // where the phone reaches this PC: every address it serves on
+        assert_eq!(ok["addresses"], serde_json::json!([server.address.to_string()]));
         let token = ok["token"].as_str().unwrap().to_string();
         assert_eq!(next_event(&server, &mut phone, 5), Some(EndpointEvent::Paired { phone_id: "0123456789abcdef".into(), phone_name: "Test phone".into() }));
         let Some(EndpointEvent::Connected { conn, phone_id, .. }) = next_event(&server, &mut phone, 5) else { panic!("not connected") };
@@ -1056,6 +1159,53 @@ mod tests {
         assert_eq!(lines_with("anything"), Vec::<String>::new());
     }
 
+    /// Two loopback addresses stand in for the home network and Tailscale (not on macOS: only 127.0.0.1)
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn serves_on_every_address_and_tells_the_phone_all_of_them() {
+        let ips: Vec<IpAddr> = vec!["127.0.0.1".parse().unwrap(), "127.0.0.2".parse().unwrap()];
+        let server = server_on(&ips).unwrap();
+        server.commands.send(Command::Pairing(Some(("the-secret".into(), Instant::now() + Duration::from_secs(60))))).unwrap();
+        // the phone reaches the second address: answered from that one's socket
+        let mut phone = Phone::connect(&server, server.fingerprint.clone());
+        phone.send(r#"{"t":"pair","secret":"the-secret","id":"0123456789abcdef","name":"Test phone"}"#);
+        let ok = reply(&mut phone);
+        assert_eq!(ok["t"], "ok");
+        let port = server.address.port();
+        assert_eq!(ok["addresses"], serde_json::json!([format!("127.0.0.1:{port}"), format!("127.0.0.2:{port}")]));
+    }
+
+    #[test]
+    fn a_paired_phone_is_served_from_anywhere_pairing_and_asking_only_from_nearby() {
+        crypto();
+        let cert = str0m::crypto::from_feature_flags().dtls_provider.generate_certificate().unwrap();
+        let state = Arc::new(Mutex::new(serde_json::from_value::<SyncState>(serde_json::json!({
+            "deviceId": "00000000000000aa", "name": "Test PC", "certificate": "00", "privateKey": "00",
+            "iceUfrag": "pcufrag1", "icePass": "pcpassword-0123456789ab", "port": 0, "tcpPort": 0,
+            "phones": [{ "id": "0123456789abcdef", "name": "Phone", "tokenHash": sha256_hex("the-token"), "pairedAt": 1 }]
+        })).unwrap()));
+        let ice = IceCreds { ufrag: "pcufrag1".into(), pass: "pcpassword-0123456789ab".into() };
+        let config = EndpointConfig { channel_label: "discipline", cert, ice, device_id: "00000000000000aa".into(), state, save: Box::new(|_| Ok(())), answers_asks: true };
+        let mut endpoint = Endpoint::new(vec![UdpSocket::bind("127.0.0.1:0").unwrap()], config, Box::new(|_| {})).unwrap();
+        endpoint.pairing = Some(("the-secret".into(), Instant::now() + Duration::from_secs(60)));
+        let now = Instant::now();
+        let session = |endpoint: &mut Endpoint, ufrag: &str, source: &str| endpoint.start_session(ufrag.into(), source.parse().unwrap(), now);
+        // from the internet: the token counts, pairing and asking don't
+        let i = session(&mut endpoint, "u1", "203.0.113.5:40000");
+        endpoint.hello(i, r#"{"t":"auth","id":"0123456789abcdef","token":"the-token","name":"Phone"}"#);
+        assert_eq!(endpoint.sessions[i].phone.as_deref(), Some("0123456789abcdef"));
+        for first in [r#"{"t":"pair","secret":"the-secret","id":"fedcba9876543210","name":"x"}"#, r#"{"t":"ask","id":"fedcba9876543210","name":"x"}"#] {
+            let i = session(&mut endpoint, &format!("u{}", first.len()), "203.0.113.5:40001");
+            endpoint.hello(i, first);
+            assert!(endpoint.sessions[i].phone.is_none() && endpoint.sessions[i].asking.is_none() && endpoint.sessions[i].close_at.is_some(), "{first}");
+        }
+        assert!(endpoint.pairing.is_some(), "the code still works");
+        // over Tailscale: pairing works
+        let i = session(&mut endpoint, "u9", "100.64.0.7:40000");
+        endpoint.hello(i, r#"{"t":"pair","secret":"the-secret","id":"fedcba9876543210","name":"x"}"#);
+        assert_eq!(endpoint.sessions[i].phone.as_deref(), Some("fedcba9876543210"));
+    }
+
     #[test]
     fn strangers_and_ended_connections_are_limited() {
         crypto();
@@ -1066,7 +1216,7 @@ mod tests {
         })).unwrap()));
         let ice = IceCreds { ufrag: "pcufrag1".into(), pass: "pcpassword-0123456789ab".into() };
         let config = EndpointConfig { channel_label: "discipline", cert, ice, device_id: "00000000000000aa".into(), state, save: Box::new(|_| Ok(())), answers_asks: true };
-        let mut endpoint = Endpoint::new(UdpSocket::bind("127.0.0.1:0").unwrap(), config, Box::new(|_| {})).unwrap();
+        let mut endpoint = Endpoint::new(vec![UdpSocket::bind("127.0.0.1:0").unwrap()], config, Box::new(|_| {})).unwrap();
         let now = Instant::now();
         // unauthenticated connections are capped
         for i in 0..MAX_PENDING {

@@ -75,7 +75,7 @@ pub fn run(config: Config) {
         writeln!(out, "{line}").unwrap();
         out.flush().unwrap();
     });
-    let endpoint = Endpoint::new(socket, config, events).unwrap();
+    let endpoint = Endpoint::new(vec![socket], config, events).unwrap();
     let (commands, receiver) = mpsc::channel();
     commands.send(Command::Pairing(Some((secret.into(), Instant::now() + Duration::from_secs(600))))).unwrap();
     std::thread::spawn(move || {
@@ -87,7 +87,15 @@ pub fn run(config: Config) {
                 Some("send") => Command::Send { conn, text: v["text"].as_str().unwrap_or_default().to_string() },
                 Some("close") => Command::Close { conn },
                 Some("pairing") => Command::Pairing(Some((secret.into(), Instant::now() + Duration::from_secs(600)))),
-                Some("answer") => Command::Answer { conn, code: v["code"].as_str().unwrap_or_default().to_string(), accept: v["accept"].as_bool().unwrap_or(false) },
+                // (`answer`: "accept", "ignore" or "block"; `accept`: true or false, as before 2026-12-13)
+                Some("answer") => {
+                    let answer = match (v["answer"].as_str(), v["accept"].as_bool()) {
+                        (Some("block"), _) => super::Answer::Block,
+                        (Some("accept"), _) | (None, Some(true)) => super::Answer::Accept,
+                        _ => super::Answer::Ignore,
+                    };
+                    Command::Answer { conn, code: v["code"].as_str().unwrap_or_default().to_string(), answer }
+                }
                 _ => continue,
             };
             if commands.send(command).is_err() {
