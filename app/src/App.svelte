@@ -28,6 +28,11 @@
 
 	/** How often the apps' state is read while connected (an app opened or closed here) */
 	const POLL_MS = 3_000;
+	/** The same while Keel's window is hidden (in the background: apps that link to Keel say when
+	 * they open and close anyway, `keel-link`) */
+	const POLL_HIDDEN_MS = 30_000;
+	/** A second look after an app's link opened or closed */
+	const LINK_FOLLOW_UP_MS = 2_000;
 
 	let known = $state<readonly KnownApp[]>([]);
 	let apps = $state<readonly InstalledApp[] | null>(null);
@@ -74,15 +79,28 @@
 
 	/** The latest load: an earlier one finishing later doesn't overwrite it */
 	let loads = 0;
+	/** What the last load found (unchanged: nothing is redrawn or sent to the other Keels) */
+	let loadedText = '';
+	/** When the inventory last went to the other Keels: sent again now and then even unchanged (one may have been lost) */
+	let inventorySentAt = 0;
+	const INVENTORY_AGAIN_MS = 60_000;
 
 	async function load() {
 		const n = ++loads;
 		try {
 			const loaded = await listApps();
 			if (n !== loads) return;
-			apps = loaded;
-			loadError = null;
-			net.sendInventory();
+			const text = JSON.stringify(loaded);
+			const changed = text !== loadedText;
+			if (changed || loadError !== null) {
+				loadedText = text;
+				apps = loaded;
+				loadError = null;
+			}
+			if (changed || Date.now() - inventorySentAt >= INVENTORY_AGAIN_MS) {
+				inventorySentAt = Date.now();
+				net.sendInventory();
+			}
 			void links.sync(loaded);
 			await nets.sync(loaded, net.enabled);
 			// (Keel answers phones in the place of a closed app it doesn't sync for: the old way)
@@ -137,8 +155,29 @@
 				return;
 			}
 			void load();
-			const timer = setInterval(() => void load(), POLL_MS);
-			return () => clearInterval(timer);
+			let last = Date.now();
+			const timer = setInterval(() => {
+				if (document.hidden && Date.now() - last < POLL_HIDDEN_MS) return;
+				last = Date.now();
+				void load();
+			}, POLL_MS);
+			// (an app linking to Keel or its link closing: it opened or closed)
+			// (and once more a moment later: the app may still be letting go of its data then)
+			const followUps = new Set<ReturnType<typeof setTimeout>>();
+			const stopLinkEvents = listen<{ event: string }>('keel-link', ({ payload }) => {
+				if (payload.event === 'message') return;
+				void load();
+				const followUp = setTimeout(() => {
+					followUps.delete(followUp);
+					void load();
+				}, LINK_FOLLOW_UP_MS);
+				followUps.add(followUp);
+			});
+			return () => {
+				clearInterval(timer);
+				for (const followUp of followUps) clearTimeout(followUp);
+				void stopLinkEvents.then((f) => f());
+			};
 		});
 	});
 
@@ -212,6 +251,7 @@
 
 <!-- (an app may have been opened or closed meanwhile) -->
 <svelte:window onfocus={() => void load()} />
+<svelte:document onvisibilitychange={() => !document.hidden && void load()} />
 
 <div class="page">
 	<AppHeader title="Keel" onsettings={() => (settingsOpen = true)}>

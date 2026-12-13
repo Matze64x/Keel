@@ -379,7 +379,8 @@ pub fn serve_phones(
                     let _ = watch_commands.send(Command::Stop);
                     break;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(100));
+                // (an app that starts waits for its lock this much longer at most)
+                std::thread::sleep(std::time::Duration::from_millis(250));
             }
             // the port first, then the lock: the app binds its port once it holds the lock (a change
             // in progress finishes first)

@@ -20,7 +20,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::ErrorKind;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -62,8 +62,17 @@ const AUTH_MESSAGE_LIMIT: usize = 4 * 1024;
 const MESSAGE_LIMIT: usize = 256 * 1024 * 1024;
 /// How long a refused phone gets to receive the reason before the connection closes
 const LINGER: Duration = Duration::from_secs(2);
-/// Upper bound for waiting on the socket, so commands are picked up promptly
-const POLL: Duration = Duration::from_millis(50);
+/// The longest wait with nothing due (for the coarse timeouts: a phone proving itself, asking).
+/// Packets and commands wake it at once; a session's own timers when they're due.
+const IDLE_WAKE: Duration = Duration::from_secs(1);
+/// How long a socket's reader blocks before it looks whether to stop (a fallback: stopping wakes
+/// it at once, `wake_readers`)
+const READ_WAKE: Duration = Duration::from_secs(1);
+/// At most this many packets and commands are handled before the sessions' timers get their turn
+/// (a flood of packets mustn't hold them up)
+const WAKES_PER_TURN: usize = 32;
+/// A pause after a socket error, so a failing socket doesn't spin
+const ERROR_PAUSE: Duration = Duration::from_millis(50);
 
 /// Something for the app's window
 #[derive(Debug, Clone, PartialEq)]
@@ -237,6 +246,14 @@ struct Packet {
     destination: SocketAddr,
 }
 
+/// What wakes the endpoint's loop: a packet from a socket's reader, or a command from the app
+enum Wake {
+    Packet(Packet),
+    Command(Command),
+    /// The app's command channel closed
+    CommandsGone,
+}
+
 pub struct Endpoint {
     /// One per address of this PC, each with its address
     sockets: Vec<(UdpSocket, SocketAddr)>,
@@ -274,8 +291,7 @@ impl Endpoint {
 
     /// Reads each socket in a thread of its own, into one channel (until `stop`; then join the
     /// threads, so the sockets are closed when `run` returns: the port is bound again right after)
-    fn read_sockets(&self, stop: &Arc<AtomicBool>) -> (Receiver<Packet>, Vec<std::thread::JoinHandle<()>>) {
-        let (tx, rx) = std::sync::mpsc::channel();
+    fn read_sockets(&self, stop: &Arc<AtomicBool>, tx: &Sender<Wake>) -> Vec<std::thread::JoinHandle<()>> {
         let mut readers = Vec::new();
         for (socket, local) in &self.sockets {
             let Ok(socket) = socket.try_clone() else {
@@ -283,13 +299,15 @@ impl Endpoint {
                 continue;
             };
             let (tx, stop, destination) = (tx.clone(), Arc::clone(stop), *local);
-            let _ = socket.set_read_timeout(Some(Duration::from_millis(100)));
+            let _ = socket.set_read_timeout(Some(READ_WAKE));
             let spawned = std::thread::Builder::new().name("keel-sync-socket".into()).spawn(move || {
                 let mut buf = vec![0u8; 2048];
                 while !stop.load(Ordering::Relaxed) {
                     match socket.recv_from(&mut buf) {
+                        // (`wake_readers`)
+                        Ok(_) if stop.load(Ordering::Relaxed) => return,
                         Ok((n, source)) => {
-                            if tx.send(Packet { data: buf[..n].to_vec(), source, destination }).is_err() {
+                            if tx.send(Wake::Packet(Packet { data: buf[..n].to_vec(), source, destination })).is_err() {
                                 return;
                             }
                         }
@@ -298,7 +316,7 @@ impl Endpoint {
                         Err(e) if e.kind() == ErrorKind::ConnectionReset => {}
                         Err(e) => {
                             log::warn!("sync socket {destination}: {e}");
-                            std::thread::sleep(POLL);
+                            std::thread::sleep(ERROR_PAUSE);
                         }
                     }
                 }
@@ -308,7 +326,18 @@ impl Endpoint {
                 Err(e) => log::warn!("sync socket {local}: {e}"),
             }
         }
-        (rx, readers)
+        readers
+    }
+
+    /// Wakes the socket readers blocked in `recv_from` (after `stop` is set): a datagram to each
+    /// socket (if it doesn't arrive, they see `stop` within `READ_WAKE`)
+    fn wake_readers(&self) {
+        let any = |a: &SocketAddr| if a.is_ipv4() { SocketAddr::from(([0, 0, 0, 0], 0)) } else { SocketAddr::from(([0u16; 8], 0)) };
+        for (_, local) in &self.sockets {
+            if let Ok(socket) = UdpSocket::bind(any(local)) {
+                let _ = socket.send_to(&[], local);
+            }
+        }
     }
 
     /// Serves until `Command::Stop` or the command channel closes.
@@ -322,21 +351,48 @@ impl Endpoint {
         }
         let stop = Arc::new(AtomicBool::new(false));
         let _stop_readers = StopReaders(Arc::clone(&stop));
-        let (packets, readers) = self.read_sockets(&stop);
+        let (tx, wakes) = std::sync::mpsc::channel();
+        let readers = self.read_sockets(&stop, &tx);
+        // (the commands wake the loop too: passed on by a thread that blocks on them; it ends with
+        // the app's sender, or at its next command once this loop is gone)
+        let forward = tx.clone();
+        let forwarding = std::thread::Builder::new().name("keel-sync-commands".into()).spawn(move || {
+            for command in commands {
+                if forward.send(Wake::Command(command)).is_err() {
+                    return;
+                }
+            }
+            let _ = forward.send(Wake::CommandsGone);
+        });
+        drop(tx);
+        // (without it no Stop would come: the endpoint doesn't run at all)
+        let mut next = match forwarding {
+            Ok(_) => None,
+            Err(e) => {
+                log::warn!("sync endpoint: can't start ({e})");
+                Some(Wake::CommandsGone)
+            }
+        };
         loop {
-            loop {
-                match commands.try_recv() {
-                    Ok(Command::Stop) | Err(TryRecvError::Disconnected) => {
+            // (what's there already, before the sessions are driven: a few at a time)
+            let mut handled = 0;
+            while handled < WAKES_PER_TURN
+                && let Some(wake) = next.take().or_else(|| wakes.try_recv().ok())
+            {
+                handled += 1;
+                match wake {
+                    Wake::Command(Command::Stop) | Wake::CommandsGone => {
                         self.close_all();
                         stop.store(true, Ordering::Relaxed);
-                        drop(packets);
+                        self.wake_readers();
+                        drop(wakes);
                         for reader in readers {
                             let _ = reader.join();
                         }
                         return;
                     }
-                    Ok(command) => self.command(command),
-                    Err(TryRecvError::Empty) => break,
+                    Wake::Command(command) => self.command(command),
+                    Wake::Packet(packet) => self.receive(&packet.data, packet.source, packet.destination),
                 }
             }
             let now = Instant::now();
@@ -358,15 +414,14 @@ impl Endpoint {
             }
             self.reap();
 
-            let wake = self.sessions.iter().map(|s| s.next_timeout).min().map_or(POLL, |t| t.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(1), POLL));
-            match packets.recv_timeout(wake) {
-                Ok(packet) => self.receive(&packet.data, packet.source, packet.destination),
+            // (until something comes or a session's next timer is due)
+            let due = self.sessions.iter().flat_map(|s| [Some(s.next_timeout), s.close_at]).flatten().min();
+            let wait = due.map_or(IDLE_WAKE, |t| t.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(1), IDLE_WAKE));
+            match wakes.recv_timeout(wait) {
+                Ok(wake) => next = Some(wake),
                 Err(RecvTimeoutError::Timeout) => {}
-                // (every socket's reader ended)
-                Err(RecvTimeoutError::Disconnected) => {
-                    log::warn!("sync sockets: none can be read");
-                    std::thread::sleep(POLL);
-                }
+                // (the command thread ended without a word: as if the app stopped it)
+                Err(RecvTimeoutError::Disconnected) => next = Some(Wake::CommandsGone),
             }
         }
     }
