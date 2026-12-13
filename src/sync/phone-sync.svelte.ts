@@ -8,6 +8,7 @@ import { get, set, update } from '../kv';
 import { log } from '../log';
 import { errorMessage } from '../ui/errors';
 import { SyncManager } from './manager.svelte';
+import { dialOrder, learn, nowSeconds, splitAddress, type KnownAddress } from './addresses';
 import { checkNames, type SyncNames, type SyncOptions } from './options';
 import { isPcAddress, type PairingCode, type PcAddress } from './pairing-code';
 import { askMessage, authMessage, connectToPc, LinkError, pairMessage, RefusedError, type PcLink } from './phone-link';
@@ -27,6 +28,43 @@ export interface Pairing extends PcAddress {
 	readonly pairedAt: number;
 	/** The PC refused this device when it asked: not asked again until "Ask again" */
 	readonly refused?: boolean;
+	/**
+	 * Where the PC can be reached (its home network and Tailscale addresses; since 2026-12-13).
+	 * Missing (stored before): `ip` and `port` are the only address. `ip` and `port` stay the
+	 * address used last.
+	 */
+	readonly addresses?: readonly KnownAddress[];
+	/** An address the PC has that wasn't kept, as all its addresses are pinned (the user removes one) */
+	readonly waitingAddress?: string;
+}
+
+/** The addresses kept for a PC (one stored before 2026-12-13 has only `ip` and `port`) */
+export function addressesOf(pairing: Pick<Pairing, 'ip' | 'port' | 'addresses'>): readonly KnownAddress[] {
+	return pairing.addresses ?? [{ address: `${pairing.ip}:${pairing.port}`, lastUsed: 0, lastSeen: 0 }];
+}
+
+/** The addresses a PC told, at most this many */
+const MAX_TOLD_ADDRESSES = 16;
+
+/**
+ * The changes to a pairing after connecting: the address used (`used`), and the addresses the PC
+ * told (`told`, from its reply)
+ */
+function learned(pairing: Pairing, used: string | null, told: unknown): Pairing {
+	const now = nowSeconds();
+	let list = addressesOf(pairing);
+	let waiting = pairing.waitingAddress;
+	const add = (address: string, isUsed: boolean) => {
+		const result = learn(list, address, now, isUsed);
+		list = result.list;
+		if (result.learned === 'full') waiting = address;
+		else if ((result.learned === 'added' || result.learned === 'replaced') && waiting === address) waiting = undefined;
+	};
+	for (const address of (Array.isArray(told) ? told : []).slice(0, MAX_TOLD_ADDRESSES)) if (typeof address === 'string') add(address, false);
+	const split = used ? splitAddress(used) : null;
+	if (used && split) add(used, true);
+	const { waitingAddress: _, ...rest } = pairing;
+	return { ...rest, addresses: list, ...(split ? { ip: split.ip, port: split.port } : {}), ...(waiting ? { waitingAddress: waiting } : {}) };
 }
 
 /** After the PC's user didn't answer, it's asked again only after this long */
@@ -291,8 +329,9 @@ export class PhoneSync<D extends object, S> {
 					log.info('sync', `Asking ${describePc(pairing)} to sync`);
 					this.asking = { pcId: pairing.pcId, pcName: pairing.name, code };
 				};
+				const candidates = dialOrder(addressesOf(pairing));
 				try {
-					link = await connectToPc(pairing, first, this.names, this.#attempts.signal, asks ? { pcId: pairing.pcId, onCode } : undefined);
+					link = await connectToPc(pairing, first, this.names, this.#attempts.signal, asks ? { pcId: pairing.pcId, onCode } : undefined, candidates);
 				} finally {
 					// (no answer, or it can't answer: not asked again for a while)
 					if (asks && !link) this.#unanswered.set(pairing.pcId, Date.now());
@@ -310,7 +349,11 @@ export class PhoneSync<D extends object, S> {
 				if (!failed?.startsWith('unsynced:')) log.info('sync', `Connected to ${describePc(pairing)} in ${Date.now() - started} ms`);
 				// (stopped, or paired meanwhile)
 				if (!this.#running || this.#link) return link.close();
-				if (link.reply.name !== pairing.name) await this.#update(pairing.pcId, { name: link.reply.name });
+				// (a browser that doesn't say which address it took: with one, it's that)
+				const used = link.address ?? (candidates.length === 1 ? candidates[0]!.address : null);
+				// (from the pairing as it is now: the user may have changed its addresses meanwhile)
+				const current = this.pairings.find((p) => p.pcId === pairing.pcId) ?? pairing;
+				await this.#replace({ ...learned(current, used, link.reply.addresses), name: link.reply.name });
 				this.#attach(link, pairing.pcId);
 				return;
 			} catch (e) {
@@ -413,10 +456,12 @@ export class PhoneSync<D extends object, S> {
 			const remove = (Array.isArray(m.remove) ? m.remove : []).filter((id): id is string => typeof id === 'string' && id !== pcId && this.pairings.some((p) => p.pcId === id));
 			const from = typeof m.from === 'string' ? m.from.slice(0, 64) : 'a PC';
 			const added = add.map((p) => ({ pcId: p.pcId, name: p.name.slice(0, 64), ip: p.ip, port: p.port, ufrag: p.ufrag, pass: p.pass, fingerprint: p.fingerprint, ...(p.token ? { token: p.token } : {}), pairedAt: Date.now() }));
-			// (a PC this device has already, with the same key: its token stays)
-			const kept = added.map((p) => {
+			// (a PC this device has already, with the same key: its token and addresses stay, Keel's address joins them)
+			const kept = added.map((p): Pairing => {
 				const old = this.pairings.find((o) => o.pcId === p.pcId);
-				return !p.token && old?.token && old.fingerprint === p.fingerprint ? { ...p, token: old.token } : p;
+				if (!old || old.fingerprint !== p.fingerprint) return p;
+				const merged: Pairing = { ...p, ...(!p.token && old.token ? { token: old.token } : {}), addresses: addressesOf(old), ...(old.waitingAddress ? { waitingAddress: old.waitingAddress } : {}) };
+				return learned(merged, null, [`${p.ip}:${p.port}`]);
 			});
 			added.splice(0, added.length, ...kept);
 			const gone = new Set([...remove, ...added.map((p) => p.pcId)]);
@@ -459,6 +504,12 @@ export class PhoneSync<D extends object, S> {
 		}
 	}
 
+	/** Replaces a pairing as a whole (with the same `pcId`) */
+	async #replace(pairing: Pairing): Promise<void> {
+		this.pairings = this.pairings.map((p) => (p.pcId === pairing.pcId ? pairing : p));
+		await this.#save();
+	}
+
 	async #update(pcId: string, changes: Partial<Pairing>): Promise<void> {
 		this.pairings = this.pairings.map((p) => (p.pcId === pcId ? { ...p, ...changes } : p));
 		await this.#save();
@@ -484,7 +535,8 @@ export class PhoneSync<D extends object, S> {
 				throw new LinkError('The PC answered strangely. Try again.');
 			}
 			const { secret: _, ...address } = code;
-			const pairing: Pairing = { ...address, pcId: id, name, token, pairedAt: Date.now() };
+			const paired: Pairing = { ...address, pcId: id, name, token, pairedAt: Date.now() };
+			const pairing = learned(paired, link.address ?? `${code.ip}:${code.port}`, link.reply.addresses);
 			this.pairings = [...this.pairings.filter((p) => p.pcId !== id), pairing];
 			try {
 				await this.#save();
@@ -515,6 +567,33 @@ export class PhoneSync<D extends object, S> {
 		if (this.connectedTo === pcId) this.#link?.close();
 		this.manager.forgetDevice(pcId);
 		await this.#options.workspace.forgetPeer(pcId);
+	}
+
+	/** The user's priority (undefined: the kind's default) and pin of a PC's address */
+	async setAddress(pcId: string, address: string, priority: number | undefined, pinned: boolean): Promise<void> {
+		this.#mayChange();
+		const pairing = this.pairings.find((p) => p.pcId === pcId);
+		if (!pairing) throw new Error('That PC isn’t paired any more.');
+		if (priority !== undefined && !(Number.isInteger(priority) && priority >= 0 && priority <= 255)) throw new Error('The priority is a whole number from 0 to 255.');
+		if (!addressesOf(pairing).some((a) => a.address === address)) throw new Error('That address isn’t known any more.');
+		const list = addressesOf(pairing).map((a) => (a.address === address ? (({ priority: _, pinned: __, ...rest }) => ({ ...rest, ...(priority !== undefined ? { priority } : {}), ...(pinned ? { pinned } : {}) }))(a) : a));
+		await this.#replace(this.#withRoom({ ...pairing, addresses: list }));
+	}
+
+	/** Removes a PC's address (it comes back if the PC tells it again: then it really has it) */
+	async removeAddress(pcId: string, address: string): Promise<void> {
+		this.#mayChange();
+		const pairing = this.pairings.find((p) => p.pcId === pcId);
+		if (!pairing) throw new Error('That PC isn’t paired any more.');
+		await this.#replace(this.#withRoom({ ...pairing, addresses: addressesOf(pairing).filter((a) => a.address !== address) }));
+	}
+
+	/** The address waiting for room takes a place, if there is one now */
+	#withRoom(pairing: Pairing): Pairing {
+		if (!pairing.waitingAddress) return pairing;
+		const { list, learned: result } = learn(addressesOf(pairing), pairing.waitingAddress, nowSeconds());
+		const { waitingAddress, ...rest } = pairing;
+		return { ...rest, addresses: list, ...(result === 'full' ? { waitingAddress } : {}) };
 	}
 
 	/** Asks a PC that refused this device again (the user said so) */

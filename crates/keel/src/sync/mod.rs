@@ -499,7 +499,7 @@ fn serve(app: &AppHandle, inner: &mut Inner) {
                 current = start_endpoint(&watcher, inner, &ips);
                 // (the window logs each: only a change, or a restart)
                 if current != previous || stopped {
-                    let _ = watcher.emit("sync-address", current.as_ref().and_then(|a| a.first()).map(SocketAddr::to_string));
+                    let _ = watcher.emit("sync-address", current.as_ref().map(|a| a.iter().map(SocketAddr::to_string).collect::<Vec<_>>()).unwrap_or_default());
                 }
             } else if inner.running.as_ref().is_some_and(|r| r.pcs.is_none()) {
                 // (serving PCs couldn't start: try again)

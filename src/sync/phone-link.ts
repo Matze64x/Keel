@@ -3,8 +3,9 @@
  * The PC's side of the handshake is built from what the pairing QR code holds (see the app's
  * `src-tauri/src/sync/endpoint.rs`): its address, ICE credentials and certificate fingerprint.
  * The browser checks that fingerprint during the DTLS handshake, so only that PC can answer. No
- * STUN/TURN servers: only the local network. The first message proves who the phone is (pairing
- * secret or token); after the PC's "ok", sync messages flow.
+ * STUN/TURN servers: the PC's addresses on the home network and Tailscale, all offered at once
+ * (best first; the browser keeps the best that works). The first message proves who the phone is
+ * (pairing secret or token); after the PC's "ok", sync messages flow.
  *
  * All of it is on the wire to a desktop app that may be an older version: the answer (`answerFor`),
  * the first message and the reply stay exactly as they are (tests/sync/ pins them).
@@ -23,8 +24,9 @@ const HIGH_WATER = 1024 * 1024;
 const LOW_WATER = 256 * 1024;
 
 export type FirstMessage = { t: 'pair'; secret: string; id: string; name: string } | { t: 'auth'; id: string; token: string; name: string } | { t: 'ask'; id: string; name: string };
-/** `refusal` (to a phone that asked, since 2026-12-11): "refused" by the user, "removed" earlier, "busy" */
-export type Reply = { t: 'ok'; id: string; name: string; token?: string } | { t: 'denied'; reason: string; refusal?: string };
+/** `refusal` (to a phone that asked, since 2026-12-11): "refused" by the user, "removed" earlier, "busy".
+ * `addresses` (since 2026-12-13): where the PC can be reached ("ip:port", home network and Tailscale) */
+export type Reply = { t: 'ok'; id: string; name: string; token?: string; addresses?: unknown } | { t: 'denied'; reason: string; refusal?: string };
 
 /** How long the PC's user has to answer a phone asking (the PC waits 120 s) */
 const ASK_TIMEOUT_MS = 130_000;
@@ -61,6 +63,8 @@ export function authMessage(id: string, token: string, name: string): FirstMessa
 export interface PcLink {
 	/** The PC's answer to the first message (always "ok" here: a refusal throws) */
 	readonly reply: Reply & { t: 'ok' };
+	/** The PC's address the connection is over ("ip:port"; null if the browser doesn't say) */
+	readonly address: string | null;
 	send(text: string): void;
 	close(): void;
 	readonly closed: boolean;
@@ -83,8 +87,18 @@ export class RefusedError extends LinkError {
 	}
 }
 
-/** The PC's side of the handshake (an SDP answer) made from its address, for the browser's offer. */
-export function answerFor(pc: PcAddress, offerSdp: string): string {
+/** An address to offer for a PC: its IP and port */
+export interface Candidate {
+	readonly ip: string;
+	readonly port: number;
+}
+
+/**
+ * The PC's side of the handshake (an SDP answer) made from its address, for the browser's offer.
+ * `candidates`: all its addresses, best first (else just `pc`'s); the browser tries them all and
+ * keeps the best that works (each gets a lower ICE priority than the one before).
+ */
+export function answerFor(pc: PcAddress, offerSdp: string, candidates: readonly Candidate[] = []): string {
 	const mid = /^a=mid:(\S+)/m.exec(offerSdp)?.[1] ?? '0';
 	const fingerprint = pc.fingerprint.toUpperCase().match(/../g)!.join(':');
 	return [
@@ -103,7 +117,8 @@ export function answerFor(pc: PcAddress, offerSdp: string): string {
 		'a=setup:passive',
 		'a=sctp-port:5000',
 		'a=max-message-size:262144',
-		`a=candidate:1 1 udp 2130706431 ${pc.ip} ${pc.port} typ host`,
+		// (host type 126, local preference 65535 down, component 1: the first is 2130706431, as always)
+		...(candidates.length > 0 ? candidates : [pc]).map((c, i) => `a=candidate:${i + 1} 1 udp ${126 * 2 ** 24 + (65535 - i) * 256 + 255} ${c.ip} ${c.port} typ host`),
 		'a=end-of-candidates',
 		'',
 	].join('\r\n');
@@ -126,6 +141,8 @@ export async function connectToPc(
 	abort?: AbortSignal,
 	/** Asking (`askMessage`): the PC that's asked (its id) and where the code goes once both show it */
 	asking?: { readonly pcId: string; readonly onCode: (code: string) => void },
+	/** All the PC's addresses, best first (else just `pc`'s) */
+	candidates: readonly Candidate[] = [],
 ): Promise<PcLink> {
 	if (abort?.aborted) throw new LinkError('Stopped.');
 	if (typeof RTCPeerConnection === 'undefined') throw new LinkError('This browser doesn’t support WebRTC.');
@@ -148,6 +165,7 @@ export async function connectToPc(
 
 	const link: PcLink = {
 		reply: undefined as never,
+		address: null,
 		send(text) {
 			if (closed) return;
 			outbox.push(...splitFrames(text));
@@ -232,8 +250,9 @@ export async function connectToPc(
 		});
 		const offer = await peer.createOffer();
 		await peer.setLocalDescription(offer);
-		await peer.setRemoteDescription({ type: 'answer', sdp: answerFor(pc, offer.sdp ?? '') });
-		await withTimeout(opened, CONNECT_TIMEOUT_MS, `The PC can’t be reached. Is ${names.appName} running there, on the same network?`);
+		await peer.setRemoteDescription({ type: 'answer', sdp: answerFor(pc, offer.sdp ?? '', candidates) });
+		await withTimeout(opened, CONNECT_TIMEOUT_MS, `The PC can’t be reached. Is ${names.appName} running there, and is this device on the same network or on Tailscale?`);
+		const address = await selectedAddress(peer);
 
 		const next = (message: unknown, ms: number) =>
 			withTimeout(
@@ -263,10 +282,32 @@ export async function connectToPc(
 		if (reply.t !== 'ok') throw new LinkError(reply.t === 'denied' && typeof reply.reason === 'string' ? reply.reason : 'The PC refused the connection.');
 		if (typeof reply.id !== 'string' || typeof reply.name !== 'string') throw new LinkError('The PC answered strangely.');
 		authenticated = true;
-		Object.assign(link, { reply });
+		Object.assign(link, { reply, address });
 		return link;
 	} catch (e) {
 		shutdown('connecting failed');
 		throw e instanceof LinkError ? e : new LinkError(`The connection failed: ${e instanceof Error ? e.message : String(e)}`);
+	}
+}
+
+/** The PC's address the browser picked ("ip:port"), from its statistics (null if they don't say) */
+async function selectedAddress(peer: RTCPeerConnection): Promise<string | null> {
+	try {
+		const stats = await peer.getStats();
+		let pairId: string | undefined;
+		stats.forEach((r: { type?: string; selectedCandidatePairId?: string; selected?: boolean; nominated?: boolean; state?: string; id?: string }) => {
+			if (r.type === 'transport' && r.selectedCandidatePairId) pairId = r.selectedCandidatePairId;
+		});
+		// (Firefox has no transport entry: its pair says it's selected)
+		if (!pairId)
+			stats.forEach((r: { type?: string; selected?: boolean; nominated?: boolean; state?: string; id?: string }) => {
+				if (r.type === 'candidate-pair' && (r.selected || (r.nominated && r.state === 'succeeded'))) pairId ??= r.id;
+			});
+		const pair = pairId ? (stats.get(pairId) as { remoteCandidateId?: string } | undefined) : undefined;
+		const remote = pair?.remoteCandidateId ? (stats.get(pair.remoteCandidateId) as { address?: string; ip?: string; port?: number } | undefined) : undefined;
+		const ip = remote?.address ?? remote?.ip;
+		return ip && remote?.port ? `${ip}:${remote.port}` : null;
+	} catch {
+		return null;
 	}
 }

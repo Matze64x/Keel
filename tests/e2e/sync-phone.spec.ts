@@ -264,12 +264,18 @@ test('pairing with a PC by its code, then syncing both ways; after a restart it 
 	await expect(note(page, 'Later on the PC')).toBeVisible();
 
 	// stored in the apps' shape
-	const saved = (await stored(page)) as { pairings: { pairedAt: number }[] };
+	const saved = (await stored(page)) as { pairings: { pairedAt: number; addresses: { lastUsed: number }[] }[] };
 	expect(saved.pairings[0]!.pairedAt).toBeGreaterThan(Date.now() - 60_000);
 	expect(JSON.stringify(saved)).toBe(
 		JSON.stringify({
 			device,
-			pairings: [{ ip: '192.168.1.20', port: 47680, ufrag: 'pcufrag1', pass: 'pcpassword0123456789abcd', fingerprint: '0c'.repeat(32), pcId: PC_ID, name: 'Desk', token: TOKEN, pairedAt: saved.pairings[0]!.pairedAt }],
+			pairings: [
+				{
+					...{ ip: '192.168.1.20', port: 47680, ufrag: 'pcufrag1', pass: 'pcpassword0123456789abcd', fingerprint: '0c'.repeat(32), pcId: PC_ID, name: 'Desk', token: TOKEN, pairedAt: saved.pairings[0]!.pairedAt },
+					// (since 2026-12-13: where the PC can be reached)
+					addresses: [{ address: '192.168.1.20:47680', lastUsed: saved.pairings[0]!.addresses[0]!.lastUsed, lastSeen: saved.pairings[0]!.addresses[0]!.lastUsed }],
+				},
+			],
 		}),
 	);
 

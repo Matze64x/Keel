@@ -3,9 +3,10 @@
  * (SHA-256, hex)|one-time secret|PC device id` (made by `sync_pairing_start` in the desktop app).
  * The prefix is the app's (e.g. `DS1`), so one app never pairs with another's PC.
  */
+import { addressKind } from './addresses';
 
 export interface PcAddress {
-	/** IPv4 address on the local network */
+	/** IPv4 address on the home network or Tailscale */
 	readonly ip: string;
 	readonly port: number;
 	readonly ufrag: string;
@@ -21,14 +22,10 @@ export interface PairingCode extends PcAddress {
 
 const ICE_TEXT = /^[A-Za-z0-9+/]{4,256}$/;
 
-function isLocalIpv4(ip: string): boolean {
-	const parts = ip.split('.');
-	if (parts.length !== 4 || !parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255)) return false;
-	const [a, b] = parts.map(Number) as [number, number];
-	return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
-}
+/** On the home network or Tailscale (no other address is used) */
+const isLocalIpv4 = (ip: string): boolean => addressKind(ip) !== null;
 
-/** A PC's address as a pairing code has it (also when Keel gives one): on the local network, with valid ICE credentials and key */
+/** A PC's address as a pairing code has it (also when Keel gives one): on the home network or Tailscale, with valid ICE credentials and key */
 export function isPcAddress(a: { ip?: unknown; port?: unknown; ufrag?: unknown; pass?: unknown; fingerprint?: unknown }): boolean {
 	return (
 		typeof a.ip === 'string' &&
@@ -48,7 +45,7 @@ export function isPcAddress(a: { ip?: unknown; port?: unknown; ufrag?: unknown; 
 
 /**
  * The code's content, or null if it isn't a pairing code with this `prefix` (the app's, e.g. 'DS1'),
- * or points outside the local network.
+ * or points outside the home network and Tailscale.
  */
 export function parsePairingCode(text: string, prefix: string): PairingCode | null {
 	const parts = text.trim().split('|');

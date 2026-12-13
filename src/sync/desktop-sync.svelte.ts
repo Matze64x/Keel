@@ -31,8 +31,12 @@ export interface DesktopInfo {
 	readonly name: string;
 	/** Networking is on (off at every start) */
 	readonly enabled: boolean;
-	/** "ip:port" phones connect to; null: off, or not on a local network */
+	/** "ip:port" phones connect to (the first of `addresses`); null: off, or not on a network */
 	readonly address: string | null;
+	/** Every "ip:port" phones connect to: home network first, then Tailscale (missing before 2026-12-13) */
+	readonly addresses?: readonly string[];
+	/** Requests to sync from devices that aren't paired are refused without asking (missing before 2026-12-13) */
+	readonly refuseRequests?: boolean;
 	/** The data set as mirrored in sync.json (Keel's desktop app may have renamed it); missing before 2026-12-11 */
 	readonly dataset?: Dataset | null;
 }
@@ -184,10 +188,12 @@ export class DesktopSync<D extends object, S> {
 			}),
 			listen<{ event: 'connected' | 'message' | 'closed'; text?: string }>('keel-local', ({ payload }) => inOrder(() => void this.#fromKeel(payload.event, payload.text))),
 			// (late events of a stopped instance don't count once networking is off)
-			listen<string | null>('sync-address', ({ payload }) => {
+			// (the addresses phones connect to; one address or null before 2026-12-13)
+			listen<readonly string[] | string | null>('sync-address', ({ payload }) => {
 				if (!this.enabled) return;
-				log.info('sync', payload ? `Network address now ${payload}` : 'No local network address: not reachable');
-				this.info = { ...this.info!, address: payload };
+				const addresses = Array.isArray(payload) ? payload : payload ? [payload as string] : [];
+				log.info('sync', addresses.length > 0 ? `Network addresses now ${addresses.join(', ')}` : 'No address on the home network or Tailscale: not reachable');
+				this.info = { ...this.info!, address: addresses[0] ?? null, addresses };
 				void this.refreshPcs();
 			}),
 			listen<FoundPc[]>('sync-pcs-found', ({ payload }) => {

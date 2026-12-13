@@ -6,7 +6,7 @@
 export { FRAME_PAYLOAD, FrameError, Reassembler, splitFrames } from './framing';
 export { checkNames, type SyncNames, type SyncOptions, type SyncWorkspace } from './options';
 export { isPcAddress, parsePairingCode, type PairingCode, type PcAddress } from './pairing-code';
-export { answerFor, authMessage, connectToPc, LinkError, pairMessage, type FirstMessage, type PcLink, type Reply } from './phone-link';
+export { answerFor, authMessage, connectToPc, LinkError, pairMessage, type Candidate, type FirstMessage, type PcLink, type Reply } from './phone-link';
 export {
 	hashText,
 	PeerSession,

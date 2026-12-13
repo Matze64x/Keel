@@ -52,8 +52,10 @@ export interface NetInfo {
 	readonly deviceId: string;
 	readonly name: string;
 	readonly enabled: boolean;
-	/** "ip:port"; null: off, or not on a local network */
+	/** "ip:port" (the first of `addresses`); null: off, or not on a network */
 	readonly address: string | null;
+	/** Every "ip:port" phones connect to: home network first, then Tailscale */
+	readonly addresses?: readonly string[];
 }
 
 export interface KeelPc {
@@ -256,8 +258,9 @@ export class KeelNet {
 			),
 			listen<{ conn: number; text: string }>('sync-message', ({ payload }) => inOrder(() => this.#message(payload.conn, payload.text))),
 			listen<number>('sync-closed', ({ payload }) => inOrder(() => this.#closed(payload))),
-			listen<string | null>('sync-address', ({ payload }) => {
-				if (this.info && this.enabled) this.info = { ...this.info, address: payload };
+			// (the addresses phones connect to, home network first)
+			listen<readonly string[]>('sync-address', ({ payload }) => {
+				if (this.info && this.enabled) this.info = { ...this.info, address: payload[0] ?? null, addresses: payload };
 				this.sendInventory();
 			}),
 			listen<KeelPc[]>('sync-pcs-found', ({ payload }) => {

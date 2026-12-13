@@ -115,7 +115,7 @@ for (const app of Object.keys(APP_NAMES) as (keyof typeof APP_NAMES)[]) {
 			expect(workspace.forgotten).toEqual([PC_ID]);
 		});
 
-		it('pairs: its QR prefix, its data channel, the answer and first message the PC expects, the pairing stored as before', async () => {
+		it('pairs: its QR prefix, its data channel, the answer and first message the PC expects, the pairing stored as before, plus its addresses', async () => {
 			const { phone } = await phoneOf(app);
 			phone.setEnabled(true);
 			const parsed = parsePairingCode(code(names.codePrefix), names.codePrefix)!;
@@ -131,7 +131,13 @@ for (const app of Object.keys(APP_NAMES) as (keyof typeof APP_NAMES)[]) {
 			expect(JSON.stringify(stored)).toBe(
 				JSON.stringify({
 					device: phone.device,
-					pairings: [{ ip: '192.168.1.20', port: 47680, ufrag: 'pcufrag1', pass: 'pcpassword0123456789abcd', fingerprint: FINGERPRINT, pcId: PC_ID, name: 'Desk', token: 'ab'.repeat(32), pairedAt: NOW }],
+					pairings: [
+						{
+							...{ ip: '192.168.1.20', port: 47680, ufrag: 'pcufrag1', pass: 'pcpassword0123456789abcd', fingerprint: FINGERPRINT, pcId: PC_ID, name: 'Desk', token: 'ab'.repeat(32), pairedAt: NOW },
+							// (since 2026-12-13: where the PC can be reached)
+							addresses: [{ address: '192.168.1.20:47680', lastUsed: NOW / 1000, lastSeen: NOW / 1000 }],
+						},
+					],
 				}),
 			);
 			// then the sync starts: the phone introduces itself with the app's format version
@@ -147,6 +153,37 @@ for (const app of Object.keys(APP_NAMES) as (keyof typeof APP_NAMES)[]) {
 			await vi.waitFor(() => expect(phone.status).toBe('connected'));
 			expect(pc.connections[0]!.frames[0]).toBe(`.{"t":"auth","id":"${PHONE_ID}","token":"${TOKEN}","name":"My iPhone"}`);
 			expect(phone.connectedTo).toBe(PC_ID);
+		});
+
+		it('connects to every address of a pairing stored before at once, and learns the addresses the PC tells', async () => {
+			await set(names.storageKey, { device: { id: PHONE_ID, name: 'My iPhone' }, pairings: [storedPairing] });
+			pc.reply = () => ({ t: 'ok', id: PC_ID, name: 'Desk', addresses: ['192.168.1.20:47680', '100.64.0.7:47680', '8.8.8.8:47680'] });
+			const { phone } = await phoneOf(app);
+			phone.setEnabled(true);
+			await vi.waitFor(() => expect(phone.status).toBe('connected'));
+			const pairing = phone.pairings[0]!;
+			expect(pairing.addresses!.map((a) => a.address)).toEqual(['192.168.1.20:47680', '100.64.0.7:47680']);
+			// next time both are offered, home first
+			phone.setEnabled(false);
+			phone.setEnabled(true);
+			await vi.waitFor(() => expect(pc.connections).toHaveLength(2));
+			expect(pc.connections[1]!.answer!.match(/^a=candidate:.*$/gm)).toEqual(['a=candidate:1 1 udp 2130706431 192.168.1.20 47680 typ host', 'a=candidate:2 1 udp 2130706175 100.64.0.7 47680 typ host']);
+		});
+
+		it('the user sets an address’s priority and pin, removes one, and a waiting one takes its place', async () => {
+			const full = Array.from({ length: 8 }, (_, i) => ({ address: `192.168.1.${i + 1}:47680`, lastUsed: 0, lastSeen: 1, pinned: true }));
+			await set(names.storageKey, { device: { id: PHONE_ID, name: 'My iPhone' }, pairings: [{ ...storedPairing, addresses: full, waitingAddress: '100.64.0.7:47680' }] });
+			const { phone } = await phoneOf(app);
+			await vi.waitFor(() => expect(phone.pairings).toHaveLength(1));
+			await expect(phone.setAddress(PC_ID, '192.168.1.1:47680', 1.5, true)).rejects.toThrow('whole number');
+			await expect(phone.setAddress(PC_ID, '10.9.9.9:1', 3, true)).rejects.toThrow('isn’t known');
+			await phone.setAddress(PC_ID, '192.168.1.1:47680', 3, true);
+			expect(phone.pairings[0]!.addresses![0]).toEqual({ address: '192.168.1.1:47680', lastUsed: 0, lastSeen: 1, pinned: true, priority: 3 });
+			expect(phone.pairings[0]!.waitingAddress).toBe('100.64.0.7:47680');
+			await phone.removeAddress(PC_ID, '192.168.1.2:47680');
+			expect(phone.pairings[0]!.addresses!.map((a) => a.address)).toContain('100.64.0.7:47680');
+			expect('waitingAddress' in phone.pairings[0]!).toBe(false);
+			expect((await get<{ pairings: { addresses: unknown[] }[] }>(names.storageKey))!.pairings[0]!.addresses).toHaveLength(8);
 		});
 
 		it('keeps the last-synced times under its key', async () => {
@@ -170,7 +207,7 @@ it("a PC that can't be reached: the message names the app", async () => {
 	try {
 		const { connectToPc } = await import('keel/sync');
 		const attempt = connectToPc(parsePairingCode(code('CO1'), 'CO1')!, { t: 'pair', secret: 'x', id: 'y', name: 'z' }, APP_NAMES.Cogito);
-		const failed = expect(attempt).rejects.toThrow('The PC can’t be reached. Is Cogito running there, on the same network?');
+		const failed = expect(attempt).rejects.toThrow('The PC can’t be reached. Is Cogito running there, and is this device on the same network or on Tailscale?');
 		await vi.advanceTimersByTimeAsync(15_000);
 		await failed;
 	} finally {

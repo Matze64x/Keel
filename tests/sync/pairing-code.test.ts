@@ -19,8 +19,8 @@ describe('pairing codes', () => {
 		expect(parsePairingCode(` ${code({ ip: '10.0.0.5' })}\n`, 'DS1')?.ip).toBe('10.0.0.5');
 	});
 
-	it('refuses anything else, including addresses outside the local network', () => {
-		for (const text of ['', 'hello', 'CG2|x', code().replace('DS1', 'CG1'), code().replace('DS1', 'ds1'), code({ ip: '8.8.8.8' }), code({ ip: '172.32.0.1' }), code({ ip: '192.168.1.300' }), code({ port: '0' }), code({ port: '70000' }), code({ fp: 'ab' }), code({ id: 'XYZ' }), code() + '|extra'])
+	it('refuses anything else, including addresses outside the home network and Tailscale', () => {
+		for (const text of ['', 'hello', 'CG2|x', code().replace('DS1', 'CG1'), code().replace('DS1', 'ds1'), code({ ip: '8.8.8.8' }), code({ ip: '172.32.0.1' }), code({ ip: '100.128.0.1' }), code({ ip: '127.0.0.1' }), code({ ip: '192.168.1.300' }), code({ port: '0' }), code({ port: '70000' }), code({ fp: 'ab' }), code({ id: 'XYZ' }), code() + '|extra'])
 			expect(parsePairingCode(text, 'DS1'), text).toBeNull();
 	});
 });
