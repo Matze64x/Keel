@@ -137,6 +137,23 @@ fn data_root(app: &AppHandle) -> Result<std::path::PathBuf, String> {
 #[tauri::command(async)]
 fn keel_apps(app: AppHandle, serving: State<'_, Serving>) -> Result<Vec<AppView>, String> {
     let root = data_root(&app)?;
+    // (each app finds Keel through its keel-settings.json: written while it's closed, or Keel stands in for it)
+    // (else linking to running apps waits for the next look: keel_link_open says why)
+    if let Ok(link) = link_server(&app) {
+        let link = serde_json::Value::from(link.to_string_lossy().into_owned());
+        for installed in manager::installed(&root) {
+            let change = |s: &mut serde_json::Map<String, serde_json::Value>| {
+                let changed = s.get(keel::sync::local::LINK_SETTING) != Some(&link);
+                s.insert(keel::sync::local::LINK_SETTING.into(), link.clone());
+                changed
+            };
+            let servers = serving.0.lock().unwrap();
+            let _ = match servers.get(installed.app.identifier) {
+                Some(server) if server.serving() => server.change_settings(change),
+                _ => manager::change_settings(installed.app, &installed.dir, change),
+            };
+        }
+    }
     let served: Vec<String> = serving.0.lock().unwrap().iter().filter(|(_, s)| s.serving()).map(|(id, _)| id.clone()).collect();
     Ok(manager::installed(&root).into_iter().map(|a| { let served = served.iter().any(|id| id == a.app.identifier); view(a, served) }).collect())
 }
@@ -365,17 +382,26 @@ fn keel_link_phone(app: AppHandle, serving: State<'_, Serving>, identifier: Stri
 #[derive(Default)]
 struct Serving(Mutex<HashMap<String, PhoneServer>>);
 
-/// The links to the running apps (keel::sync::local), by identifier, with a number per link
+/// Keel's end of the links to the running apps (keel::sync::local): started with the first look at the apps
 #[derive(Default)]
-struct Links(Mutex<HashMap<String, (u64, keel::sync::local::LocalClient)>>);
+struct Links(Mutex<Option<std::sync::Arc<keel::sync::local::KeelServer>>>);
 
-#[derive(Serialize, Clone)]
-struct LinkEvent {
-    identifier: String,
-    link: u64,
-    /// "message" or "closed"
-    event: &'static str,
-    text: Option<String>,
+/// Starts listening for the apps (once): events `keel-link` (identifier, link number, connected /
+/// message / closed). The path of the link file, which each app finds in its keel-settings.json.
+fn link_server(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let links = app.state::<Links>();
+    let mut server = links.0.lock().unwrap();
+    if let Some(server) = server.as_ref() {
+        return Ok(server.link_file.clone());
+    }
+    let dir = app.try_state::<keel::desktop::DataDir>().ok_or("Keel has no data folder.")?.path.clone();
+    let emitter = app.clone();
+    let started = keel::sync::local::KeelServer::start(&dir, std::sync::Arc::new(move |e| {
+        let _ = emitter.emit("keel-link", e);
+    }))?;
+    let path = started.link_file.clone();
+    *server = Some(std::sync::Arc::new(started));
+    Ok(path)
 }
 
 #[derive(Serialize, Clone)]
@@ -520,42 +546,23 @@ fn keel_workspace_commit(serving: State<'_, Serving>, identifier: String, check:
     with_server(&serving, &identifier, |s| s.workspace_commit(&check, &ops))
 }
 
-/// Links to a running app (its `keel-local.json`): events `keel-link` until it closes. Returns the
-/// link's number (a link that's there already is kept).
+/// A running app's link (it links to Keel by itself): its number (an error if it isn't linked)
 #[tauri::command(async)]
 fn keel_link_open(app: AppHandle, links: State<'_, Links>, identifier: String) -> Result<u64, String> {
-    let known = known(&identifier)?;
-    if let Some((number, _)) = links.0.lock().unwrap().get(&identifier) {
-        return Ok(*number);
-    }
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let (emitter, id) = (app.clone(), identifier.clone());
-    let events = Box::new(move |e: keel::sync::local::LocalEvent| {
-        if e.event == "closed" {
-            let links = emitter.state::<Links>();
-            let mut map = links.0.lock().unwrap();
-            if map.get(&id).is_some_and(|(n, _)| *n == number) {
-                map.remove(&id);
-            }
-        }
-        let _ = emitter.emit("keel-link", LinkEvent { identifier: id.clone(), link: number, event: e.event, text: e.text });
-    });
-    let client = keel::sync::local::LocalClient::connect(&data_root(&app)?.join(known.identifier), events)?;
-    links.0.lock().unwrap().insert(identifier, (number, client));
-    Ok(number)
+    link_server(&app)?;
+    links.0.lock().unwrap().as_ref().and_then(|s| s.link_of(&identifier)).ok_or_else(|| "That app isn't linked to Keel.".into())
 }
 
 #[tauri::command(async)]
 fn keel_link_send(links: State<'_, Links>, identifier: String, text: String) -> Result<(), String> {
-    links.0.lock().unwrap().get(&identifier).ok_or("Keel isn't linked to that app.")?.1.send(&text)
+    // (not holding the lock while writing: a slow app holds up nothing else)
+    let server = links.0.lock().unwrap().clone().ok_or("Keel doesn't listen for the apps.")?;
+    server.send(&identifier, &text)
 }
 
+/// (the app's link stays: it's the app's to close)
 #[tauri::command(async)]
-fn keel_link_close(links: State<'_, Links>, identifier: String) {
-    let link = links.0.lock().unwrap().remove(&identifier);
-    drop(link);
-}
+fn keel_link_close(_identifier: String) {}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {

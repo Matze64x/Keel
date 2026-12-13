@@ -60,7 +60,7 @@ pub fn run(config: Config) {
 
     let ice = IceCreds { ufrag: state.ice_ufrag.clone(), pass: state.ice_pass.clone() };
     let device_id = state.device_id.clone();
-    let config = EndpointConfig { channel_label: config.channel_label, cert, ice, device_id, state: Arc::new(Mutex::new(state)), save: Box::new(move |s| s.save(&path)), answers_asks: true };
+    let config = EndpointConfig { channel_label: config.channel_label, cert, ice, device_id, state: Arc::new(Mutex::new(state)), save: Box::new(move |s| s.save(&path)), answers_asks: Arc::new(std::sync::atomic::AtomicBool::new(true)) };
     let out = Mutex::new(std::io::stdout());
     let events = Box::new(move |event: EndpointEvent| {
         let line = match event {

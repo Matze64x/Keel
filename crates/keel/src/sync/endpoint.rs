@@ -139,7 +139,7 @@ pub struct EndpointConfig {
     pub save: SaveState,
     /// A phone may ask to sync here (the app's window answers it); false where nobody would answer
     /// (Keel's desktop app standing in for a closed app)
-    pub answers_asks: bool,
+    pub answers_asks: Arc<AtomicBool>,
 }
 
 /// The USERNAME of a STUN binding request ("receiver:sender" ufrags), if the packet is one
@@ -630,7 +630,7 @@ impl Endpoint {
                     drop(state);
                     return self.deny(i, "Unexpected first message.", "a phone asked with an invalid id".into());
                 }
-                if !self.config.answers_asks {
+                if !self.config.answers_asks.load(Ordering::Relaxed) {
                     drop(state);
                     return self.refuse(i, "Open the app on this PC to accept this device.", Some("busy"), format!("{name} ({id}) asks to sync (nobody here to answer)"));
                 }
@@ -895,7 +895,7 @@ mod tests {
             probe.direct_api().local_dtls_fingerprint().clone()
         };
         let (event_tx, events) = mpsc::channel();
-        let config = EndpointConfig { channel_label: "discipline", cert, ice: ice.clone(), device_id: "00000000000000aa".into(), state: Arc::clone(&state), save: Box::new(|_| Ok(())), answers_asks: true };
+        let config = EndpointConfig { channel_label: "discipline", cert, ice: ice.clone(), device_id: "00000000000000aa".into(), state: Arc::clone(&state), save: Box::new(|_| Ok(())), answers_asks: Arc::new(AtomicBool::new(true)) };
         let endpoint = Endpoint::new(sockets, config, Box::new(move |e| { let _ = event_tx.send(e); })).unwrap();
         let (commands, receiver) = mpsc::channel();
         std::thread::spawn(move || endpoint.run(receiver));
@@ -1185,7 +1185,7 @@ mod tests {
             "phones": [{ "id": "0123456789abcdef", "name": "Phone", "tokenHash": sha256_hex("the-token"), "pairedAt": 1 }]
         })).unwrap()));
         let ice = IceCreds { ufrag: "pcufrag1".into(), pass: "pcpassword-0123456789ab".into() };
-        let config = EndpointConfig { channel_label: "discipline", cert, ice, device_id: "00000000000000aa".into(), state, save: Box::new(|_| Ok(())), answers_asks: true };
+        let config = EndpointConfig { channel_label: "discipline", cert, ice, device_id: "00000000000000aa".into(), state, save: Box::new(|_| Ok(())), answers_asks: Arc::new(AtomicBool::new(true)) };
         let mut endpoint = Endpoint::new(vec![UdpSocket::bind("127.0.0.1:0").unwrap()], config, Box::new(|_| {})).unwrap();
         endpoint.pairing = Some(("the-secret".into(), Instant::now() + Duration::from_secs(60)));
         let now = Instant::now();
@@ -1215,7 +1215,7 @@ mod tests {
             "iceUfrag": "pcufrag1", "icePass": "pcpassword-0123456789ab", "port": 0, "tcpPort": 0, "phones": []
         })).unwrap()));
         let ice = IceCreds { ufrag: "pcufrag1".into(), pass: "pcpassword-0123456789ab".into() };
-        let config = EndpointConfig { channel_label: "discipline", cert, ice, device_id: "00000000000000aa".into(), state, save: Box::new(|_| Ok(())), answers_asks: true };
+        let config = EndpointConfig { channel_label: "discipline", cert, ice, device_id: "00000000000000aa".into(), state, save: Box::new(|_| Ok(())), answers_asks: Arc::new(AtomicBool::new(true)) };
         let mut endpoint = Endpoint::new(vec![UdpSocket::bind("127.0.0.1:0").unwrap()], config, Box::new(|_| {})).unwrap();
         let now = Instant::now();
         // unauthenticated connections are capped

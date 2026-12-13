@@ -42,6 +42,22 @@ const DAMAGED_DIR: &str = "workspace-damaged-";
 
 /// One operation at a time (per process: the lock keeps other processes out)
 static BUSY: Mutex<()> = Mutex::new(());
+/// Taken around a commit across processes (the app and Keel's desktop app, which syncs the app's data
+/// while it's closed, may both write it for a moment when the app opens or closes)
+const LOCK_FILE: &str = "workspace.lock";
+
+/// Holds the data folder's lock until dropped (an OS file lock: let go if the process ends):
+/// exclusive for what writes or removes files (`commit`, `open`), shared for `read`
+fn data_lock(dir: &Path, exclusive: bool) -> Result<std::fs::File, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("Can't create {}: {e}", dir.display()))?;
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(LOCK_FILE)).map_err(|e| format!("Can't open the data's lock: {e}"))?;
+    if exclusive { file.lock() } else { file.lock_shared() }.map_err(|e| format!("Can't lock the data: {e}"))?;
+    Ok(file)
+}
+
+fn commit_lock(dir: &Path) -> Result<std::fs::File, String> {
+    data_lock(dir, true)
+}
 
 #[derive(Serialize, Deserialize, Default)]
 struct Index {
@@ -161,6 +177,8 @@ pub fn exists(dir: &Path) -> bool {
 /// Whether there's a store, and removes the blobs no key refers to (left by a crash mid-commit).
 pub fn open(dir: &Path) -> Result<Opened, String> {
     let _busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+    // (it removes blobs no index names: another process's commit may be writing new ones)
+    let _locked = data_lock(dir, true)?;
     let store = store_dir(dir);
     let Some(index) = read_index(&store)? else {
         return Ok(Opened { fresh: true });
@@ -180,6 +198,8 @@ pub fn open(dir: &Path) -> Result<Opened, String> {
 /// The values of `keys`, and of every key starting with one of `prefixes`
 pub fn read(dir: &Path, keys: &[String], prefixes: &[String]) -> Result<Read, String> {
     let _busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+    // (another process's commit removes the blobs the old index named)
+    let _locked = data_lock(dir, false)?;
     let store = store_dir(dir);
     let mut read = Read::default();
     let Some(index) = read_index(&store)? else {
@@ -207,6 +227,7 @@ pub fn read(dir: &Path, keys: &[String], prefixes: &[String]) -> Result<Read, St
 /// store if there's none (also with no `ops`).
 pub fn commit(dir: &Path, check: &Check, ops: &[Op]) -> Result<(), String> {
     let _busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+    let _locked = commit_lock(dir)?;
     let store = store_dir(dir);
     let mut index = index_for_commit(dir, &store)?;
     if index.revisions.get(&check.key).copied().unwrap_or(0) != check.revision {
@@ -306,6 +327,20 @@ mod tests {
         let got = read(dir.path(), &["w".into(), "missing".into()], &["r:".into()]).unwrap();
         assert_eq!(got.values, BTreeMap::from([("w".to_string(), r#"{"revision":1,"x":"a"}"#.to_string())]));
         assert_eq!(got.ranges["r:"], vec![("r:a".to_string(), "\"A\"".to_string()), ("r:b".to_string(), "\"B\"".to_string())]);
+    }
+
+    #[test]
+    fn a_commit_waits_for_another_process_holding_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        // (another process: a lock through another open file waits the same way)
+        let held = commit_lock(dir.path()).unwrap();
+        let path = dir.path().to_path_buf();
+        let committing = std::thread::spawn(move || commit(&path, &check("w", 0), &[put_at("w", "1", 1)]));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!committing.is_finished(), "waits for the lock");
+        drop(held);
+        committing.join().unwrap().unwrap();
+        assert_eq!(read(dir.path(), &["w".into()], &[]).unwrap().values["w"], "1");
     }
 
     #[test]

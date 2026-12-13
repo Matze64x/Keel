@@ -1,6 +1,6 @@
 /**
- * Keel linked to the apps running on this PC (keel::sync::local: each running app listens on
- * 127.0.0.1 and leaves its port and a token in its data folder). Through the link, Keel's Connect
+ * Keel linked to the apps running on this PC (keel::sync::local: Keel listens on 127.0.0.1, each
+ * running app finds it through its keel-settings.json and links to it by itself). Through the link, Keel's Connect
  * switch switches the app's sync, and the settings Keel manages are changed while the app runs.
  * Keel turns on the sync of each linked app once it told its state (the app may start listening
  * after Keel linked), and off again only in the apps it turned on (one the user switched on stays on).
@@ -25,7 +25,7 @@ export interface AppStatus {
 interface LinkEvent {
 	identifier: string;
 	link: number;
-	event: 'message' | 'closed';
+	event: 'connected' | 'message' | 'closed';
 	text?: string;
 }
 
@@ -64,6 +64,8 @@ export class Links {
 					this.#opening.add(app.identifier);
 					try {
 						const number = await this.#backend.invoke<number>('keel_link_open', { identifier: app.identifier });
+						// (its `connected` event may have come meanwhile, maybe of a newer link: that one counts)
+						if (this.#numbers.has(app.identifier)) return;
 						this.#numbers.set(app.identifier, number);
 						this.linked = { ...this.linked, [app.identifier]: this.linked[app.identifier] ?? null };
 						log.info('keel', `Linked to ${app.name} on this PC`);
@@ -118,6 +120,15 @@ export class Links {
 	}
 
 	#event(e: LinkEvent): void {
+		// (the app links to Keel by itself, e.g. when it starts)
+		if (e.event === 'connected') {
+			this.#numbers.set(e.identifier, e.link);
+			// (a new link: its first status counts as first, also if it replaced an older one)
+			this.#switchedOn.delete(e.identifier);
+			this.linked = { ...this.linked, [e.identifier]: null };
+			log.info('keel', `${e.identifier} linked to Keel`);
+			return;
+		}
 		if (this.#numbers.get(e.identifier) !== e.link) return;
 		if (e.event === 'closed') {
 			this.#numbers.delete(e.identifier);

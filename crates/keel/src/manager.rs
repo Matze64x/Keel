@@ -311,7 +311,7 @@ pub fn serve_phones(
         // this copy could write an old state over the app's file)
         save: Box::new(|_| Ok(())),
         // (a phone asking to sync asks the app itself: nobody here would answer)
-        answers_asks: false,
+        answers_asks: Arc::new(AtomicBool::new(false)),
     };
     let (commands, receiver) = mpsc::channel();
     let endpoint = Endpoint::new(sockets, config, events).map_err(|e| ChangeError::Failed(format!("Can't answer phones: {e}")))?;
@@ -338,7 +338,7 @@ pub fn serve_phones(
             }),
             discovery: true,
             // (a PC asking to sync asks the app itself: nobody here would answer)
-            answers_asks: false,
+            answers_asks: Arc::new(AtomicBool::new(false)),
             addresses: crate::sync::net::local_addresses,
         };
         match crate::sync::pcs::PcNet::start(tauri::async_runtime::handle().inner(), std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), config, events) {
