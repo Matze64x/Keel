@@ -67,7 +67,8 @@ function fakeStore() {
 	};
 }
 
-const files = (app: App, fake: ReturnType<typeof fakeStore>) => workspace(app, { backend: (keys) => new FileBackend(keys, { invoke: fake.invoke }) });
+// (`moving`: the files start out moved from IndexedDB, nothing is seeded there first, which would count as files already there)
+const files = (app: App, fake: ReturnType<typeof fakeStore>, moving = false) => workspace(app, { noProfile: moving, backend: (keys) => new FileBackend(keys, { invoke: fake.invoke }) });
 
 const NOW = data('Mine', note('a', 'first', 10), note('b', 'second', 20));
 const BASE = data('Mine', note('a', 'first', 10));
@@ -84,11 +85,13 @@ describe.each(Object.keys(APPS) as App[])('%s', (app) => {
 		const inBrowser = await dump();
 
 		const fake = fakeStore();
-		const w = files(app, fake);
+		const w = files(app, fake, true);
 		await w.load();
 		expect(w.data).toEqual(NOW);
-		// exactly the app's keys and values, nothing of anyone else's
+		// exactly the app's keys and values, nothing of anyone else's (the profiles' index: the tests'
+		// own, made after the move ever happened in a real app, so never in IndexedDB on a desktop)
 		const { 'discipline-update-policy-v1': _p, 'zz-other-app:1': _o, ...own } = inBrowser;
+		for (const k of Object.keys(own)) if (k.endsWith('@profiles')) delete own[k];
 		expect(fake.values()).toEqual(own);
 		let base: unknown;
 		await w.transact('peer-1', (working, b) => ((base = b?.data), { working, base: b, value: null }));
@@ -101,7 +104,7 @@ describe.each(Object.keys(APPS) as App[])('%s', (app) => {
 		expect(markers).toHaveLength(1);
 		for (const m of markers) delete browserNow[m];
 		expect(browserNow).toEqual(inBrowser);
-		const reloaded = files(app, fake);
+		const reloaded = files(app, fake, true);
 		await reloaded.load();
 		expect(reloaded.data).toEqual({ ...NOW, title: 'New' });
 		// (moved once: a later start reads the files)
@@ -130,11 +133,11 @@ describe('the file store', () => {
 		await before.load();
 		await before.edit('Notes', () => NOW);
 		const fake = fakeStore();
-		const w = files('Discipline', fake);
+		const w = files('Discipline', fake, true);
 		await w.load();
 		expect(w.data).toEqual(NOW);
 		fake.lose();
-		const again = files('Discipline', fake);
+		const again = files('Discipline', fake, true);
 		await again.load();
 		expect(again.data.notes).toEqual([]);
 		expect(fake.fresh).toBe(false);
@@ -143,18 +146,18 @@ describe('the file store', () => {
 	it('a damaged store is unreadable data (Clear is offered); a newer one’s says to update', async () => {
 		const fake = fakeStore();
 		fake.fail('keel:damaged /data/workspace/index.json is damaged: EOF');
-		const w = files('Discipline', fake);
+		const w = files('Discipline', fake, true);
 		await expect(w.load()).rejects.toThrow(/can't be read/);
 		expect(w.unreadable).toBe(true);
 		fake.fail('keel:newer /data/workspace/index.json was written by a newer version: update the app.');
-		const newer = files('Discipline', fake);
+		const newer = files('Discipline', fake, true);
 		await expect(newer.load()).rejects.toMatchObject({ newer: true });
 		expect(newer.unreadable).toBe(false);
 	});
 
 	it('a new device: an empty store is made, nothing is moved', async () => {
 		const fake = fakeStore();
-		const w = files('Discipline', fake);
+		const w = files('Discipline', fake, true);
 		await w.load();
 		expect(fake.fresh).toBe(false);
 		expect(fake.values()).toEqual({});

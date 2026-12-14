@@ -115,3 +115,16 @@ export function e2eUrls(testInfo) {
 	const update = testInfo.project.name === 'iphone' ? ports.update.iphone : ports.update.firefox;
 	return { published: `http://localhost:${ports.published}${base}`, updateServer: `http://127.0.0.1:${update}`, base };
 }
+
+/**
+ * Makes the first profile through keel/settings' `NoProfile` (a new install has none: the app asks
+ * for one before anything can be entered), and waits until the app's content replaces it.
+ * @param {import('@playwright/test').Page} page
+ * @param {string} [name]
+ */
+export async function makeProfile(page, name = 'Mine') {
+	const prompt = page.getByRole('region', { name: 'New profile' });
+	await prompt.getByRole('textbox', { name: 'Name' }).fill(name);
+	await prompt.getByRole('button', { name: 'Make' }).click();
+	await prompt.waitFor({ state: 'detached' });
+}

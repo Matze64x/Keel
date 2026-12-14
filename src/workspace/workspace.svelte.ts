@@ -85,11 +85,21 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	backupError = $state<string | null>(null);
 	#dataset = $state.raw<Dataset | null>(null);
 	/**
+	 * No profile (a new install, or every profile was deleted): nothing can be edited until one is
+	 * made (`createProfile`) or a synced device brings its profiles; the app asks for one
+	 */
+	#none = $state(false);
+	/** There's a profile to keep data in (see `createProfile`); false: the app asks the user to make one */
+	get hasProfile(): boolean {
+		return !this.#none;
+	}
+	/**
 	 * Which data set the data is (null: none yet; sync makes one, named after the device, the first
 	 * time it connects: `ensureDataset`). Its name is the user's (`renameDataset`).
 	 */
 	get dataset(): Dataset | null {
-		return this.#dataset;
+		// (with no profile, what an older version left there isn't one)
+		return this.#none ? null : this.#dataset;
 	}
 	/** Desktop app: the backup file (null: none), read from the app's setting (reactive if that is, as the apps' are) */
 	get backupPath(): string | null {
@@ -208,13 +218,23 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	async load(): Promise<void> {
 		let stored;
 		try {
-			if (!this.#inner) await this.#loadIndex(!this.#everLoaded);
+			if (!this.#inner) {
+				await this.#loadIndex(!this.#everLoaded);
+				// (the shown one was deleted elsewhere, e.g. by Keel's sync: the index's current one is shown)
+				const listed = this.#index?.profiles ?? [];
+				if (this.#index && !listed.some((p) => p.pid === this.#pid) && (listed.length > 0 || this.#pid !== '')) {
+					this.#show(listed.some((p) => p.pid === this.#index!.current) ? this.#index.current : (listed[0]?.pid ?? ''));
+				}
+			}
 			stored = await this.#storage.load();
 		} catch (e) {
 			// (the desktop app's file store can't be read: Clear starts a new one)
 			if (e instanceof UnreadableDataError) this.unreadable = !e.newer;
 			throw e;
 		}
+		// (read before anything changes: what's shown changes at once, with no wait in between)
+		const listed = this.#inner || (this.#index?.profiles.some((p) => p.pid === this.#pid) ?? false);
+		const synced = !listed && this.#pid === '' && (await this.#storage.hasBases());
 		this.#savedRevision = stored?.revision ?? 0;
 		this.#dataset = readDataset(stored?.dataset);
 		this.#storedWorking = null;
@@ -241,11 +261,31 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 				if (!damaged) this.#storedBeforeImport = this.#beforeImport;
 			}
 			this.#prepareSaving(this.#current.working, this.#beforeImport?.working);
+		} else {
+			// (nothing stored, e.g. the last profile was just deleted: nothing shown)
+			this.#current = { working: this.#format.empty, fileName: null };
+			this.#beforeImport = null;
+			this.unreadable = false;
 		}
+		if (!this.#inner) this.#none = !this.#counts(listed, synced);
 		this.ready = true;
 		this.#everLoaded = true;
 		this.#loadedPid = this.#pid;
 		this.#profilesChanged();
+	}
+
+	/**
+	 * Whether the loaded data is a profile: one the index lists, or the first profile's data if it
+	 * has anything worth keeping (data, a name, a device it synced with). Before profiles, an app
+	 * always had data: a new install's empty, unnamed data is no profile (also from an older version,
+	 * which gave it a data set when it tried to sync).
+	 */
+	#counts(listed: boolean, synced: boolean): boolean {
+		if (listed) return true;
+		if (this.#pid !== '') return false;
+		// (a deleted one's data left behind, e.g. its keys couldn't be removed: not brought back)
+		if (this.#dataset && this.#index?.deleted.some((d) => d.id === this.#dataset!.id)) return false;
+		return synced || !this.#format.isEmpty(this.#current.working) || (this.#dataset?.renamedAt ?? 0) > 0;
 	}
 
 	/** The profile whose data is loaded (another one may be being shown) */
@@ -572,6 +612,16 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 
 	/** `SyncStore`: the data set, made (named `defaultName`, e.g. the device's name) and saved if there's none yet */
 	ensureDataset(defaultName: string): Promise<Dataset> {
+		// (no profile: one is made, e.g. for a device on an older version that syncs its data here)
+		if (this.#none && !this.#inner) {
+			return this.#oneAtATime(async () => {
+				if (this.#none) await this.#makeFirstHere({ id: newDatasetId(), name: defaultName.trim() || 'Data', renamedAt: 0 });
+			}).then(() => this.#ensureDatasetHere(defaultName));
+		}
+		return this.#ensureDatasetHere(defaultName);
+	}
+
+	#ensureDatasetHere(defaultName: string): Promise<Dataset> {
 		return this.#serial(async () => {
 			if (this.#dataset) return this.#dataset;
 			this.#checkLoaded();
@@ -604,7 +654,7 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	adoptDataset(dataset: Dataset): Promise<boolean> {
 		return this.#serial(async () => {
 			const mine = this.#dataset;
-			if (!this.ready || this.unreadable || !mine || mine.id !== dataset.id || dataset.renamedAt <= mine.renamedAt) return false;
+			if (!this.ready || this.unreadable || this.#none || !mine || mine.id !== dataset.id || dataset.renamedAt <= mine.renamedAt) return false;
 			const name = String(dataset.name).trim().slice(0, 64);
 			if (name === '') return false;
 			await this.#commit(this.#current, this.#beforeImport, undefined, null, { id: mine.id, name, renamedAt: dataset.renamedAt });
@@ -698,7 +748,8 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	 */
 	get profiles(): readonly Profile[] {
 		const index = this.#index;
-		if (!index) return [{ pid: this.#pid, dataset: this.#dataset, current: true }];
+		if (this.#none) return [];
+		if (!index || index.profiles.length === 0) return [{ pid: this.#pid, dataset: this.#dataset, current: true }];
 		// (the shown one's data set as loaded; while another is being shown, the index's)
 		return index.profiles.map((p) => ({ pid: p.pid, dataset: p.pid === this.#pid && this.#loadedPid === this.#pid ? this.#dataset : (p.dataset ?? null), current: p.pid === this.#pid }));
 	}
@@ -734,9 +785,11 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	/** The index as stored, or one made from what there is (only the first profile) */
 	async #readIndex(): Promise<{ index: ProfileIndex; revision: number }> {
 		const stored = readIndex(await this.#firstStorage().readValue(indexKey(this.#options.storage)));
-		if (stored) return { index: stored, revision: stored.revision ?? 0 };
 		const dataset = this.#pid === '' ? this.#dataset : null;
-		return { index: { v: 1, current: '', profiles: [dataset ? { pid: '', dataset } : { pid: '' }], deleted: [] }, revision: 0 };
+		const first = dataset ? { pid: '', dataset } : { pid: '' };
+		// (none listed, but the first profile's data counts, e.g. an older version wrote it: it's listed)
+		if (stored) return { index: stored.profiles.length === 0 && !this.#none && this.#pid === '' && this.ready ? { ...stored, current: '', profiles: [first] } : stored, revision: stored.revision ?? 0 };
+		return { index: { v: 1, current: '', profiles: this.#none ? [] : [first], deleted: [] }, revision: 0 };
 	}
 
 	/** Reads the index; at the first loading, its current profile is shown (later only `switchProfile` shows another) */
@@ -744,8 +797,17 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 		const stored = readIndex(await this.#firstStorage().readValue(indexKey(this.#options.storage)));
 		this.#index = stored;
 		// (deleted elsewhere, e.g. by the app's window while Keel syncs: their workspaces save nothing more)
+		// (the first one made again elsewhere: usable here again)
+		if (stored?.profiles.some((p) => p.pid === '')) this.#deleting.delete('');
 		for (const [pid, other] of this.#others) {
+			// (with none listed, the first one's keys may still be a profile, e.g. an older version wrote there)
 			if (stored?.profiles.some((p) => p.pid === pid) ?? pid === '') continue;
+			if (pid === '' && stored?.profiles.length === 0) {
+				// (unless it's the deleted one's: its sync rounds write nothing back)
+				const first = this.#loadedOthers.get('');
+				const id = first ? first.#dataset?.id : undefined;
+				if (!id || !stored.deleted.some((d) => d.id === id)) continue;
+			}
 			this.#others.delete(pid);
 			this.#loadedOthers.delete(pid);
 			this.#deleting.add(pid);
@@ -885,26 +947,34 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 			const { index } = await this.#readIndex();
 			if (!index.profiles.some((p) => p.pid === pid)) throw new Error('That profile doesn’t exist any more.');
 			await this.#changeIndex((i) => ({ ...i, current: pid }));
-			this.#show(pid);
-			const before = this.#current.working;
-			this.#notShown = true;
-			// (what Settings shows follows at once, also if loading fails)
-			this.#profilesChanged();
-			this.#bases.clear();
-			this.#undo = [];
-			this.#redo = [];
-			this.#backedUp = null;
-			this.backupError = null;
-			await this.load();
-			this.#notShown = false;
-			// (the app shows other data; that profile's data didn't change: sync isn't told)
-			if (this.#current.working !== before) for (const listener of this.#listeners) listener(null);
-			for (const listener of this.#datasetListeners) listener(null);
-			this.#profilesChanged();
+			await this.#showLoaded(pid);
 		});
 	}
 
-	/** Makes a new, empty profile named `name` (not shown yet: `switchProfile`). Returns its id. */
+	/** Shows a profile's storage and loads it (inside `#serial`) */
+	async #showLoaded(pid: ProfileId): Promise<void> {
+		this.#show(pid);
+		const before = this.#current.working;
+		this.#notShown = true;
+		// (what Settings shows follows at once, also if loading fails)
+		this.#profilesChanged();
+		this.#bases.clear();
+		this.#undo = [];
+		this.#redo = [];
+		this.#backedUp = null;
+		this.backupError = null;
+		await this.load();
+		this.#notShown = false;
+		// (the app shows other data; that profile's data didn't change: sync isn't told)
+		if (this.#current.working !== before) for (const listener of this.#listeners) listener(null);
+		for (const listener of this.#datasetListeners) listener(null);
+		this.#profilesChanged();
+	}
+
+	/**
+	 * Makes a new, empty profile named `name` (not shown yet: `switchProfile`; the first one, when
+	 * there's none, is shown at once). Returns its id.
+	 */
 	createProfile(name: string): Promise<ProfileId> {
 		const trimmed = name.trim();
 		if (trimmed === '') return Promise.reject(new Error('The name can’t be empty.'));
@@ -912,7 +982,68 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 		return this.#oneAtATime(() => this.#addProfile({ id: newDatasetId(), name: trimmed.slice(0, 64), renamedAt: Date.now() }));
 	}
 
+	/** The first profile, when there's none: in the app's own keys (an older version sees its data), shown at once */
+	async #makeFirst(dataset: Dataset): Promise<ProfileId> {
+		const made = this.#none && (await this.#makeFirstHere(dataset));
+		if (made) return '';
+		// (meanwhile there is one, e.g. made by another tab or Keel: this one is another profile)
+		const known = this.profileOf(dataset.id);
+		if (known !== null) return known;
+		if (this.#none) throw new Error('The profiles changed meanwhile: try again.');
+		return this.#addOther(dataset);
+	}
+
+	/** Makes the first profile if there's still none (false: there's one now) */
+	async #makeFirstHere(dataset: Dataset): Promise<boolean> {
+		const made = await this.#serial(async () => {
+			if (!this.#none) return false;
+			// (read anew: another tab, Keel or an older version may have written meanwhile)
+			await this.#showLoaded('');
+			if (!this.#none) return false;
+			this.#deleting.delete('');
+			// what the first profile's keys still hold isn't a profile (see `#counts`): replaced by an
+			// empty one, its bases forgotten, at the revision just read (a write since fails the save,
+			// and the task runs again on what's there then); listed only once saved
+			const next: Snapshot<D> = { working: this.#format.empty, fileName: null };
+			this.#storedWorking = null;
+			this.#savedRevision = await this.#save(next, null, 'forget all', dataset);
+			let lost = false;
+			await this.#changeIndex((i) => {
+				// (another tab or Keel made one meanwhile)
+				if (i.profiles.length > 0) return ((lost = true), i);
+				return { ...i, current: '', profiles: [{ pid: '', dataset }] };
+			});
+			if (lost) {
+				await this.#showLoaded(this.#index?.profiles[0]?.pid ?? '');
+				return false;
+			}
+			this.#none = false;
+			this.#dataset = dataset;
+			this.#datasetSaved();
+			this.#storedWorking = next.working;
+			this.#storedBeforeImport = null;
+			this.#bases.clear();
+			this.#undo = [];
+			this.#redo = [];
+			const changed = next.working !== this.#current.working;
+			this.#current = next;
+			this.#beforeImport = null;
+			if (changed) this.#emit(null);
+			return true;
+		});
+		if (!made) return false;
+		this.#emitDataset(null);
+		this.#profilesChanged();
+		return true;
+	}
+
 	async #addProfile(dataset: Dataset): Promise<ProfileId> {
+		if (this.#none) return this.#makeFirst(dataset);
+		return this.#addOther(dataset);
+	}
+
+	/** Another profile, in keys of its own */
+	async #addOther(dataset: Dataset): Promise<ProfileId> {
 		const pid = newProfileId();
 		await this.#changeIndex((i) => ({ ...i, profiles: [...i.profiles, { pid, dataset }] }));
 		const workspace = await this.#other(pid);
@@ -921,9 +1052,9 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	}
 
 	/**
-	 * The profile for a data set another device has (sync): the one there is; else this device's
-	 * shown profile if it's blank (no data, never named, never synced: e.g. a new install), which
-	 * becomes it; else a new one. Null if it was deleted (then the other device deletes it too).
+	 * The profile for a data set another device has (sync): the one there is, else a new one (with
+	 * none here, e.g. a new install: the first). Null if it was deleted (then the other device
+	 * deletes it too).
 	 *
 	 * `from`: the other device (`peer`) keeps a base for this data set from this device (`empty`: it
 	 * has no data there). A profile here without a data set that keeps a base for that device (they
@@ -967,15 +1098,6 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 					return p.pid;
 				}
 			}
-			const blank = await this.#serial(async () => {
-				if (!this.ready || this.unreadable || !this.#format.isEmpty(this.#current.working) || (this.#dataset && this.#dataset.renamedAt > 0) || (await this.#storage.hasBases())) return false;
-				await this.#commit(this.#current, this.#beforeImport, undefined, null, dataset);
-				return true;
-			});
-			if (blank) {
-				this.#emitDataset(null);
-				return this.#pid;
-			}
 			return this.#addProfile(dataset);
 		});
 	}
@@ -999,30 +1121,24 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 		if (pid === this.#pid) {
 			const next = this.profiles.find((p) => p.pid !== pid);
 			if (!next) {
-				// (the only one: cleared, and it forgets its data set; the deleted one is remembered)
-				try {
-					await this.#changeIndex((i) => ({ ...i, current: this.#pid, profiles: [{ pid: this.#pid }], deleted: tombstone(i.deleted) }));
-					// (its own workspace, for sync, still has the deleted data set: a new one is made when needed)
-					const other = this.#others.get(pid);
-					this.#others.delete(pid);
-					this.#loadedOthers.delete(pid);
-					const workspace = await other?.catch(() => null);
-					if (workspace) {
-						await workspace.settled();
-						workspace.#deleted = true;
-						workspace.#dispose();
-					}
-					await this.clear();
-				} finally {
-					// (it stays, empty: sync uses it again)
-					this.#deleting.delete(pid);
-				}
+				// (the only one: then there's no profile, until the user makes one or sync brings one)
+				await this.flushBackup();
+				await this.#changeIndex((i) => ({ ...i, current: '', profiles: [], deleted: tombstone(i.deleted) }));
+				await this.#disposeOther(pid);
+				await this.#destroyKeys(pid).catch((e: unknown) => log.warn('workspace', `The deleted profile’s data couldn’t be removed: ${errorMessage(e)}`));
+				await this.#serial(() => this.#showLoaded(''));
 				return;
 			}
 			await this.#switch(next.pid);
 		}
 		// (remembered first: if deleting its data fails, it's still gone from the list and stays gone)
 		await this.#changeIndex((i) => ({ ...i, profiles: i.profiles.filter((p) => p.pid !== pid), deleted: tombstone(i.deleted) }));
+		await this.#disposeOther(pid);
+		await this.#destroyKeys(pid).catch((e: unknown) => log.warn('workspace', `The deleted profile’s data couldn’t be removed: ${errorMessage(e)}`));
+	}
+
+	/** A deleted profile's own workspace (for sync) saves nothing more */
+	async #disposeOther(pid: ProfileId): Promise<void> {
 		const other = this.#others.get(pid);
 		this.#others.delete(pid);
 		this.#loadedOthers.delete(pid);
@@ -1032,7 +1148,6 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 			workspace.#deleted = true;
 			workspace.#dispose();
 		}
-		await this.#destroyKeys(pid).catch((e: unknown) => log.warn('workspace', `The deleted profile’s data couldn’t be removed: ${errorMessage(e)}`));
 	}
 
 	/** Deletes a profile's keys (whether its data can be read or not) */
@@ -1138,7 +1253,10 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 					return await task();
 				} catch (e) {
 					if (!(e instanceof StaleWorkspaceError) || tries >= 3) throw e;
+					const pid = this.#pid;
 					await this.#reload();
+					// (the profile was deleted elsewhere meanwhile, another one is shown: not done there instead)
+					if (this.#pid !== pid) throw new Error('That profile was deleted meanwhile.');
 				}
 			}
 		};
@@ -1159,6 +1277,7 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 		dataset: Dataset | null = this.#dataset,
 	): Promise<void> {
 		if (!this.ready || this.#notShown || this.#deleted) throw new Error('The data isn’t loaded.');
+		if (this.#none) throw new Error('Make a profile first.');
 		this.#savedRevision = await this.#save(next, beforeImport, base, dataset);
 		const datasetChanged = dataset !== this.#dataset;
 		this.#dataset = dataset;

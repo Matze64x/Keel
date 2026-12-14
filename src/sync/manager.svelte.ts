@@ -315,9 +315,8 @@ export class SyncManager<D extends object, S> {
 						theirIds.add(dataset.id);
 						let pid = profiled!.profileOf(dataset.id);
 						const based = (entry as { based?: unknown }).based === true;
-						// (a blank one there, e.g. a new install's: nothing to make here for it; one that synced
-						// with this device before data sets existed: this side's profile from then takes it)
-						if (pid === null && !(entry.empty && dataset.renamedAt === 0 && !based)) pid = await profiled!.ensureProfile(dataset, based ? { peer: connection.peerId, empty: entry.empty === true } : undefined);
+						// (one that synced with this device before data sets existed: this side's profile from then takes it)
+						if (pid === null) pid = await profiled!.ensureProfile(dataset, based ? { peer: connection.peerId, empty: entry.empty === true } : undefined);
 						if (pid !== null) await profileSession(dataset.id, pid);
 					}
 					// a profile here that synced with that device before data sets existed and still has no

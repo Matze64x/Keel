@@ -8,6 +8,7 @@
  * phone-sync.spec.ts.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { makeProfile } from 'keel/test/playwright';
 import { addNote, EMPTY, FORMAT_VERSION, mergeNotes, parseNotes, serializeNotes, summarizeNotes, totalNoteChanges, type NoteChanges, type NotesData } from '../../demo/src/notes';
 import { createHash } from 'node:crypto';
 import type { StoredBase, SyncFormat, SyncMessage } from 'keel/sync/core';
@@ -185,6 +186,9 @@ async function openSettings(page: Page) {
 }
 
 async function add(page: Page, text: string) {
+	// (a new install has no profile: the first note needs one, made as the user would)
+	await expect(page.getByLabel('New note').or(page.getByRole('region', { name: 'New profile' }))).toBeVisible();
+	if (await page.getByRole('region', { name: 'New profile' }).isVisible()) await makeProfile(page);
 	await page.getByLabel('New note').fill(text);
 	await page.getByRole('button', { name: 'Add', exact: true }).click();
 	await expect(note(page, text)).toBeVisible();
@@ -256,9 +260,10 @@ test('pairing with a PC by its code, then syncing both ways; after a restart it 
 		protocol: 1,
 		format: FORMAT_VERSION,
 		device: { id: device.id, name: device.name, kind: 'phone' },
-		dataset: { id: expect.stringMatching(/^[0-9a-f]{32}$/), name: device.name, renamedAt: 0 },
+		// (the profile the phone's user made for the first note)
+		dataset: { id: expect.stringMatching(/^[0-9a-f]{32}$/), name: 'Mine', renamedAt: expect.any(Number) },
 		// (since 2026-12-15 the profiles: an additive field older PCs ignore)
-		profiles: { list: [{ dataset: { id: expect.stringMatching(/^[0-9a-f]{32}$/), name: device.name, renamedAt: 0 }, empty: false }], deleted: [] },
+		profiles: { list: [{ dataset: { id: expect.stringMatching(/^[0-9a-f]{32}$/), name: 'Mine', renamedAt: expect.any(Number) }, empty: false }], deleted: [] },
 	});
 
 	// both sides combined, and reported
@@ -531,6 +536,7 @@ test('Keel renames the phone and its data set and sets its Updates choice while 
 	const pc = new Pc(page);
 	await pc.install();
 	await open(page);
+	await makeProfile(page);
 	await page.getByRole('switch', { name: 'Sync' }).check();
 	const dialog = await typeCode(page, CODE);
 	await expect(own(dialog.getByRole('status'))).toHaveText('Paired with Desk.');

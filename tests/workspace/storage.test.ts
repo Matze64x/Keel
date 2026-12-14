@@ -43,7 +43,7 @@ function others(app: App): Record<string, unknown> {
 describe.each(Object.keys(APPS) as App[])('%s', (app) => {
 	it('loads what the app stored, and writes it back in the same shape', async () => {
 		await seed({ ...stored(app), ...others(app) });
-		const w = workspace(app);
+		const w = workspace(app, { noProfile: true });
 		await w.load();
 		expect(w.data).toEqual(NOW);
 		expect(w.fileName).toBe('mine.json');
@@ -64,7 +64,7 @@ describe.each(Object.keys(APPS) as App[])('%s', (app) => {
 
 		// and undoing the import restores it as the app did
 		await w.undoImport();
-		const reloaded = workspace(app);
+		const reloaded = workspace(app, { noProfile: true });
 		await reloaded.load();
 		expect(reloaded.data).toEqual(BEFORE);
 		expect(reloaded.canUndoImport).toBe(false);
@@ -73,7 +73,7 @@ describe.each(Object.keys(APPS) as App[])('%s', (app) => {
 
 	it('clearing deletes only its own keys (and keeps what the format keeps)', async () => {
 		await seed({ ...stored(app), ...others(app) });
-		const w = workspace(app);
+		const w = workspace(app, { noProfile: true });
 		await w.load();
 		await w.clear();
 		expect(w.data).toEqual(data('Mine'));
@@ -100,7 +100,7 @@ describe.each(Object.keys(APPS) as App[])('%s: the data set', (app) => {
 
 	it('stored with the workspace once there is one (a field older versions never wrote), and kept by every save', async () => {
 		await seed({ ...stored(app), ...others(app) });
-		const w = workspace(app);
+		const w = workspace(app, { noProfile: true });
 		await w.load();
 		expect(w.dataset).toBe(null);
 
@@ -114,7 +114,7 @@ describe.each(Object.keys(APPS) as App[])('%s: the data set', (app) => {
 		// an edit, a sync's change and a reload keep it
 		await w.edit('Edit', (d) => ({ ...d, title: 'Edited' }));
 		await w.transact('peer-1', (working, base) => ({ working: { ...working, title: 'Synced' }, base, value: null }));
-		const reloaded = workspace(app);
+		const reloaded = workspace(app, { noProfile: true });
 		await reloaded.load();
 		expect(reloaded.dataset).toEqual(made);
 		expect(reloaded.data.title).toBe('Synced');
@@ -133,7 +133,7 @@ describe.each(Object.keys(APPS) as App[])('%s: the data set', (app) => {
 
 	it('renaming saves the name with its time and tells sync (a change); clearing forgets the data set', async () => {
 		await seed({ ...stored(app), ...others(app) });
-		const w = workspace(app);
+		const w = workspace(app, { noProfile: true });
 		await w.load();
 		const changes: (string | null)[] = [];
 		const datasetChanges: (string | null)[] = [];
@@ -167,7 +167,7 @@ describe.each(Object.keys(APPS) as App[])('%s: the data set', (app) => {
 		const values = stored(app);
 		values[key] = { ...(values[key] as object), dataset: { id: 7, name: 'x' } };
 		await seed({ ...values, ...others(app) });
-		const w = workspace(app);
+		const w = workspace(app, { noProfile: true });
 		await w.load();
 		expect(w.data).toEqual(NOW);
 		expect(w.dataset).toBe(null);
@@ -175,7 +175,7 @@ describe.each(Object.keys(APPS) as App[])('%s: the data set', (app) => {
 
 	it('isn’t made before the data is loaded (saving then would replace it)', async () => {
 		await seed({ ...stored(app), ...others(app) });
-		const w = workspace(app);
+		const w = workspace(app, { noProfile: true });
 		await expect(w.ensureDataset('PC')).rejects.toThrow('loaded');
 		expect(await head()).not.toHaveProperty('dataset');
 	});
@@ -190,7 +190,7 @@ describe('records layout', () => {
 			'clavile-round-v1:a': '{"id":"a","text":"first","edited":10}',
 			'clavile-round-v1:b': '{"id":"b","text":"second","edited":20}',
 		});
-		const w = workspace('Clavile');
+		const w = workspace('Clavile', { noProfile: true });
 		await w.load();
 		await w.edit('Change b', (d) => ({ ...d, notes: d.notes.map((n) => (n.id === 'b' ? { ...n, text: 'changed' } : n)) }));
 		await w.edit('Delete a', (d) => ({ ...d, notes: d.notes.filter((n) => n.id !== 'a') }));
@@ -207,7 +207,7 @@ describe('records layout', () => {
 			'clavile-round-v1:a': '{"id":"a","text":"first","edited":10}',
 			'clavile-round-v1:b': '{"id":"b","text":"second","edited":20}',
 		});
-		const w = workspace('Clavile', { storage });
+		const w = workspace('Clavile', { noProfile: true, storage });
 		await w.load();
 		await w.edit('Title', (d) => ({ ...d, title: 'New' }));
 		const after = await dump();
@@ -217,7 +217,7 @@ describe('records layout', () => {
 
 	it("Cogito's legacy single value is read once, and replaced by the first save", async () => {
 		await seed({ 'cogito-workspace-v1': { current: { working: text(NOW), fileName: 'old.json' }, beforeImport: null, revision: 7 }, ...others('Cogito') });
-		const w = workspace('Cogito');
+		const w = workspace('Cogito', { noProfile: true });
 		await w.load();
 		expect(w.data).toEqual(NOW);
 		expect(w.fileName).toBe('old.json');
@@ -228,14 +228,14 @@ describe('records layout', () => {
 		expect(after['cogito-workspace-v2']).toEqual({ withoutGames: textWithoutNotes({ ...NOW, title: 'New' }), fileName: 'old.json', revision: 1 });
 		expect(Object.keys(after).filter((k) => k.startsWith('cogito-game-v2:')).sort()).toEqual(['cogito-game-v2:a', 'cogito-game-v2:b', 'cogito-game-v2:c']);
 		for (const [key, value] of Object.entries(others('Cogito'))) expect(after[key], key).toEqual(value);
-		const reloaded = workspace('Cogito');
+		const reloaded = workspace('Cogito', { noProfile: true });
 		await reloaded.load();
 		expect(reloaded.data).toEqual({ ...NOW, title: 'New' });
 	});
 
 	it('as the apps seed it in their e2e tests: the whole text in the head, a stray record; clearing removes the record', async () => {
 		await seed({ 'cogito-workspace-v2': { withoutGames: text(data('Old', note('x', 'x'))).replace('"version": 1', '"version": 0'), fileName: null, revision: 5 }, 'cogito-game-v2:999': '{"id": "999"}', ...others('Cogito') });
-		const w = workspace('Cogito');
+		const w = workspace('Cogito', { noProfile: true });
 		await expect(w.load()).rejects.toThrow("The data stored in this browser can't be read (version: An old format (0) the demo no longer reads.).");
 		expect(w.unreadable).toBe(true);
 		await w.clear();
@@ -252,7 +252,7 @@ describe('records layout', () => {
 			'clavile-round-v1:a': noteToJson(NOW.notes[0]!),
 			[s.beforeImportKey]: { working: 'damaged', fileName: null },
 		});
-		const w = workspace('Clavile');
+		const w = workspace('Clavile', { noProfile: true });
 		await w.load();
 		expect(w.data.notes).toHaveLength(1);
 		expect(w.canUndoImport).toBe(false);
@@ -264,9 +264,9 @@ describe('records layout', () => {
 
 describe('keys', () => {
 	it('must be the app’s own: an empty key or prefix is refused', () => {
-		expect(() => workspace('Discipline', { basePrefix: '' })).toThrow('basePrefix');
-		expect(() => workspace('Discipline', { storage: { layout: 'single', key: ' ' } })).toThrow('workspace key');
-		expect(() => workspace('Cogito', { storage: { ...APPS.Cogito.storage, recordPrefix: '' } })).toThrow('recordPrefix');
+		expect(() => workspace('Discipline', { noProfile: true, basePrefix: '' })).toThrow('basePrefix');
+		expect(() => workspace('Discipline', { noProfile: true, storage: { layout: 'single', key: ' ' } })).toThrow('workspace key');
+		expect(() => workspace('Cogito', { noProfile: true, storage: { ...APPS.Cogito.storage, recordPrefix: '' } })).toThrow('recordPrefix');
 	});
 });
 
@@ -284,7 +284,7 @@ describe('saves', () => {
 		const s = APPS.Cogito.storage;
 		const seeded = { [s.headKey]: { [s.headTextField]: textWithoutNotes(data('Mine')), fileName: null, revision: 1 } };
 		await seed(seeded);
-		const w = workspace('Cogito', { storage: { ...s, headTextField: 'withoutRounds' } });
+		const w = workspace('Cogito', { noProfile: true, storage: { ...s, headTextField: 'withoutRounds' } });
 		await expect(w.load()).rejects.toThrow(/withoutRounds/);
 		expect(w.unreadable).toBe(false);
 		expect(await dump()).toEqual(seeded);

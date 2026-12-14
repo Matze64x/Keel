@@ -5,7 +5,7 @@
 <script lang="ts">
 	import { dataLocation, isDesktop } from 'keel/desktop';
 	import { errorMessage, Modal, Notices, UndoImportNotice } from 'keel/ui';
-	import { DataSection } from 'keel/settings';
+	import { DataSection, NoProfile } from 'keel/settings';
 	import { onMount } from 'svelte';
 	import { addNote, deleteNote, setTitle } from './notes';
 	import { NotesWorkspace, type ImportCandidate, type Layout } from './workspace.svelte';
@@ -103,7 +103,10 @@
 		</p>
 	{/if}
 
-	{#if workspace.ready}
+	{#if workspace.ready && !workspace.hasProfile}
+		<NoProfile {workspace} />
+	{/if}
+	{#if workspace.ready && workspace.hasProfile}
 		<form onsubmit={(e) => (e.preventDefault(), void act(() => workspace.edit('Set the title', (d) => setTitle(d, title))))}>
 			<label>Title <input bind:value={title} /></label>
 			<button type="submit">Set title</button>

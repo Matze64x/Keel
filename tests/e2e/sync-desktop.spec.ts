@@ -6,6 +6,7 @@
  * and `sync-message` events.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { makeProfile } from 'keel/test/playwright';
 import { addNote, EMPTY, FORMAT_VERSION, mergeNotes, parseNotes, serializeNotes, summarizeNotes, totalNoteChanges, type NoteChanges, type NotesData } from '../../demo/src/notes';
 import type { Dataset, DeviceInfo, StoredBase, SyncFormat, SyncMessage } from 'keel/sync/core';
 import { runnerImport } from 'vite';
@@ -258,6 +259,9 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function add(page: Page, text: string) {
+	// (a new install has no profile: the first note needs one, made as the user would)
+	await expect(page.getByLabel('New note').or(page.getByRole('region', { name: 'New profile' }))).toBeVisible();
+	if (await page.getByRole('region', { name: 'New profile' }).isVisible()) await makeProfile(page);
 	await page.getByLabel('New note').fill(text);
 	await page.getByRole('button', { name: 'Add', exact: true }).click();
 	await expect(notes(page).filter({ hasText: text })).toBeVisible();
@@ -495,7 +499,7 @@ test('a phone with another data set: nothing merged, Settings says so with both 
 	await settings.getByRole('button', { name: 'Settings', exact: true }).click();
 	await settings.getByRole('button', { name: 'Data', exact: true }).click();
 	const data = settings.getByRole('region', { name: 'Data', exact: true });
-	await expect(data.getByLabel('Profile')).toHaveValue('');
+	await expect(data.getByLabel('Profile')).toHaveValue('Mine');
 	await data.getByLabel('Profile').fill('Personal');
 	await data.getByRole('button', { name: 'Rename' }).click();
 	await expect(data.getByRole('button', { name: 'Rename' })).toBeDisabled();
@@ -668,7 +672,8 @@ test('Keel holds the data and syncs (the window is its client): edits go to Keel
 	expect(calls).not.toContain('keel {"t":"attach"}');
 	// (nothing in the browser's storage: the data is Keel's)
 	const stored = await page.evaluate(() => (window as never as { fake: { store: { values: Record<string, string>; revisions: Record<string, number> } } }).fake.store);
-	const key = Object.keys(stored.revisions)[0]!;
+	// (the workspace's key: the profiles' index is stored next to it)
+	const key = Object.keys(stored.revisions).find((k) => !k.endsWith('@profiles'))!;
 	await add(page, 'Second');
 	await expect(notes(page)).toHaveCount(2);
 	// Keel's stand-in commits (a sync result: here, the data as it was after the first note) and tells the window
@@ -762,15 +767,16 @@ test('Keel syncs for the app: its commands go to Keel, it takes over the connect
 	await expect(syncSwitch(page)).toBeChecked();
 	await expect(syncSwitch(page)).toBeDisabled();
 	await expect(page.getByText('Sync on through Keel')).toBeVisible();
-	// the data can be cleared (sync can't be turned off here): syncing brings the other devices' back
+	// a profile can be deleted (sync can't be turned off here)
+	await makeProfile(page);
 	await page.getByRole('button', { name: 'Settings' }).click();
 	const settings = page.getByRole('dialog', { name: 'Settings' });
 	await settings.getByRole('button', { name: 'Data', exact: true }).click();
 	const data = settings.getByRole('region', { name: 'Data' });
 	await expect(data).not.toContainText('turn off sync first');
 	await data.getByRole('button', { name: 'Delete…' }).click();
-	await expect(page.getByRole('dialog', { name: 'Delete this profile?' })).toContainText('Deletes it on this device and on every device it syncs with, and starts an empty one.');
-	await page.getByRole('dialog', { name: 'Delete this profile?' }).getByRole('button', { name: 'Cancel' }).click();
+	await expect(page.getByRole('dialog', { name: 'Delete “Mine”?' })).toContainText('Deletes it on this device and on every device it syncs with.');
+	await page.getByRole('dialog', { name: 'Delete “Mine”?' }).getByRole('button', { name: 'Cancel' }).click();
 	await settings.getByRole('button', { name: 'Done' }).click();
 	// Keel quits: the app says so, and offers to sync by itself again
 	await emit(page, 'keel-local', { event: 'closed' });

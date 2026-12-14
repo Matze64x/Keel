@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
 	import { errorMessage, Notices, notices, type ThemeChoice } from 'keel/ui';
-	import { DaysSection, SettingsDialog, SettingsSection } from 'keel/settings';
+	import { DaysSection, NoProfile, SettingsDialog, SettingsSection } from 'keel/settings';
 	import { SyncManager, SyncSwitch } from 'keel/sync';
 	import { Updates } from 'keel/updates';
 	import { onMount } from 'svelte';
@@ -66,6 +66,9 @@
 
 <main>
 	{#if loadError}<p role="alert">{loadError}</p>{/if}
+	{#if workspace.ready && !workspace.hasProfile}
+		<NoProfile {workspace} />
+	{:else}
 	<form onsubmit={add}>
 		<input aria-label="New note" bind:value={newNote} />
 		<button type="submit">Add</button>
@@ -78,6 +81,7 @@
 			</li>
 		{/each}
 	</ul>
+	{/if}
 </main>
 
 {#if settingsOpen}

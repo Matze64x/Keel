@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { addNote } from '../../demo/src/notes';
 import { profileBackupPath, profileKey, profilePrefix, readIndex } from '../../src/workspace/profiles';
-import { dump, started, until, workspace, type App } from './helpers';
+import { dump, seed, started, until, workspace, type App } from './helpers';
 
 const texts = (w: { data: { notes: readonly { text: string }[] } }) => w.data.notes.map((n) => n.text);
 
@@ -65,7 +65,7 @@ describe.each(['Discipline', 'Cogito'] as App[])('%s: profiles', (app) => {
 		expect(texts(reloaded)).toEqual(['mine']);
 	});
 
-	it('deletes a profile everywhere it’s told: its keys go, it’s remembered; the shown one is replaced; the only one is cleared', async () => {
+	it('deletes a profile everywhere it’s told: its keys go, it’s remembered; the shown one is replaced; after the last, there is none', async () => {
 		const w = workspace(app);
 		await w.load();
 		await w.edit('Add', (d, now) => addNote(d, 'mine', now));
@@ -83,21 +83,51 @@ describe.each(['Discipline', 'Cogito'] as App[])('%s: profiles', (app) => {
 		// (a device that still has it doesn't bring it back)
 		expect(await w.ensureProfile({ id: oursId, name: 'Ours', renamedAt: 1 })).toBeNull();
 
-		// the only one: cleared, a new start
+		// the last one: then there's none, nothing can be edited until one is made, even after a restart
 		const mineId = (await w.ensureDataset('Desk')).id;
 		await w.deleteProfile('');
 		expect(texts(w)).toEqual([]);
 		expect(w.dataset).toBeNull();
+		expect(w.hasProfile).toBe(false);
+		expect(w.profiles).toEqual([]);
 		expect(w.deletedProfiles.map((d) => d.id)).toEqual([oursId, mineId]);
+		await expect(w.edit('Add', (d, now) => addNote(d, 'lost', now))).rejects.toThrow(/Make a profile first/);
+		const restarted = workspace(app);
+		await restarted.load();
+		expect(restarted.hasProfile).toBe(false);
+		// a new one: in the app's own keys, shown at once
+		expect(await restarted.createProfile('Fresh')).toBe('');
+		expect(restarted.hasProfile).toBe(true);
+		expect(restarted.dataset?.name).toBe('Fresh');
+		await restarted.edit('Add', (d, now) => addNote(d, 'new', now));
+		expect(texts(restarted)).toEqual(['new']);
 	});
 
-	it('takes a profile another device has: the blank one shown becomes it, else a new one; a profile deleted elsewhere goes', async () => {
-		const w = workspace(app);
+	it('a new install has no profile: nothing is stored until one is made', async () => {
+		const w = workspace(app, { noProfile: true });
 		await w.load();
-		// (a new install: no data, never named)
+		expect(w.hasProfile).toBe(false);
+		expect(w.profiles).toEqual([]);
+		await expect(w.edit('Add', (d, now) => addNote(d, 'x', now))).rejects.toThrow(/Make a profile first/);
+		expect(Object.keys(await dump())).toEqual([]);
+		// (data from before profiles is a profile: an older version's install, upgraded)
+		const pid = await w.createProfile('Mine');
+		expect(pid).toBe('');
+		await w.edit('Add', (d, now) => addNote(d, 'x', now));
+		const again = workspace(app, { noProfile: true });
+		await again.load();
+		expect(again.hasProfile).toBe(true);
+		expect(texts(again)).toEqual(['x']);
+	});
+
+	it('takes a profile another device has: with none here, it’s the first, else a new one; a profile deleted elsewhere goes', async () => {
+		const w = workspace(app, { noProfile: true });
+		await w.load();
+		// (a new install: no profile)
 		const theirs = { id: 'a'.repeat(32), name: 'Laptop', renamedAt: 0 };
 		expect(await w.ensureProfile(theirs)).toBe('');
 		expect(w.dataset).toEqual(theirs);
+		expect(w.hasProfile).toBe(true);
 		expect(await w.ensureProfile(theirs)).toBe('');
 		await w.edit('Add', (d, now) => addNote(d, 'mine', now));
 		const shared = { id: 'b'.repeat(32), name: 'Ours', renamedAt: 5 };
@@ -109,6 +139,73 @@ describe.each(['Discipline', 'Cogito'] as App[])('%s: profiles', (app) => {
 		// (one never seen here: remembered anyway, so it isn't made later)
 		await w.profileDeleted('c'.repeat(32), 8);
 		expect(await w.ensureProfile({ id: 'c'.repeat(32), name: 'Old', renamedAt: 1 })).toBeNull();
+	});
+
+	it('the shown profile deleted in another tab (or by Keel): the other one is shown, not "no profile"; a profile made at once in two tabs: both kept', async () => {
+		const a = await started(workspace(app));
+		await a.edit('Add', (d, now) => addNote(d, 'mine', now));
+		const ours = await a.createProfile('Ours');
+		await a.switchProfile(ours);
+		const b = await started(workspace(app));
+		await until(() => b.profiles.length === 2);
+		await b.deleteProfile(ours);
+		await until(() => texts(a).includes('mine'));
+		expect(a.hasProfile).toBe(true);
+		expect(a.profiles.map((p) => p.pid)).toEqual(['']);
+
+		// (none left, then each tab makes one at the same time: neither is lost)
+		await b.deleteProfile('');
+		await until(() => !a.hasProfile);
+		const [pa, pb] = await Promise.all([a.createProfile('From A'), b.createProfile('From B')]);
+		await until(() => a.profiles.length === 2 && b.profiles.length === 2);
+		expect(new Set([pa, pb]).size).toBe(2);
+		expect(a.profiles.map((p) => p.dataset?.name).sort()).toEqual(['From A', 'From B']);
+	});
+
+	it('another writer that hasn’t heard yet (Keel, another process): its Make keeps the first profile’s data; an edit of a profile deleted there isn’t done in another one', async () => {
+		const a = workspace(app, { noProfile: true });
+		await a.load();
+		// (no BroadcastChannel between them: B hears nothing)
+		const b = workspace(app, { noProfile: true, channel: `${app}-elsewhere` });
+		await b.load();
+		await a.createProfile('From A');
+		await a.edit('Add', (d, now) => addNote(d, 'kept', now));
+		expect(b.hasProfile).toBe(false);
+		const pb = await b.createProfile('From B');
+		expect(pb).not.toBe('');
+		const fresh = workspace(app, { noProfile: true });
+		await fresh.load();
+		expect(texts(fresh)).toEqual(['kept']);
+		expect(fresh.profiles.map((p) => p.dataset?.name)).toEqual(['From A', 'From B']);
+
+		// A shows B's profile; B deletes it: A's next edit fails instead of landing in "From A"
+		await a.switchProfile(pb);
+		await b.switchProfile('');
+		await b.deleteProfile(pb);
+		await expect(a.edit('Add', (d, now) => addNote(d, 'lost?', now))).rejects.toThrow(/deleted meanwhile/);
+		const after = workspace(app, { noProfile: true });
+		await after.load();
+		expect(texts(after)).toEqual(['kept']);
+	});
+
+	it('with no profile, a deleted one’s leftover data isn’t one again; a sync asking for a data set makes exactly one profile', async () => {
+		const w = await started(workspace(app));
+		await w.edit('Add', (d, now) => addNote(d, 'gone', now));
+		const id = (await w.ensureDataset('Desk')).id;
+		// (its keys couldn't be removed: as an older version would write it back)
+		const leftover = await dump();
+		await w.deleteProfile('');
+		await seed(Object.fromEntries(Object.entries(leftover).filter(([k]) => !k.endsWith('@profiles'))));
+		const again = workspace(app);
+		await again.load();
+		expect(again.hasProfile).toBe(false);
+		expect(again.dataset).toBeNull();
+		expect(w.deletedProfiles.map((d) => d.id)).toEqual([id]);
+		// (the user makes one while a sync asks for a data set)
+		await Promise.all([again.createProfile('Mine'), again.ensureDataset('Desk')]);
+		expect(again.profiles).toHaveLength(1);
+		expect(again.dataset?.name).toBe('Mine');
+		expect(texts(again)).toEqual([]);
 	});
 
 	it('syncs each profile through its own workspace; the app’s shows the shown one as a second writer', async () => {

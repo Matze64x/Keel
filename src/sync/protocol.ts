@@ -233,11 +233,10 @@ export class PeerSession<D extends object, S> {
 		this.#queue = this.#queue
 			.then(async () => {
 				if (!this.#options.profiles) return hello(store.ensureDataset ? await this.#readDataset() : null, undefined);
-				// (with profiles: none made for data from before data sets that synced with this device: it
-				// takes the other side's data set, see the manager's `takeProfiles`)
-				const based = store.dataset ? false : await store.transact(this.#options.peerId, (working, base) => ({ working, base, value: base !== null }));
-				const dataset = based ? null : store.ensureDataset ? await this.#readDataset() : null;
-				return hello(dataset, await this.#options.profiles());
+				// (with profiles: the profiles tell which data sets there are, and give one to data that
+				// has none (`profiles`); none is made here: with no profile, there's none to give one to)
+				const profiles = await this.#options.profiles();
+				return hello(store.dataset ?? null, profiles);
 			})
 			.catch((e: unknown) => this.#fail(e instanceof Error ? e : new Error(String(e))));
 	}

@@ -6,6 +6,7 @@
  */
 export { default as AppSection } from './AppSection.svelte';
 export { default as DataSection } from './DataSection.svelte';
+export { default as NoProfile } from './NoProfile.svelte';
 export { default as DaysSection } from './DaysSection.svelte';
 export { default as SettingsDialog } from './SettingsDialog.svelte';
 export { default as SettingsSection } from './SettingsSection.svelte';

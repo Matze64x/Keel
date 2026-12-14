@@ -120,6 +120,8 @@ describe('Keel syncing a closed app’s data in its place', () => {
 		const seed = new StandIns(b, async () => demoModule);
 		const standIn = await seed.start(app());
 		expect(standIn).not.toBeNull();
+		// (a new install has no profile: the app's user made one)
+		await standIn!.workspace.createProfile('Mine');
 		await standIn!.workspace.edit('Note', () => ({ title: '', notes: [note('pc', 'from the PC')] }));
 		await seed.stop(APP);
 
@@ -155,6 +157,9 @@ describe('Keel syncing a closed app’s data in its place', () => {
 		let shown = 0;
 		standIns.ondataset = () => shown++;
 		const standIn = await standIns.start(app());
+		await standIn!.workspace.createProfile('Mine');
+		await settle();
+		shown = 0;
 		// (a rename, as a sync with a newer name does: `onDatasetChange`)
 		await standIn!.workspace.renameDataset('Home');
 		await settle();

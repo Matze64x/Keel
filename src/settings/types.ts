@@ -12,6 +12,8 @@ export interface DataWorkspace {
 	readonly profiles: readonly { readonly pid: string; readonly dataset: { readonly name: string } | null; readonly current: boolean }[];
 	/** Counts changes of the profiles (reactive) */
 	readonly profilesRevision: number;
+	/** There's a profile to keep data in (false: a new install, or every profile was deleted) */
+	readonly hasProfile: boolean;
 	/** Showing the chosen profile failed (its data can't be read) */
 	readonly showFailed: boolean;
 	switchProfile(pid: string): Promise<void>;

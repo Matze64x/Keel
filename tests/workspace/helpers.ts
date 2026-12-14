@@ -5,7 +5,7 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { DesktopFiles } from 'keel/desktop';
-import { Workspace, type WorkspaceOptions, type WorkspaceStorage } from 'keel/workspace';
+import { IndexedDbBackend, Workspace, type WorkspaceOptions, type WorkspaceStorage } from 'keel/workspace';
 import { afterEach, beforeEach } from 'vitest';
 import { hashText, serializeNotes, type ImportPlan, type Note, type NotesData } from '../../demo/src/notes';
 import { format, recordsStorage } from '../../demo/src/workspace.svelte';
@@ -47,7 +47,31 @@ afterEach(() => {
 	for (const stop of stops.splice(0)) stop();
 });
 
-export function workspace(app: App, options: Partial<WorkspaceOptions<NotesData, ImportPlan, number>> = {}): NotesWorkspace {
+/**
+ * A workspace as an app makes it. Since a new install has no profile (it asks for one), each starts
+ * with the first profile listed, as an install from before that has (unnamed, no data set yet);
+ * `noProfile`: as a new install, without.
+ */
+export function workspace(app: App, options: Partial<WorkspaceOptions<NotesData, ImportPlan, number>> & { noProfile?: boolean } = {}): NotesWorkspace {
+	const { noProfile = false, ...rest } = options;
+	const w = make(app, rest);
+	if (noProfile) return w;
+	const load = w.load.bind(w);
+	let seeded = false;
+	w.load = async () => {
+		if (!seeded) {
+			seeded = true;
+			const storage = (rest.storage ?? APPS[app].storage) as WorkspaceStorage<NotesData>;
+			const key = `${storage.layout === 'single' ? storage.key : storage.headKey}@profiles`;
+			const backend = (rest.backend ?? (() => new IndexedDbBackend()))({ keys: [key], prefixes: [] });
+			if (!(await backend.read([key])).values.has(key)) await backend.commit({ key, revision: 0 }, [{ put: key, value: { v: 1, current: '', profiles: [{ pid: '' }], deleted: [], revision: 1 } }]);
+		}
+		return load();
+	};
+	return w;
+}
+
+function make(app: App, options: Partial<WorkspaceOptions<NotesData, ImportPlan, number>>): NotesWorkspace {
 	let backupPath: string | null = null;
 	return new Workspace<NotesData, ImportPlan, number>({
 		format,

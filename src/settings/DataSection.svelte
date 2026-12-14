@@ -1,6 +1,7 @@
 <!--
 	Settings → Data, the same in every app: the profiles (several data sets, one shown: switch,
-	rename the shown one, make one, delete one everywhere, merge one into another), Import, Export,
+	rename the shown one, make one, delete one everywhere, merge one into another; with none, only
+	making one), Import, Export,
 	Clear data… only for data that can't be read (asked first), and in the desktop app the backup
 	file and where the app keeps its data. Undoing an import is UndoImportNotice's banner, not a
 	button here.
@@ -110,11 +111,13 @@
 </script>
 
 <SettingsSection title="Data">
-	<form class="dataset" onsubmit={renameDataset}>
-		<label for="dataset-name">Profile</label>
-		<input id="dataset-name" type="text" autocomplete="off" maxlength="64" placeholder="Not named yet" disabled={busy} bind:value={datasetName} />
-		<button type="submit" disabled={busy || datasetName.trim() === '' || datasetName.trim() === (workspace.dataset?.name ?? '')}>Rename</button>
-	</form>
+	{#if workspace.hasProfile}
+		<form class="dataset" onsubmit={renameDataset}>
+			<label for="dataset-name">Profile</label>
+			<input id="dataset-name" type="text" autocomplete="off" maxlength="64" placeholder="Not named yet" disabled={busy} bind:value={datasetName} />
+			<button type="submit" disabled={busy || datasetName.trim() === '' || datasetName.trim() === (workspace.dataset?.name ?? '')}>Rename</button>
+		</form>
+	{/if}
 	{#if datasetFailure}<p class="error" role="alert">{datasetFailure}</p>{/if}
 	{#if profiles.length > 1}
 		<ul class="profiles" aria-label="Profiles">
@@ -145,8 +148,8 @@
 	{/if}
 	{#if profileFailure}<p class="error" role="alert">{profileFailure}</p>{/if}
 	<div class="button-row">
-		<button type="button" disabled={busy || workspace.showFailed} title={shortcuts ? displayKeys('Mod+o') : undefined} onclick={onimport}>Import</button>
-		<button type="button" disabled={busy || workspace.showFailed} title={shortcuts ? displayKeys('Mod+s') : undefined} onclick={onexport}>Export</button>
+		<button type="button" disabled={busy || workspace.showFailed || !workspace.hasProfile} title={shortcuts ? displayKeys('Mod+o') : undefined} onclick={onimport}>Import</button>
+		<button type="button" disabled={busy || workspace.showFailed || !workspace.hasProfile} title={shortcuts ? displayKeys('Mod+s') : undefined} onclick={onexport}>Export</button>
 		{#if !creating}<button type="button" disabled={busy && !loadFailed} onclick={() => (creating = true)}>New profile…</button>{/if}
 		{#if profiles.length === 1}<button type="button" class="danger" disabled={busy} onclick={() => (confirmingDelete = { pid: profiles[0]!.pid, name: profiles[0]!.dataset?.name ?? null })}>Delete…</button>{/if}
 		<!-- (only data that can't be read: anything else is a profile, deleted everywhere) -->
@@ -202,7 +205,7 @@
 	{@const target = confirmingDelete}
 	<Modal title={target.name === null ? 'Delete this profile?' : `Delete “${target.name}”?`} compact onclose={() => (confirmingDelete = null)}>
 		<p class="ask">
-			Deletes it on this device and on every device it syncs with{profiles.length === 1 ? ', and starts an empty one' : ''}{workspace.isDesktop && workspace.backupPath ? '. Its backup file stays' : ''}. Export first to keep a copy.
+			Deletes it on this device and on every device it syncs with{workspace.isDesktop && workspace.backupPath ? '. Its backup file stays' : ''}. Export first to keep a copy.
 		</p>
 		<div class="buttons">
 			<button type="button" onclick={() => (confirmingDelete = null)}>Cancel</button>

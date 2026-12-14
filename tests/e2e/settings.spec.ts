@@ -3,6 +3,7 @@
  * menu of its sections in their order (the app's own among them), each a pane; Days, and Data.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { makeProfile } from 'keel/test/playwright';
 
 const notes = (page: Page) => page.getByRole('list', { name: 'Notes' }).getByRole('listitem');
 
@@ -16,6 +17,8 @@ async function openSettings(page: Page, section?: string) {
 test.beforeEach(async ({ page }) => {
 	await page.goto('/?sync');
 	await expect(page.getByRole('switch', { name: 'Sync' })).toBeEnabled();
+	// (a new install asks for a profile first)
+	await makeProfile(page);
 });
 
 test('a menu of the sections in their order: Appearance, the app’s sections, Sync, Data, App; each opens as a pane with a way back; Done closes', async ({ page }) => {
@@ -57,7 +60,7 @@ test('Days: the change is the app’s; a failure shows in the section', async ({
 	await expect(again.getByLabel('New day starts at')).toHaveValue('30');
 });
 
-test('Data: the shortcuts on Import and Export; deleting the only profile asks first, then clears it (also while syncing)', async ({ page }) => {
+test('Data: the shortcuts on Import and Export; deleting the only profile asks first, then there is none (also while syncing): the app asks for one', async ({ page }) => {
 	await page.getByLabel('New note').fill('Keep me');
 	await page.getByRole('button', { name: 'Add', exact: true }).click();
 	await expect(notes(page)).toHaveCount(1);
@@ -68,8 +71,8 @@ test('Data: the shortcuts on Import and Export; deleting the only profile asks f
 	// (Clear data is only for data that can't be read: a profile is deleted, everywhere)
 	await expect(data.getByRole('button', { name: 'Clear data…' })).toHaveCount(0);
 	await data.getByRole('button', { name: 'Delete…' }).click();
-	const ask = page.getByRole('dialog', { name: 'Delete this profile?' });
-	await expect(ask).toContainText('Deletes it on this device and on every device it syncs with, and starts an empty one. Export first to keep a copy.');
+	const ask = page.getByRole('dialog', { name: 'Delete “Mine”?' });
+	await expect(ask).toContainText('Deletes it on this device and on every device it syncs with. Export first to keep a copy.');
 	await ask.getByRole('button', { name: 'Cancel' }).click();
 	await expect(ask).toBeHidden();
 	await expect(notes(page)).toHaveCount(1);
@@ -80,7 +83,13 @@ test('Data: the shortcuts on Import and Export; deleting the only profile asks f
 	data = (await openSettings(page, 'Data')).getByRole('region', { name: 'Data' });
 	await data.getByRole('button', { name: 'Delete…' }).click();
 	await ask.getByRole('button', { name: 'Delete', exact: true }).click();
+	await page.getByRole('button', { name: 'Done' }).click();
+	await expect(page.getByRole('region', { name: 'New profile' })).toBeVisible();
+	await expect(page.getByLabel('New note')).toHaveCount(0);
+	// (a new one: the app is back, empty)
+	await makeProfile(page, 'Again');
 	await expect(notes(page)).toHaveCount(0);
+	await expect(page.getByLabel('New note')).toBeVisible();
 });
 
 test('Data: profiles are made, shown, merged into another and deleted', async ({ page }) => {
@@ -104,7 +113,7 @@ test('Data: profiles are made, shown, merged into another and deleted', async ({
 
 	// the first one again: its own data
 	data = (await openSettings(page, 'Data')).getByRole('region', { name: 'Data' });
-	await data.getByRole('list', { name: 'Profiles' }).getByRole('button', { name: 'Show Not named yet' }).click();
+	await data.getByRole('list', { name: 'Profiles' }).getByRole('button', { name: 'Show Mine' }).click();
 	await page.getByRole('button', { name: 'Done' }).click();
 	await expect(notes(page).filter({ hasText: 'Mine' })).toBeVisible();
 	await expect(notes(page)).toHaveCount(1);
@@ -112,7 +121,7 @@ test('Data: profiles are made, shown, merged into another and deleted', async ({
 	// "Ours" merged into the shown one: its notes join, and it's gone
 	data = (await openSettings(page, 'Data')).getByRole('region', { name: 'Data' });
 	await data.getByRole('list', { name: 'Profiles' }).getByRole('button', { name: 'Merge Ours into…' }).click();
-	await page.getByRole('dialog', { name: 'Merge “Ours” into…' }).getByRole('button', { name: 'Not named yet' }).click();
+	await page.getByRole('dialog', { name: 'Merge “Ours” into…' }).getByRole('button', { name: 'Mine', exact: true }).click();
 	await expect(data.getByRole('list', { name: 'Profiles' })).toHaveCount(0);
 	await page.getByRole('button', { name: 'Done' }).click();
 	await expect(notes(page)).toHaveCount(2);

@@ -4,6 +4,7 @@
  * are connected through the test runner instead of the network, via `window.__keelSync`.
  */
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { makeProfile } from 'keel/test/playwright';
 
 interface Device {
 	page: Page;
@@ -18,11 +19,15 @@ async function openDevice(context: BrowserContext, id: string, kind: 'pc' | 'pho
 	const page = await context.newPage();
 	await page.goto('/?sync');
 	await expect(page.getByRole('switch', { name: 'Sync' })).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Add', exact: true })).toBeVisible();
+	// (a new install asks for a profile; `add` makes one, a device that only receives gets the other's)
+	await expect(page.getByRole('button', { name: 'Add', exact: true }).or(page.getByRole('region', { name: 'New profile' }))).toBeVisible();
 	return { page, id, kind };
 }
 
 async function add(page: Page, text: string) {
+	// (a new install has no profile: the first note needs one, made as the user would)
+	await expect(page.getByLabel('New note').or(page.getByRole('region', { name: 'New profile' }))).toBeVisible();
+	if (await page.getByRole('region', { name: 'New profile' }).isVisible()) await makeProfile(page);
 	await page.getByLabel('New note').fill(text);
 	await page.getByRole('button', { name: 'Add', exact: true }).click();
 	await expect(note(page, text)).toBeVisible();

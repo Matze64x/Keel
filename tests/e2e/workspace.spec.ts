@@ -3,6 +3,7 @@
  * and export, clearing, data that can't be read, another tab.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { makeProfile } from 'keel/test/playwright';
 import { readFileSync } from 'node:fs';
 
 const FILE = `{
@@ -55,6 +56,9 @@ for (const layout of ['single', 'records'] as const) {
 		const open = async (page: Page) => {
 			await page.goto(`/?workspace=${layout}`);
 			await expect(page.getByRole('heading', { name: `Notes (${layout})` })).toBeVisible();
+			// (a new install asks for a profile first; stored data from before profiles is one)
+			await expect(page.getByLabel('New note').or(page.getByRole('region', { name: 'New profile' }))).toBeVisible();
+			if (await page.getByRole('region', { name: 'New profile' }).isVisible()) await makeProfile(page);
 			await expect(page.getByLabel('New note')).toBeVisible();
 		};
 		/** The working copy as stored, written by another (older or newer) version of the app */
@@ -145,7 +149,8 @@ for (const layout of ['single', 'records'] as const) {
 			await expect(page.getByLabel('Title')).toHaveValue('My notes');
 			await expect(page.getByRole('button', { name: 'Undo import' })).toBeHidden();
 			const keys = await storedKeys(page);
-			expect(keys.filter((k) => k.startsWith('keel-demo-'))).toEqual([layout === 'single' ? 'keel-demo-workspace-v1' : 'keel-demo-head-v1']);
+			// (and the profiles' index next to it)
+			expect(keys.filter((k) => k.startsWith('keel-demo-') && !k.endsWith('@profiles'))).toEqual([layout === 'single' ? 'keel-demo-workspace-v1' : 'keel-demo-head-v1']);
 			expect(keys).toEqual(expect.arrayContaining(['other-app-base-v1:peer', 'other-app-workspace-v1']));
 		});
 
@@ -169,7 +174,7 @@ for (const layout of ['single', 'records'] as const) {
 			await expect(page.getByLabel('New note')).toBeVisible();
 			await expect(page.getByRole('alert')).toHaveCount(0);
 			await expect(notes(page)).toHaveCount(0);
-			expect((await storedKeys(page)).filter((k) => k.startsWith('keel-demo-'))).toEqual([layout === 'single' ? 'keel-demo-workspace-v1' : 'keel-demo-head-v1']);
+			expect((await storedKeys(page)).filter((k) => k.startsWith('keel-demo-') && !k.endsWith('@profiles'))).toEqual([layout === 'single' ? 'keel-demo-workspace-v1' : 'keel-demo-head-v1']);
 			await add(page, 'Works again');
 		});
 
@@ -218,6 +223,7 @@ test('on touch screens, export hands the file to the share sheet', async ({ page
 		});
 	});
 	await page.goto('/?workspace=single');
+	await makeProfile(page);
 	await (await importFile(page, FILE, 'mine.json')).getByRole('button', { name: 'Apply import' }).click();
 	await page.getByRole('button', { name: 'Export' }).click();
 	await expect(page.getByRole('status').filter({ hasNotText: 'Imported' })).toHaveText('Exported.');

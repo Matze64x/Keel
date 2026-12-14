@@ -7,6 +7,7 @@
  * plugin:dialog|open/save/message, plugin:path|resolve_directory/join, plugin:window|destroy).
  */
 import { expect, test, type Page } from '@playwright/test';
+import { makeProfile } from 'keel/test/playwright';
 
 const FILE = '/home/user/Sync/notes.json';
 const CONTENT = `{
@@ -205,6 +206,8 @@ for (const layout of ['single', 'records'] as const) {
 		test.beforeEach(async ({ page }) => {
 			await installFakeTauri(page);
 			await page.goto(`/?workspace=${layout}`);
+			// (a new install asks for a profile first)
+			await makeProfile(page);
 			await expect(page.getByLabel('New note')).toBeVisible();
 		});
 
@@ -343,6 +346,7 @@ for (const layout of ['single', 'records'] as const) {
 test('Settings → Data: the backup file is chosen, changed and turned off there; clearing asks first and names it', async ({ page }) => {
 	await installFakeTauri(page);
 	await page.goto('/?workspace=single');
+	await makeProfile(page);
 	await expect(page.getByLabel('New note')).toBeVisible();
 	await importFile(page);
 	await page.getByRole('button', { name: 'Settings' }).click();
@@ -369,8 +373,8 @@ test('Settings → Data: the backup file is chosen, changed and turned off there
 	await expect.poll(async () => (await fakeState(page)).defaultPaths.at(-1)).toBe(BACKUP);
 
 	await data.getByRole('button', { name: 'Delete…' }).click();
-	const ask = page.getByRole('dialog', { name: 'Delete this profile?' });
-	await expect(ask).toHaveText(/Deletes it on this device and on every device it syncs with, and starts an empty one\. Its backup file stays\./);
+	const ask = page.getByRole('dialog', { name: 'Delete “Mine”?' });
+	await expect(ask).toHaveText(/Deletes it on this device and on every device it syncs with\. Its backup file stays\./);
 	await ask.getByRole('button', { name: 'Cancel' }).click();
 	await expect(notes(page)).toHaveCount(3);
 
@@ -388,6 +392,7 @@ test.describe('dialogs', () => {
 	test.beforeEach(async ({ page }) => {
 		await installFakeTauri(page);
 		await page.goto('/?workspace=single');
+		await makeProfile(page);
 		await expect(page.getByLabel('New note')).toBeVisible();
 	});
 

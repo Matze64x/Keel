@@ -57,7 +57,8 @@ describe.each(['Discipline', 'Cogito'] satisfies App[])('%s: two writers on one 
 		keel.onChange((peer) => seen.push(peer));
 
 		await window.edit('Add', (d, now) => addNote(d, 'in the window', now));
-		await until(() => keel.data.notes.length === 1);
+		// (the change is told right after it's shown)
+		await until(() => keel.data.notes.length === 1 && seen.length === 1);
 		expect(seen).toEqual([null]);
 
 		// (a sync result in Keel and an edit in the window, at once)
