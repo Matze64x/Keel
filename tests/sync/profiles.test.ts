@@ -153,12 +153,17 @@ describe('profiles over the sync', () => {
 	it('the window deletes the profile it shows while Keel’s stand-in syncs it: no sync error on either side', async () => {
 		// (the window and the stand-in on the same files, each told of the other's commits, with an IPC's delays: the
 		// deleted profile's session used to fail a round under way, "The data isn’t loaded.", shown until the next round)
-		for (let run = 0; run < 8; run++) {
+		for (let run = 0; run < 12; run++) {
 			const files = memoryBackend();
 			const listeners = { keel: new Set<() => void>(), window: new Set<() => void>() };
 			const delay = () => new Promise((r) => setTimeout(r, Math.random() * 6));
 			const side = (me: 'keel' | 'window'): StorageBackend => ({
-				read: async (keys, prefixes) => (await delay(), files.read(keys, prefixes)),
+				// (every other run, Keel reads the profile index late: it then sees the deleted profile's data gone before the index says so)
+				read: async (keys, prefixes) => {
+					await delay();
+					if (run % 4 >= 2 && me === 'keel' && keys.some((k) => k.endsWith('@profiles'))) await new Promise((r) => setTimeout(r, 25));
+					return files.read(keys, prefixes);
+				},
 				commit: async (check, ops) => {
 					await delay();
 					await files.commit(check, ops);
@@ -179,16 +184,60 @@ describe('profiles over the sync', () => {
 			if (run % 2 === 1) await window.switchProfile(window.profiles.find((p) => !p.current)!.pid);
 			const seen = new Set<string>();
 			const watch = setInterval(() => [desk, phone].forEach((d) => Object.values(d.manager.problems).forEach((p) => p && seen.add(p))), 1);
+			const keptPid = window.profiles.find((p) => !p.current)!.pid;
+			// (as Keel has it: the index doesn't keep the first profile's data set while another one is shown)
+			const kept = (await keel.profileState(keptPid)).dataset!.id;
 			await window.deleteProfile(window.profiles.find((p) => p.current)!.pid);
 			await vi.waitFor(() => expect(phone.workspace.profiles).toHaveLength(1));
 			await new Promise((r) => setTimeout(r, 100));
 			clearInterval(watch);
 			expect([...seen]).toEqual([]);
+			// (the other profile is kept everywhere, and nothing brought the deleted one back)
+			for (const w of [window, keel, phone.workspace]) expect(w.profiles.map((p) => p.dataset?.id)).toEqual([kept]);
 			await window.edit('Add', (d, now) => addNote(d, 'after', now));
 			await vi.waitFor(() => expect(texts(phone.workspace.current())).toContain('after'));
 			close();
 		}
 	}, 30_000);
+
+	it('an index read that finishes after a newer one (IPC) doesn’t bring a profile deleted meanwhile back', async () => {
+		const files = memoryBackend();
+		const listeners = { keel: new Set<() => void>(), window: new Set<() => void>() };
+		let holding = false;
+		const held: (() => void)[] = [];
+		const side = (me: 'keel' | 'window'): StorageBackend => ({
+			read: async (keys, prefixes) => {
+				const read = await files.read(keys, prefixes);
+				if (me === 'keel' && holding && keys.some((k) => k.endsWith('@profiles'))) await new Promise<void>((r) => held.push(r));
+				return read;
+			},
+			commit: async (check, ops) => {
+				await files.commit(check, ops);
+				setTimeout(() => listeners[me === 'keel' ? 'window' : 'keel'].forEach((l) => l()), 1);
+			},
+			watch: (l) => (listeners[me].add(l), () => void listeners[me].delete(l)),
+		});
+		const keel = await started(workspace('Discipline', { backend: () => side('keel'), channel: `profiles-test-${channels++}`, hash: hashText }));
+		await keel.edit('Add', (d, now) => addNote(d, 'mine', now));
+		await keel.renameDataset('First');
+		await keel.switchProfile(await keel.createProfile('Other'));
+		const window = await started(workspace('Discipline', { backend: () => side('window'), channel: `profiles-test-${channels++}`, hash: hashText }));
+		expect((await keel.profileStore('')).dataset?.name).toBe('First');
+		// Keel reads the index (it lists the first profile), the window deletes it, Keel reads again: the first read finishes last
+		holding = true;
+		listeners.keel.forEach((l) => l());
+		await new Promise((r) => setTimeout(r, 5));
+		await window.deleteProfile('');
+		await new Promise((r) => setTimeout(r, 20));
+		holding = false;
+		for (const release of held.slice(1)) release();
+		await new Promise((r) => setTimeout(r, 10));
+		held[0]?.();
+		await new Promise((r) => setTimeout(r, 20));
+		expect(keel.profiles.map((p) => p.dataset?.name)).toEqual(['Other']);
+		await expect(keel.profileStore('')).rejects.toThrow('doesn’t exist');
+		expect(files.keys().filter((k) => k.startsWith('discipline') && !k.includes('@'))).toEqual([]);
+	});
 
 	it('another device’s unrelated data becomes a profile of its own; nothing is merged', async () => {
 		const desk = await device('00000000000000aa', 'Desk');

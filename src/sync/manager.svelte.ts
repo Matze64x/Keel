@@ -15,7 +15,7 @@ interface ProfilesWorkspace<D> {
 	readonly deletedProfiles: readonly { readonly id: string; readonly at: number }[];
 	onProfilesChange(listener: () => void): () => void;
 	profileOf(datasetId: string): string | null;
-	ensureProfile(dataset: Dataset, from?: { readonly peer: string; readonly empty: boolean }): Promise<string | null>;
+	ensureProfile(dataset: Dataset, from?: { readonly peer: string; readonly empty: boolean; readonly theirs?: ReadonlySet<string> }): Promise<string | null>;
 	profileDeleted(datasetId: string, at: number): Promise<void>;
 	profileStore(pid: string): Promise<SyncStore<D> & { onChange(listener: (peer: string | null) => void): () => void }>;
 	profileState(pid: string, peer?: string): Promise<{ dataset: Dataset | null; empty: boolean; based?: boolean }>;
@@ -241,10 +241,10 @@ export class SyncManager<D extends object, S> {
 					hooks.synced?.();
 					if (format.total(report.changes) > 0) notify(report);
 				},
-				...(profile && profiled ? { gone: () => profileGone(profile.id) } : {}),
+				...(profile && profiled ? { gone: () => profileGone(profile.id) || profile.store.gone === true } : {}),
 				onFailed: (error) => {
 					// (a round still under way in a profile deleted here: its session just ends, the other side hears of the deletion)
-					if (profile && profileGone(profile.id)) {
+					if (profile && (profileGone(profile.id) || profile.store.gone === true)) {
 						log.info('sync', `A deleted profile stopped syncing with ${attached.state.peer?.name ?? connection.peerId}`);
 						return closeProfile(profile.id);
 					}
@@ -317,6 +317,8 @@ export class SyncManager<D extends object, S> {
 						theirIds.delete(d.id);
 						await profiled!.profileDeleted(d.id, d.at);
 					}
+					/** Their data sets, listed or deleted */
+					const theirSets = new Set([...theirs.list.slice(0, 100).flatMap((e) => (typeof e?.dataset?.id === 'string' ? [e.dataset.id] : [])), ...theirs.deleted.slice(0, 500).flatMap((d) => (typeof d?.id === 'string' ? [d.id] : []))]);
 					for (const entry of theirs.list.slice(0, 100)) {
 						const dataset = entry?.dataset;
 						if (!dataset || typeof dataset.id !== 'string' || typeof dataset.name !== 'string' || typeof dataset.renamedAt !== 'number') continue;
@@ -324,7 +326,7 @@ export class SyncManager<D extends object, S> {
 						let pid = profiled!.profileOf(dataset.id);
 						const based = (entry as { based?: unknown }).based === true;
 						// (one that synced with this device before data sets existed: this side's profile from then takes it)
-						if (pid === null) pid = await profiled!.ensureProfile(dataset, based ? { peer: connection.peerId, empty: entry.empty === true } : undefined);
+						if (pid === null) pid = await profiled!.ensureProfile(dataset, based ? { peer: connection.peerId, empty: entry.empty === true, theirs: theirSets } : undefined);
 						if (pid !== null) await profileSession(dataset.id, pid);
 					}
 					// a profile here that synced with that device before data sets existed and still has no

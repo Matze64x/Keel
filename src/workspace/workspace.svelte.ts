@@ -218,15 +218,26 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	async load(): Promise<void> {
 		let stored;
 		try {
-			if (!this.#inner) {
-				await this.#loadIndex(!this.#everLoaded);
-				// (the shown one was deleted elsewhere, e.g. by Keel's sync: the index's current one is shown)
-				const listed = this.#index?.profiles ?? [];
-				if (this.#index && !listed.some((p) => p.pid === this.#pid) && (listed.length > 0 || this.#pid !== '')) {
-					this.#show(listed.some((p) => p.pid === this.#index!.current) ? this.#index.current : (listed[0]?.pid ?? ''));
+			for (let tries = 1; ; tries++) {
+				if (!this.#inner) {
+					await this.#loadIndex(!this.#everLoaded);
+					// (the shown one was deleted elsewhere, e.g. by Keel's sync: the index's current one is shown)
+					const listed = this.#index?.profiles ?? [];
+					if (this.#index && !listed.some((p) => p.pid === this.#pid) && (listed.length > 0 || this.#pid !== '')) {
+						this.#show(listed.some((p) => p.pid === this.#index!.current) ? this.#index.current : (listed[0]?.pid ?? ''));
+					}
 				}
+				stored = await this.#storage.load();
+				// (the shown one's data was there and is gone: deleted elsewhere, and the index read just before
+				// didn't say so yet: read again, so its data isn't saved anew in a deleted profile's keys)
+				if (this.#inner || stored || this.#loadedPid !== this.#pid || this.#savedRevision === 0 || tries >= 2) break;
 			}
-			stored = await this.#storage.load();
+			// (a profile's own workspace whose data was there and is gone: its profile was deleted, e.g. by the app's
+			// window while Keel syncs, before this side read the index: it saves nothing more, so a sync can't bring it back)
+			if (this.#inner && !stored && this.#savedRevision > 0) {
+				this.#deleted = true;
+				throw new Error('That profile was deleted.');
+			}
 		} catch (e) {
 			// (the desktop app's file store can't be read: Clear starts a new one)
 			if (e instanceof UnreadableDataError) this.unreadable = !e.newer;
@@ -314,7 +325,7 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	#watchStorage(): void {
 		this.#stopStorageWatch?.();
 		this.#stopIndexWatch?.();
-		this.#stopStorageWatch = this.#storage.watch(() => void this.#serial(() => this.#reload()).catch((e: unknown) => log.warn('workspace', `Can’t reload: ${errorMessage(e)}`)));
+		this.#stopStorageWatch = this.#storage.watch(() => void this.#serial(() => this.#reload()).catch((e: unknown) => this.#deleted || log.warn('workspace', `Can’t reload: ${errorMessage(e)}`)));
 		// (the first profile's storage hears the index's saves; shown, its reload reads the index anyway)
 		this.#stopIndexWatch =
 			this.#inner || this.#storage === this.#firstStorage()
@@ -794,11 +805,14 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 
 	/** Reads the index; at the first loading, its current profile is shown (later only `switchProfile` shows another) */
 	async #loadIndex(show: boolean): Promise<void> {
-		const stored = readIndex(await this.#firstStorage().readValue(indexKey(this.#options.storage)));
+		let stored = readIndex(await this.#firstStorage().readValue(indexKey(this.#options.storage)));
+		// (reads may finish out of order, e.g. over the desktop app's IPC: an older one than what's known is ignored,
+		// so a deleted profile isn't listed again; an index that's gone, e.g. a damaged store started anew, is taken)
+		if (stored && this.#index && (stored.revision ?? 0) < (this.#index.revision ?? 0)) stored = this.#index;
 		this.#index = stored;
 		// (deleted elsewhere, e.g. by the app's window while Keel syncs: their workspaces save nothing more)
 		// (the first one made again elsewhere: usable here again)
-		if (stored?.profiles.some((p) => p.pid === '')) this.#deleting.delete('');
+		if (stored?.profiles.some((p) => p.pid === '')) this.#firstMadeAgain();
 		for (const [pid, other] of this.#others) {
 			// (with none listed, the first one's keys may still be a profile, e.g. an older version wrote there)
 			if (stored?.profiles.some((p) => p.pid === pid) ?? pid === '') continue;
@@ -845,6 +859,11 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	#parentShows: (() => boolean) | null = null;
 	/** An inner profile's workspace whose profile was deleted: it saves nothing more */
 	#deleted = false;
+
+	/** `SyncStore`: a profile's own workspace whose profile was deleted */
+	get gone(): boolean {
+		return this.#deleted;
+	}
 	/** Another profile is being shown, or showing it failed (its data couldn't be read): nothing is saved */
 	#notShown = $state(false);
 	/** Another profile is being loaded (not failed: Settings doesn't say it can't be read meanwhile) */
@@ -864,6 +883,16 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 
 	/** Profiles being deleted (or deleted): no workspace is made for them any more */
 	readonly #deleting = new Set<ProfileId>();
+
+	/** The first profile is (being) made again (its pid is always ''): usable again, and a workspace kept from the deleted one goes */
+	#firstMadeAgain(): void {
+		this.#deleting.delete('');
+		const stale = this.#loadedOthers.get('');
+		if (!stale || !stale.#deleted) return;
+		this.#others.delete('');
+		this.#loadedOthers.delete('');
+		stale.#dispose();
+	}
 
 	/** The other profiles' workspaces loaded so far (`#others`' settled values) */
 	readonly #loadedOthers = new Map<ProfileId, Workspace<D, Plan, N>>();
@@ -1007,7 +1036,7 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 			// (read anew: another tab, Keel or an older version may have written meanwhile)
 			await this.#showLoaded('');
 			if (!this.#none) return false;
-			this.#deleting.delete('');
+			this.#firstMadeAgain();
 			// what the first profile's keys still hold isn't a profile (see `#counts`): replaced by an
 			// empty one, its bases forgotten, at the revision just read (a write since fails the save,
 			// and the task runs again on what's there then); listed only once saved
@@ -1068,9 +1097,10 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	 * synced before data sets existed) becomes it, data and all. One that got a data set of its own
 	 * for that (both never named): one id is kept, as sync agrees on one (the one with data if the
 	 * other has none, else the smaller), so all devices end up with it; null while the other device
-	 * takes this side's (it tells it next).
+	 * takes this side's (it tells it next). `theirs`: the data sets the other device has or deleted (a
+	 * profile here with one of them synced with it under that one: never taken).
 	 */
-	ensureProfile(dataset: Dataset, from?: { readonly peer: string; readonly empty: boolean }): Promise<ProfileId | null> {
+	ensureProfile(dataset: Dataset, from?: { readonly peer: string; readonly empty: boolean; readonly theirs?: ReadonlySet<string> }): Promise<ProfileId | null> {
 		if (this.#inner) return Promise.reject(new Error('keel/workspace: a profile’s own workspace has no profiles'));
 		return this.#oneAtATime(async () => {
 			if (this.deletedProfiles.some((d) => d.id === dataset.id)) return null;
@@ -1088,6 +1118,8 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 						if (!target.ready || target.unreadable || (await target.#base(peer)) === null) return null;
 						const mine = target.#dataset;
 						if (mine && !(mine.renamedAt === 0 && dataset.renamedAt === 0)) return null;
+						// (that device has this one's data set, or deleted it: its base is from syncing that one, not from before data sets)
+						if (mine && from.theirs?.has(mine.id)) return null;
 						if (mine) {
 							// (as sync's `agreeOn`: the one with data if the other has none, else the smaller id)
 							const mineEmpty = target.#format.isEmpty(target.#current.working);
@@ -1227,7 +1259,10 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	async profileStore(pid: ProfileId): Promise<Workspace<D, Plan, N>> {
 		if (this.#inner) throw new Error('keel/workspace: a profile’s own workspace has no profiles');
 		if (this.#deleting.has(pid) || !this.profiles.some((p) => p.pid === pid)) throw new Error('That profile doesn’t exist any more.');
-		return this.#other(pid);
+		const w = await this.#other(pid);
+		// (its data was removed: deleted elsewhere, the index doesn't say so here yet)
+		if (w.#deleted) throw new Error('That profile doesn’t exist any more.');
+		return w;
 	}
 
 	/**

@@ -74,4 +74,6 @@ export interface SyncStore<D> {
 	 * or the data isn't loaded.
 	 */
 	adoptDataset?(dataset: Dataset): Promise<boolean>;
+	/** A profile's own store whose profile was deleted (here, or elsewhere and its data removed): it saves nothing more */
+	readonly gone?: boolean;
 }
