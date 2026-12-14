@@ -8,7 +8,7 @@ import { get, set, update } from '../kv';
 import { log } from '../log';
 import { errorMessage } from '../ui/errors';
 import { SyncManager } from './manager.svelte';
-import { dialOrder, learn, nowSeconds, order, put, splitAddress, type KnownAddress } from './addresses';
+import { applyReach, dialOrder, learn, nowSeconds, order, put, readReach, splitAddress, type KnownAddress } from './addresses';
 import { checkNames, type SyncNames, type SyncOptions } from './options';
 import { isPcAddress, type PairingCode, type PcAddress } from './pairing-code';
 import { askMessage, authMessage, connectToPc, LinkError, pairMessage, RefusedError, type PcLink } from './phone-link';
@@ -36,6 +36,8 @@ export interface Pairing extends PcAddress {
 	readonly addresses?: readonly KnownAddress[];
 	/** An address the PC has that wasn't kept, as all its addresses are pinned (the user removes one) */
 	readonly waitingAddress?: string;
+	/** The `at` of the PC's `reach` (how it wants to be reached, set in Keel) applied last (since 2026-12-15) */
+	readonly reachAt?: number;
 }
 
 /** The addresses kept for a PC (one stored before 2026-12-13 has only `ip` and `port`) */
@@ -47,10 +49,10 @@ export function addressesOf(pairing: Pick<Pairing, 'ip' | 'port' | 'addresses'>)
 const MAX_TOLD_ADDRESSES = 16;
 
 /**
- * The changes to a pairing after connecting: the address used (`used`), and the addresses the PC
- * told (`told`, from its reply)
+ * The changes to a pairing after connecting: the address used (`used`), the addresses the PC told
+ * (`told`, from its reply), and how it wants to be reached (`told reach`, applied once per change)
  */
-function learned(pairing: Pairing, used: string | null, told: unknown): Pairing {
+function learned(pairing: Pairing, used: string | null, told: unknown, toldReach: unknown = null): Pairing {
 	const now = nowSeconds();
 	let list = addressesOf(pairing);
 	let waiting = pairing.waitingAddress;
@@ -63,8 +65,11 @@ function learned(pairing: Pairing, used: string | null, told: unknown): Pairing 
 	for (const address of (Array.isArray(told) ? told : []).slice(0, MAX_TOLD_ADDRESSES)) if (typeof address === 'string') add(address, false);
 	const split = used ? splitAddress(used) : null;
 	if (used && split) add(used, true);
+	const reach = readReach(toldReach);
+	const applied = reach && (pairing.reachAt === undefined || reach.at > pairing.reachAt);
+	if (applied) list = applyReach(list, reach, split?.port ?? pairing.port, now, split ? used : null);
 	const { waitingAddress: _, ...rest } = pairing;
-	return { ...rest, addresses: list, ...(split ? { ip: split.ip, port: split.port } : {}), ...(waiting ? { waitingAddress: waiting } : {}) };
+	return { ...rest, addresses: list, ...(split ? { ip: split.ip, port: split.port } : {}), ...(waiting ? { waitingAddress: waiting } : {}), ...(applied ? { reachAt: reach.at } : {}) };
 }
 
 /** After the PC's user didn't answer, it's asked again only after this long */
@@ -391,7 +396,7 @@ export class PhoneSync<D extends object, S> {
 				const used = link.address ?? (candidates.length === 1 ? candidates[0]!.address : null);
 				// (from the pairing as it is now: the user may have changed its addresses meanwhile)
 				const current = this.pairings.find((p) => p.pcId === pairing.pcId) ?? pairing;
-				await this.#replace({ ...learned(current, used, link.reply.addresses), name: link.reply.name });
+				await this.#replace({ ...learned(current, used, link.reply.addresses, link.reply.reach), name: link.reply.name });
 				this.#attach(link, pairing.pcId, used);
 				return;
 			} catch (e) {
@@ -578,7 +583,7 @@ export class PhoneSync<D extends object, S> {
 			const { secret: _, ...address } = code;
 			const paired: Pairing = { ...address, pcId: id, name, token, pairedAt: Date.now() };
 			const used = link.address ?? `${code.ip}:${code.port}`;
-			const pairing = learned(paired, used, link.reply.addresses);
+			const pairing = learned(paired, used, link.reply.addresses, link.reply.reach);
 			this.pairings = [...this.pairings.filter((p) => p.pcId !== id), pairing];
 			try {
 				await this.#save();

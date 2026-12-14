@@ -20,7 +20,7 @@ export * from './core';
 export { DesktopSync, type AskAnswer, type BlockedDevice, type PcAddressInfo, type DesktopInfo, type FoundPc, type PairedPc, type PairedPhone, type PairingQr, type PcPairing } from './desktop-sync.svelte';
 export { isMerger, SyncManager, type ConnectionState, type ManagerAction, type ManagerState, type SyncConnection } from './manager.svelte';
 export { PhoneSync, addressesOf, type Pairing, type PhoneSyncStatus, type StoredSync, type SyncStartup } from './phone-sync.svelte';
-export { addressKind, dialOrder, learn as learnAddress, MAX_ADDRESSES, order as orderAddresses, priorityOf, put as putAddress, splitAddress, type AddressKind, type KnownAddress } from './addresses';
+export { addressKind, applyReach, dialOrder, learn as learnAddress, MAX_ADDRESSES, order as orderAddresses, priorityOf, put as putAddress, readReach, splitAddress, type AddressKind, type KnownAddress, type Reach } from './addresses';
 
 /** The sync for where the app runs: the desktop app's (Tauri) or a phone's or browser's. */
 export function createSync<D extends object, S>(options: SyncOptions<D, S>): DesktopSync<D, S> | PhoneSync<D, S> {

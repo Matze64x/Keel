@@ -87,4 +87,13 @@ describe('KeelSettings', () => {
 		await settings.setUpdates('ask');
 		expect(stored.updates).toBe('ask');
 	});
+
+	it('a change keeps what Keel wrote while the app ran (e.g. “Let Keel sync”, how devices reach this PC)', async () => {
+		const { settings, state } = setup({ updates: 'auto', backupPath: null }, JSON.stringify({ updates: 'auto', backupPath: null, backupSetAt: 5 }));
+		await settings.load();
+		// Keel writes its own fields meanwhile
+		state.file = JSON.stringify({ ...(JSON.parse(state.file!) as object), keelSyncs: true, reach: { at: 9, addresses: [], removed: [] } });
+		await settings.setUpdates('ask');
+		expect(JSON.parse(state.file)).toEqual({ updates: 'ask', backupPath: null, backupSetAt: 5, keelSyncs: true, reach: { at: 9, addresses: [], removed: [] } });
+	});
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addressesOf, addressKind, answerFor, dialOrder, learnAddress, MAX_ADDRESSES, orderAddresses, putAddress, type KnownAddress } from 'keel/sync';
+import { addressesOf, addressKind, answerFor, applyReach, dialOrder, learnAddress, MAX_ADDRESSES, orderAddresses, priorityOf, putAddress, readReach, type KnownAddress } from 'keel/sync';
 
 describe('a PC’s addresses on the phone (the same rules as the crate’s net.rs)', () => {
 	it('knows home network and Tailscale addresses only', () => {
@@ -84,5 +84,30 @@ describe('spelling', () => {
 		expect(learnAddress([], '192.168.01.2:47680', 1).learned).toBe('ignored');
 		expect(learnAddress([], '192.168.1.2:04768', 1).learned).toBe('ignored');
 		expect(learnAddress([], '192.168.1.2:4768', 1).learned).toBe('added');
+	});
+});
+
+describe('how a PC wants to be reached (set in Keel)', () => {
+	it('lists its addresses first in its order, pinned as it says, the others after; forgets the removed ones', () => {
+		let list: KnownAddress[] = [];
+		for (const [ip, used] of [['192.168.1.10', 5], ['192.168.178.20', 9], ['100.64.0.9', 0]] as const) list = learnAddress(list, `${ip}:47680`, 1, used > 0).list;
+		const reach = readReach({
+			at: 1000,
+			addresses: [{ ip: '100.64.0.9', pinned: true }, { ip: '192.168.1.10' }, { ip: '100.70.1.2', pinned: true }, { ip: '8.8.8.8', pinned: true }],
+			removed: ['192.168.178.20'],
+		})!;
+		const next = applyReach(list, reach, 47680, 50);
+		expect(next.map((a) => [a.address, priorityOf(a), a.pinned === true])).toEqual([
+			['192.168.1.10:47680', 20, false],
+			['100.64.0.9:47680', 10, true],
+			['100.70.1.2:47680', 30, true],
+		]);
+		// one the PC told later, not listed: tried after the listed ones
+		const later = applyReach(learnAddress(next, '192.168.1.11:47680', 70).list, reach, 47680, 80);
+		expect(priorityOf(later.find((a) => a.address === '192.168.1.11:47680')!)).toBe(50);
+		// the address it's connected over is never forgotten, removed or not
+		expect(applyReach(learnAddress([], '192.168.178.20:47680', 1, true).list, reach, 47680, 2, '192.168.178.20:47680').some((a) => a.address === '192.168.178.20:47680')).toBe(true);
+		expect(readReach(null)).toBeNull();
+		expect(readReach({ addresses: [] })).toBeNull();
 	});
 });

@@ -112,6 +112,24 @@ pub fn set_keel_syncs(app: &'static KnownApp, dir: &Path, on: bool) -> Result<()
     }
 }
 
+/// How this PC wants to be reached (`sync::net::Reach`, keel-settings.json's `reach`; None: removed),
+/// written for every app on this PC; also while the app runs (it never writes this field; its
+/// networking reads it in within seconds)
+#[cfg(feature = "sync")]
+pub fn set_reach(dir: &Path, reach: Option<&crate::sync::net::Reach>) -> Result<(), ChangeError> {
+    let value = reach.and_then(|r| serde_json::to_value(r).ok());
+    let change = |s: &mut serde_json::Map<String, serde_json::Value>| {
+        let changed = s.get("reach") != value.as_ref();
+        match &value {
+            Some(v) => s.insert("reach".into(), v.clone()),
+            None => s.remove("reach"),
+        };
+        changed
+    };
+    // (Keel's own field: written whether the app runs or not, without waiting for its lock)
+    apply_settings(dir, change)
+}
+
 fn apply_settings(dir: &Path, change: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) -> bool) -> Result<(), ChangeError> {
     let mut settings = crate::desktop::settings::read(dir).map_err(ChangeError::Failed)?.unwrap_or_default();
     if change(&mut settings) {
@@ -197,9 +215,17 @@ impl PhoneServer {
         if locked.is_none() {
             return Err(ChangeError::Running(self.app.name));
         }
-        let state = apply(self.app, &self.dir, change)?;
-        *self.state.lock().unwrap() = state;
+        let mut state = apply(self.app, &self.dir, change)?;
+        let mut current = self.state.lock().unwrap();
+        // (read in from keel-settings.json, not sync.json: kept)
+        state.reach = current.reach.take();
+        *current = state;
         Ok(())
+    }
+
+    /// How this PC wants to be reached, told to the phones from now on (`sync::net::Reach`)
+    pub fn set_reach(&self, reach: Option<crate::sync::net::Reach>) {
+        self.state.lock().unwrap().reach = reach;
     }
 
     /// Changes the app's `keel-settings.json` while answering in its place (as `change_settings`)
@@ -315,6 +341,9 @@ pub fn serve_phones(
     let cert = DtlsCert { certificate, private_key };
     let server_fingerprint = crate::sync::fingerprint_hex(&cert);
     let (device_id, name, ice_ufrag, ice_pass) = (state.device_id.clone(), state.name.clone(), state.ice_ufrag.clone(), state.ice_pass.clone());
+    // (told to the phones as the app would: how this PC wants to be reached)
+    let mut state = state;
+    state.reach = crate::sync::net::Reach::read(dir);
     let shared = Arc::new(Mutex::new(state));
     let config = EndpointConfig {
         channel_label: app.config.sync.channel_label,

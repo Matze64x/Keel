@@ -126,6 +126,56 @@ export function put(list: readonly KnownAddress[], ip: string, replacing: string
 	return [...next, { address, ...(after !== undefined ? { priority: after } : {}), pinned: true, lastUsed: 0, lastSeen: 0 }];
 }
 
+/**
+ * How a PC wants to be reached, set once in Keel's desktop app for all its apps (told in its connect
+ * reply; since 2026-12-15): its addresses (IPs: each app adds its own port) in the order to try them,
+ * which to keep (pinned), and which to forget. Applied when newer than the one applied last (`at`).
+ */
+export interface Reach {
+	/** When the user last changed it (ms since 1970) */
+	readonly at: number;
+	readonly addresses: readonly { readonly ip: string; readonly pinned: boolean }[];
+	readonly removed: readonly string[];
+}
+
+/** A told `reach` (null: none, or not one) */
+export function readReach(value: unknown): Reach | null {
+	if (!value || typeof value !== 'object') return null;
+	const v = value as { at?: unknown; addresses?: unknown; removed?: unknown };
+	if (typeof v.at !== 'number' || !Number.isFinite(v.at)) return null;
+	const addresses = (Array.isArray(v.addresses) ? v.addresses : [])
+		.filter((a): a is { ip: string; pinned?: unknown } => !!a && typeof a === 'object' && typeof (a as { ip?: unknown }).ip === 'string')
+		.slice(0, MAX_ADDRESSES)
+		.map((a) => ({ ip: a.ip, pinned: a.pinned === true }));
+	const removed = (Array.isArray(v.removed) ? v.removed : []).filter((r): r is string => typeof r === 'string').slice(0, 16);
+	return { at: v.at, addresses, removed };
+}
+
+/**
+ * The list as the PC wants to be reached (`reach`), on `port` (this app's): its listed addresses
+ * first, in its order, kept as it says; the others after them; the removed ones forgotten (the
+ * crate's `Addresses::apply_reach` does the same on a PC)
+ */
+export function applyReach(list: readonly KnownAddress[], reach: Reach, port: number, now: number, keep: string | null = null): KnownAddress[] {
+	const ipOf = (address: string) => splitAddress(address)?.ip;
+	// (`keep`: the address the device is connected over, never forgotten: it works)
+	let next = list.filter((a) => a.address === keep || !reach.removed.includes(ipOf(a.address) ?? ''));
+	const listed: string[] = [];
+	reach.addresses.forEach((wanted, place) => {
+		if (!addressKind(wanted.ip.trim())) return;
+		const address = `${wanted.ip.trim()}:${port}`;
+		if (!next.some((a) => a.address === address)) {
+			const result = learn(next, address, now);
+			if (result.learned !== 'added' && result.learned !== 'replaced') return;
+			next = result.list;
+		}
+		next = next.map((a) => (a.address === address ? { ...a, priority: Math.min(255, (place + 1) * 10), pinned: wanted.pinned } : a));
+		listed.push(address);
+	});
+	const after = Math.min(255, (reach.addresses.length + 1) * 10);
+	return next.map((a) => (listed.includes(a.address) || (a.priority !== undefined && a.priority >= after) ? a : { ...a, priority: after }));
+}
+
 /** The user's order: tried one after the other in this order (each gets a priority by its place; ones not named keep theirs) */
 export function order(list: readonly KnownAddress[], addresses: readonly string[]): KnownAddress[] {
 	return list.map((a) => {

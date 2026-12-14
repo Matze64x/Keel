@@ -196,6 +196,9 @@ enum Reply<'a> {
         token: Option<String>,
         addresses: Vec<String>,
         via: String,
+        /// How this PC wants to be reached (`net::Reach`, set in Keel's desktop app; since 2026-12-15)
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reach: Option<super::net::Reach>,
     },
     /// `refusal`: why, for a phone that asked ("refused" by the user, "removed" earlier, "busy")
     Denied { reason: &'a str, #[serde(skip_serializing_if = "Option::is_none")] refusal: Option<&'a str> },
@@ -295,9 +298,11 @@ impl Endpoint {
         Ok(Endpoint { sockets, config, sessions: Vec::new(), ended: VecDeque::new(), pairing: None, events, failed: HashMap::new(), ask_cooldown: HashMap::new(), ask_cooldown_ids: HashMap::new(), last_ask: None })
     }
 
-    /// The addresses it serves on ("ip:port")
+    /// The addresses it serves on ("ip:port"), as told to phones: not the ones the user removed
+    /// (`net::Reach`), which the phones are to forget
     pub fn addresses(&self) -> Vec<String> {
-        self.sockets.iter().map(|(_, a)| a.to_string()).collect()
+        let removed = self.config.state.lock().unwrap().reach.as_ref().map(|r| r.removed.clone()).unwrap_or_default();
+        self.sockets.iter().filter(|(_, a)| !removed.contains(&a.ip().to_string())).map(|(_, a)| a.to_string()).collect()
     }
 
     /// Reads each socket in a thread of its own, into one channel (until `stop`; then join the
@@ -790,7 +795,8 @@ impl Endpoint {
         let device_id = self.config.device_id.clone();
         let addresses = self.addresses();
         let via = self.sessions[i].via.to_string();
-        self.reply(i, &Reply::Ok { id: &device_id, name: &pc_name, token, addresses, via });
+        let reach = self.config.state.lock().unwrap().reach.clone();
+        self.reply(i, &Reply::Ok { id: &device_id, name: &pc_name, token, addresses, via, reach });
         let s = &mut self.sessions[i];
         s.phone = Some(phone_id.clone());
         s.phone_name = Some(phone_name.clone());
@@ -1168,6 +1174,8 @@ mod tests {
         assert_eq!(ok["name"], "Test PC");
         // where the phone reaches this PC: every address it serves on
         assert_eq!(ok["addresses"], serde_json::json!([server.address.to_string()]));
+        // (no `reach` while the user set none in Keel)
+        assert!(ok.get("reach").is_none());
         let token = ok["token"].as_str().unwrap().to_string();
         assert_eq!(next_event(&server, &mut phone, 5), Some(EndpointEvent::Paired { phone_id: "0123456789abcdef".into(), phone_name: "Test phone".into() }));
         let Some(EndpointEvent::Connected { conn, phone_id, .. }) = next_event(&server, &mut phone, 5) else { panic!("not connected") };
@@ -1193,9 +1201,15 @@ mod tests {
         assert_eq!(reply(&mut other)["t"], "denied");
 
         // later: the token, on a new connection, replaces the old one
+        // (with how the user wants this PC reached, set in Keel: told, and a removed address isn't told)
+        let reach = crate::sync::net::Reach { at: 7, addresses: vec![crate::sync::net::ReachAddress { ip: "100.64.0.9".into(), pinned: true }], removed: vec![server.address.ip().to_string()] };
+        server.state.lock().unwrap().reach = Some(reach.clone());
         let mut again = Phone::connect(&server, server.fingerprint.clone());
         again.send(&format!(r#"{{"t":"auth","id":"0123456789abcdef","token":"{token}","name":"Test phone"}}"#));
-        assert_eq!(reply(&mut again)["t"], "ok");
+        let ok = reply(&mut again);
+        assert_eq!(ok["t"], "ok");
+        assert_eq!(crate::sync::net::Reach::from_value(&ok["reach"]), Some(reach));
+        assert_eq!(ok["addresses"], serde_json::json!([]));
         let mut seen = Vec::new();
         again.run_until(|_| { while let Ok(e) = server.events.try_recv() { seen.push(e); } seen.len() >= 2 }, 5);
         assert!(seen.contains(&EndpointEvent::Closed { conn }), "{seen:?}");

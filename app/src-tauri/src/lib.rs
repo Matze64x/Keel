@@ -160,6 +160,7 @@ fn data_root(app: &AppHandle) -> Result<std::path::PathBuf, String> {
 /// The apps installed on this PC (portable copies aren't found), with their devices
 #[tauri::command(async)]
 fn keel_apps(app: AppHandle, serving: State<'_, Serving>) -> Result<Vec<AppView>, String> {
+    spread_stored_reach(&app);
     let root = data_root(&app)?;
     // (each app finds Keel through its keel-settings.json: written while it's closed, or Keel stands in for it)
     // (else linking to running apps waits for the next look: keel_link_open says why)
@@ -983,6 +984,76 @@ fn keel_net_start(app: AppHandle, nets: State<'_, Nets>, identifier: String) -> 
     serde_json::to_value(info).map_err(|e| e.to_string())
 }
 
+/// How the user's devices reach this PC: its addresses now, and what the user set (`Reach`)
+#[derive(Serialize)]
+struct ReachView {
+    /// This PC's addresses now (home network, then others), IPs
+    current: Vec<String>,
+    reach: Option<keel::sync::net::Reach>,
+}
+
+fn keel_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    Ok(app.try_state::<keel::desktop::DataDir>().ok_or("Keel has no data folder.")?.path.clone())
+}
+
+#[tauri::command(async)]
+fn keel_reach(app: AppHandle) -> Result<ReachView, String> {
+    let current = keel::sync::net::local_addresses().iter().map(std::net::IpAddr::to_string).collect();
+    Ok(ReachView { current, reach: keel::sync::net::Reach::read(&keel_dir(&app)?) })
+}
+
+/// Sets how the user's devices reach this PC, for Keel and every app installed here (each app's
+/// keel-settings.json; their networking tells it on every connection). Returns the apps it couldn't
+/// be written for, with why.
+#[tauri::command(async)]
+fn keel_set_reach(app: AppHandle, serving: State<'_, Serving>, mut reach: keel::sync::net::Reach) -> Result<Vec<String>, String> {
+    let _one_at_a_time = REACH.lock().unwrap();
+    // (an address this PC has can't be forgotten: devices connect over it)
+    let current: Vec<String> = keel::sync::net::local_addresses().iter().map(std::net::IpAddr::to_string).collect();
+    reach.removed.retain(|ip| !current.contains(ip));
+    let dir = keel_dir(&app)?;
+    let mut settings = keel::desktop::settings::read(&dir)?.unwrap_or_default();
+    settings.insert("reach".into(), serde_json::to_value(&reach).map_err(|e| e.to_string())?);
+    keel::desktop::settings::write(&dir, &settings)?;
+    let failed = spread_reach(&app, &reach);
+    // (the apps whose phones Keel answers now: told from now on)
+    for server in serving.0.lock().unwrap().values() {
+        server.set_reach(Some(reach.clone()));
+    }
+    log::info!("how devices reach this PC: {}", reach.addresses.iter().map(|a| if a.pinned { format!("{} (kept)", a.ip) } else { a.ip.clone() }).collect::<Vec<_>>().join(", "));
+    Ok(failed)
+}
+
+/// One change of how devices reach this PC at a time (each writes every app's keel-settings.json)
+static REACH: Mutex<()> = Mutex::new(());
+
+/// Writes how devices reach this PC into each installed app's keel-settings.json that doesn't have
+/// it (`at` differs: a new app, or one an older version rewrote); returns the apps it failed for
+fn spread_reach(app: &AppHandle, reach: &keel::sync::net::Reach) -> Vec<String> {
+    let Ok(root) = data_root(app) else { return Vec::new() };
+    let mut failed = Vec::new();
+    for known in keel::known::APPS.iter().filter(|k| root.join(k.identifier).is_dir()) {
+        let dir = root.join(known.identifier);
+        if keel::sync::net::Reach::read(&dir).is_some_and(|r| r.at == reach.at) {
+            continue;
+        }
+        if let Err(e) = manager::set_reach(&dir, Some(reach)) {
+            failed.push(format!("{}: {e}", known.name));
+        }
+    }
+    failed
+}
+
+/// Keel's window lists the apps now and then: an app that missed how devices reach this PC gets it
+fn spread_stored_reach(app: &AppHandle) {
+    let Ok(_one_at_a_time) = REACH.try_lock() else { return };
+    if let Some(reach) = keel_dir(app).ok().and_then(|dir| keel::sync::net::Reach::read(&dir)) {
+        for failure in spread_reach(app, &reach) {
+            log::debug!("how devices reach this PC isn't written for {failure}");
+        }
+    }
+}
+
 /// "Let Keel sync" for an app (its keel-settings.json; Keel's window then starts or stops syncing for it)
 #[tauri::command(async)]
 fn keel_set_keel_syncs(app: AppHandle, identifier: String, on: bool) -> Result<(), String> {
@@ -1273,7 +1344,7 @@ pub fn run() {
         .manage(Clients::default())
         .manage(Nets::default())
         .manage(AppUpdates::default())
-        .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_set_settings, keel_forget, keel_rename, keel_rename_dataset, keel_mirror_dataset, keel_app_update_check, keel_app_update_install, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close, keel_module_read, keel_workspace_open, keel_workspace_read, keel_workspace_commit, keel_pc_send, keel_pc_close, keel_link_open, keel_link_send, keel_link_close, keel_net_start, keel_net_stop, keel_net_call, keel_nets, keel_set_keel_syncs, keel_background, keel_set_background, keel_set_autostart, keel_set_connect_at_start, keel_quit])
+        .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_set_settings, keel_forget, keel_rename, keel_rename_dataset, keel_mirror_dataset, keel_app_update_check, keel_app_update_install, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close, keel_module_read, keel_workspace_open, keel_workspace_read, keel_workspace_commit, keel_pc_send, keel_pc_close, keel_link_open, keel_link_send, keel_link_close, keel_net_start, keel_net_stop, keel_net_call, keel_nets, keel_set_keel_syncs, keel_reach, keel_set_reach, keel_background, keel_set_background, keel_set_autostart, keel_set_connect_at_start, keel_quit])
         .run(tauri::generate_context!())
         .expect("error while running Keel");
 }

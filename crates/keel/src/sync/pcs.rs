@@ -437,13 +437,22 @@ impl Shared {
 
     /// The addresses this PC tells others: "ip:port" with its listening port
     fn told_addresses(&self) -> Vec<String> {
-        (self.addresses)().into_iter().map(|ip| SocketAddr::new(ip, self.port).to_string()).collect()
+        // (not the ones the user removed: the other PCs are to forget them, `net::Reach`)
+        let removed = self.state.lock().unwrap().reach.as_ref().map(|r| r.removed.clone()).unwrap_or_default();
+        (self.addresses)().into_iter().filter(|ip| !removed.contains(&ip.to_string())).map(|ip| SocketAddr::new(ip, self.port).to_string()).collect()
+    }
+
+    /// How this PC wants to be reached (`net::Reach`; null: not set), told with its addresses
+    fn told_reach(&self) -> Value {
+        self.state.lock().unwrap().reach.as_ref().and_then(|r| serde_json::to_value(r).ok()).unwrap_or(Value::Null)
     }
 
     /// Learns where a paired PC can be reached: the addresses it told (`told`, from its message),
     /// and `reached` (dialed there: `used`, or it connected from there)
-    fn learn_addresses(&self, peer_id: &str, told: &Value, reached: Option<SocketAddr>, used: bool) {
+    /// and how it wants to be reached (`reach`, on `port`: the port it listens on, if known)
+    fn learn_addresses(&self, peer_id: &str, told: &Value, reached: Option<SocketAddr>, used: bool, reach: &Value, port: Option<u16>) {
         let told: Vec<SocketAddr> = told.as_array().map(|list| list.iter().take(MAX_TOLD_ADDRESSES).filter_map(|a| a.as_str()?.parse().ok()).collect()).unwrap_or_default();
+        let reach = super::net::Reach::from_value(reach);
         let now = now_seconds();
         let changes = |pc: &mut PairedPc| {
             let mut changed = false;
@@ -452,6 +461,9 @@ impl Shared {
             }
             if let Some(address) = reached {
                 changed |= pc.learn(address, now, used);
+            }
+            if let (Some(reach), Some(port)) = (&reach, port) {
+                changed |= pc.apply_reach(reach, port, now, reached);
             }
             changed
         };
@@ -968,7 +980,7 @@ async fn incoming(shared: Arc<Shared>, tcp: TcpStream, source: IpAddr, pending: 
                 return;
             }
             // where it can be reached: the addresses it told, and the one it came from (with its port)
-            shared.learn_addresses(&id, &first["addresses"], told_port(&first).map(|p| SocketAddr::new(source, p)), false);
+            shared.learn_addresses(&id, &first["addresses"], told_port(&first).map(|p| SocketAddr::new(source, p)), false, &first["reach"], told_port(&first));
             if known.is_some_and(|(_, old)| old != name) {
                 let _ = shared.update_state(|s| {
                     if let Some(p) = s.pc_mut(&id) {
@@ -976,7 +988,7 @@ async fn incoming(shared: Arc<Shared>, tcp: TcpStream, source: IpAddr, pending: 
                     }
                 });
             }
-            if write_json(&mut tls, json!({ "t": "ok", "id": shared.self_id, "name": shared.name(), "addresses": shared.told_addresses() })).await.is_err() {
+            if write_json(&mut tls, json!({ "t": "ok", "id": shared.self_id, "name": shared.name(), "addresses": shared.told_addresses(), "reach": shared.told_reach() })).await.is_err() {
                 return;
             }
             drop(pending);
@@ -1170,7 +1182,7 @@ async fn dial(shared: Arc<Shared>, pc: PairedPc, dialing: Dialing, below: Option
         }
         // (`ask`: a PC that doesn't know this one yet asks its user instead of refusing)
         // (`replace`: over a better address than the connection there is, which it replaces)
-        let hello = json!({ "t": "sync", "id": shared.self_id, "name": shared.name(), "port": shared.port, "ask": true, "replace": below.is_some(), "addresses": shared.told_addresses() });
+        let hello = json!({ "t": "sync", "id": shared.self_id, "name": shared.name(), "port": shared.port, "ask": true, "replace": below.is_some(), "addresses": shared.told_addresses(), "reach": shared.told_reach() });
         if write_json(&mut tls, hello).await.is_err() {
             failures.push(format!("{address}: the connection ended"));
             continue;
@@ -1185,7 +1197,7 @@ async fn dial(shared: Arc<Shared>, pc: PairedPc, dialing: Dialing, below: Option
         match text(&reply, "t").as_str() {
             "ok" if text(&reply, "id") == pc.id => {
                 let name = clean_name(&text(&reply, "name"));
-                shared.learn_addresses(&pc.id, &reply["addresses"], Some(address), true);
+                shared.learn_addresses(&pc.id, &reply["addresses"], Some(address), true, &reply["reach"], Some(address.port()));
                 if pc.name != name {
                     let _ = shared.update_state(|s| {
                         if let Some(p) = s.pc_mut(&pc.id) {

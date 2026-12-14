@@ -489,9 +489,16 @@ fn stop_serving(inner: &mut Inner) {
     inner.reported.clear();
 }
 
+/// Reads in how this PC wants to be reached (Keel's desktop app may have changed it)
+fn refresh_reach(inner: &Inner) {
+    let reach = inner.path.parent().and_then(net::Reach::read);
+    inner.state.lock().unwrap().reach = reach;
+}
+
 fn serve(shared: &Arc<Mutex<Option<Inner>>>, inner: &mut Inner) {
     log::info!("sync networking on");
     inner.enabled = true;
+    refresh_reach(inner);
     let mut ips = net::local_addresses();
     start_endpoint(inner, &ips);
     inner.generation += 1;
@@ -511,6 +518,7 @@ fn serve(shared: &Arc<Mutex<Option<Inner>>>, inner: &mut Inner) {
             if inner.generation != generation {
                 return;
             }
+            refresh_reach(inner);
             // (also if the endpoint stopped, e.g. it panicked)
             let stopped = inner.running.as_ref().is_some_and(|r| r.thread.as_ref().is_none_or(|t| t.is_finished()));
             // (the addresses last seen: they may be there while serving on them fails)

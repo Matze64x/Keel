@@ -27,7 +27,7 @@ const LOW_WATER = 256 * 1024;
 export type FirstMessage = { t: 'pair'; secret: string; id: string; name: string } | { t: 'auth'; id: string; token: string; name: string } | { t: 'ask'; id: string; name: string };
 /** `refusal` (to a phone that asked, since 2026-12-11): "refused" by the user, "removed" earlier, "busy".
  * `addresses` (since 2026-12-13): where the PC can be reached ("ip:port", home network and Tailscale) */
-export type Reply = { t: 'ok'; id: string; name: string; token?: string; addresses?: unknown; via?: unknown } | { t: 'denied'; reason: string; refusal?: string };
+export type Reply = { t: 'ok'; id: string; name: string; token?: string; addresses?: unknown; via?: unknown; reach?: unknown } | { t: 'denied'; reason: string; refusal?: string };
 
 /** How long the PC's user has to answer a phone asking (the PC waits 120 s) */
 const ASK_TIMEOUT_MS = 130_000;

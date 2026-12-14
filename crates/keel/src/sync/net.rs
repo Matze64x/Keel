@@ -124,6 +124,46 @@ pub fn now_seconds() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+/// How a PC wants to be reached, set once in Keel's desktop app for all its apps (kept in each app's
+/// keel-settings.json as `reach`, told on every connection; since 2026-12-15): its addresses (IPs:
+/// each app adds its own port) in the order to try them, which ones devices keep (pinned), and
+/// which ones they forget. A device applies one newer than the one it applied last (`at`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reach {
+    /// When the user last changed it (ms since 1970)
+    pub at: u64,
+    #[serde(default)]
+    pub addresses: Vec<ReachAddress>,
+    #[serde(default)]
+    pub removed: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReachAddress {
+    pub ip: String,
+    #[serde(default)]
+    pub pinned: bool,
+}
+
+/// At most this many removed addresses are told (the newest)
+const MAX_REMOVED: usize = 16;
+
+impl Reach {
+    /// The app's `reach` in its keel-settings.json (`dir`: its data folder)
+    #[cfg(feature = "desktop")]
+    pub fn read(dir: &std::path::Path) -> Option<Reach> {
+        crate::desktop::settings::read(dir).ok().flatten()?.get("reach").and_then(Reach::from_value)
+    }
+
+    /// A told or stored `reach` (None: none, or not one: an older or damaged one is ignored)
+    pub fn from_value(value: &serde_json::Value) -> Option<Reach> {
+        let mut reach: Reach = serde_json::from_value(value.clone()).ok()?;
+        reach.addresses.truncate(MAX_ADDRESSES);
+        reach.removed.truncate(MAX_REMOVED);
+        Some(reach)
+    }
+}
+
 /// An address remembered for a paired device
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -207,6 +247,38 @@ impl Addresses {
         };
         let old = std::mem::replace(&mut self.0[oldest], entry);
         Learned::Replaced(old.address)
+    }
+
+    /// How the device wants to be reached (`Reach`), on `port` (this app's): its listed addresses
+    /// first, in its order, kept as it says; the others after them; the removed ones forgotten.
+    /// `keep`: the address the device is connected over (never forgotten: it works). Returns whether
+    /// anything changed.
+    pub fn apply_reach(&mut self, reach: &Reach, port: u16, now: u64, keep: Option<SocketAddr>) -> bool {
+        let before = self.clone();
+        let ip_of = |text: &str| text.trim().parse::<IpAddr>().ok();
+        for removed in reach.removed.iter().filter_map(|r| ip_of(r)) {
+            self.0.retain(|a| a.socket_addr().is_none_or(|s| s.ip() != removed || Some(s) == keep));
+        }
+        let mut listed = Vec::new();
+        for (place, wanted) in reach.addresses.iter().enumerate() {
+            let Some(ip) = ip_of(&wanted.ip).filter(|ip| kind(*ip).is_some()) else { continue };
+            let address = SocketAddr::new(ip, port);
+            if self.find(&address.to_string()).is_none() && !matches!(self.learn(address, now), Learned::Added | Learned::Replaced(_)) {
+                continue;
+            }
+            if let Some(known) = self.find(&address.to_string()) {
+                known.priority = Some(u8::try_from((place + 1) * 10).unwrap_or(u8::MAX));
+                known.pinned = wanted.pinned;
+                listed.push(known.address.clone());
+            }
+        }
+        let after = u8::try_from((reach.addresses.len() + 1) * 10).unwrap_or(u8::MAX);
+        for known in self.0.iter_mut().filter(|k| !listed.contains(&k.address)) {
+            if known.priority.is_none_or(|p| p < after) {
+                known.priority = Some(after);
+            }
+        }
+        *self != before
     }
 
     /// A connection over this address worked
@@ -437,6 +509,42 @@ mod tests {
         assert_eq!(list.priority_of(addr("100.64.0.1:47680")), Some(5));
         // (an unknown one, once the user set an order: after it)
         assert_eq!(list.priority_of(addr("10.1.1.1:1")), Some(15));
+    }
+
+    #[test]
+    fn applies_how_the_device_wants_to_be_reached() {
+        let mut list = Addresses::default();
+        for (ip, used) in [("192.168.1.10", 5), ("192.168.178.20", 9), ("100.64.0.9", 0)] {
+            list.learn(format!("{ip}:47680").parse().unwrap(), 1);
+            if used > 0 {
+                list.used(format!("{ip}:47680").parse().unwrap(), used);
+            }
+        }
+        let reach = Reach {
+            at: 1000,
+            addresses: vec![ReachAddress { ip: "100.64.0.9".into(), pinned: true }, ReachAddress { ip: "192.168.1.10".into(), pinned: false }, ReachAddress { ip: "100.70.1.2".into(), pinned: true }, ReachAddress { ip: "8.8.8.8".into(), pinned: true }],
+            removed: vec!["192.168.178.20".into()],
+        };
+        assert!(list.apply_reach(&reach, 47680, 50, None));
+        let shown: Vec<(String, Option<u8>, bool)> = list.0.iter().map(|a| (a.address.clone(), a.effective_priority(), a.pinned)).collect();
+        // the removed one is gone; the listed ones in its order, on this app's port (a new one added,
+        // the internet one ignored), pinned as said
+        assert_eq!(shown, vec![("192.168.1.10:47680".to_string(), Some(20), false), ("100.64.0.9:47680".to_string(), Some(10), true), ("100.70.1.2:47680".to_string(), Some(30), true)]);
+        // the same again: nothing changes
+        assert!(!list.apply_reach(&reach, 47680, 60, None));
+        // one the device told later, not listed: tried after the listed ones
+        list.learn("192.168.1.11:47680".parse().unwrap(), 70);
+        assert!(list.apply_reach(&reach, 47680, 80, None));
+        assert_eq!(list.0.iter().find(|a| a.address == "192.168.1.11:47680").and_then(KnownAddress::effective_priority), Some(50));
+        // the address it's connected over is never forgotten, removed or not
+        let mut connected = Addresses::default();
+        connected.used("192.168.178.20:47680".parse().unwrap(), 1);
+        connected.apply_reach(&reach, 47680, 2, Some("192.168.178.20:47680".parse().unwrap()));
+        assert!(connected.0.iter().any(|a| a.address == "192.168.178.20:47680"));
+        // stored and told as Keel writes it; anything else isn't one
+        assert_eq!(Reach::from_value(&serde_json::json!({ "at": 5, "addresses": [{ "ip": "100.64.0.9" }] })).map(|r| r.addresses[0].pinned), Some(false));
+        assert_eq!(Reach::from_value(&serde_json::json!(null)), None);
+        assert_eq!(Reach::from_value(&serde_json::json!({ "addresses": [] })), None);
     }
 
     #[test]

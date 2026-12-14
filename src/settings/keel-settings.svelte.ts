@@ -64,6 +64,8 @@ export class KeelSettings {
 	readonly #store: SettingsFile | null;
 	/** The file's object as read (fields a newer version wrote are written back as they were) */
 	#file: Record<string, unknown> = {};
+	/** When the backup file was chosen in this app, this run (null: not; Keel's choice stays) */
+	#backupSetAt: number | null = null;
 	#saving: Promise<unknown> = Promise.resolve();
 	/** A failed write is tried again after these (then every last one) while the app runs */
 	readonly #retryMs: readonly number[];
@@ -118,7 +120,8 @@ export class KeelSettings {
 	async setBackupPath(backupPath: string | null): Promise<void> {
 		this.backupPath = backupPath || null;
 		// (Keel shows the file's time as "last written" only if it's newer than this)
-		this.#file = { ...this.#file, backupSetAt: Date.now() };
+		this.#backupSetAt = Date.now();
+		this.#file = { ...this.#file, backupSetAt: this.#backupSetAt };
 		await this.#changed();
 	}
 
@@ -164,7 +167,22 @@ export class KeelSettings {
 		const store = this.#store!;
 		clearTimeout(this.#retry);
 		this.#saving = this.#saving
-			.then(() => store.write(JSON.stringify({ ...this.#file, updates: this.updates, backupPath: this.backupPath })))
+			.then(async () => {
+				// (read anew first: Keel's desktop app writes its own fields there too, e.g. "Let Keel
+				// sync" or how the devices reach this PC, also while the app runs)
+				// (a failed read fails the write: tried again, rather than writing an old copy)
+				const text = await store.read();
+				let fresh: Record<string, unknown> | null = null;
+				try {
+					const parsed: unknown = text === null ? null : JSON.parse(text);
+					if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) fresh = parsed as Record<string, unknown>;
+				} catch {
+					// (damaged: written anew from what the app knows)
+				}
+				const backupSetAt = this.#backupSetAt;
+				this.#file = { ...(fresh ?? this.#file), ...(backupSetAt === null ? {} : { backupSetAt }) };
+				await store.write(JSON.stringify({ ...this.#file, updates: this.updates, backupPath: this.backupPath }));
+			})
 			.then(() => {
 				this.problem = null;
 				this.#failures = 0;

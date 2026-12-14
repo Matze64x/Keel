@@ -23,6 +23,7 @@
 	import { StandIns } from './stand-ins.svelte';
 	import { Links } from './links.svelte';
 	import { NetHub } from './nets.svelte';
+	import ReachSection from './ReachSection.svelte';
 	import { settings } from './settings.svelte';
 	import { DeviceStore } from './store.svelte';
 	import { restartWhen, updates } from './updates.svelte';
@@ -348,6 +349,7 @@
 		<div class="settings">
 			<ThemeSetting bind:value={settings.theme} />
 			<Background />
+			<ReachSection />
 			<AppSection {updates} />
 		</div>
 	</Modal>

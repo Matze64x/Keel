@@ -49,6 +49,9 @@ pub struct PairedPc {
     /// Added 2026-12-11 (asking a PC that doesn't know this one yet).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused_at: Option<u64>,
+    /// The `at` of the last `Reach` it told that was applied here (since 2026-12-15)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach_at: Option<u64>,
 }
 
 fn is_empty(addresses: &Addresses) -> bool {
@@ -57,7 +60,18 @@ fn is_empty(addresses: &Addresses) -> bool {
 
 impl PairedPc {
     pub fn new(id: String, name: String, fingerprint: String, paired_at: u64) -> Self {
-        PairedPc { id, name, fingerprint, paired_at, addresses: Addresses::default(), waiting_address: None, last_address: None, refused_at: None }
+        PairedPc { id, name, fingerprint, paired_at, addresses: Addresses::default(), waiting_address: None, last_address: None, refused_at: None, reach_at: None }
+    }
+
+    /// How it wants to be reached, if newer than the one applied last (`keep`: the address it's
+    /// connected over, never forgotten); whether anything changed
+    pub fn apply_reach(&mut self, reach: &super::net::Reach, port: u16, now: u64, keep: Option<std::net::SocketAddr>) -> bool {
+        if self.reach_at.is_some_and(|at| at >= reach.at) {
+            return false;
+        }
+        self.addresses.apply_reach(reach, port, now, keep);
+        self.reach_at = Some(reach.at);
+        true
     }
 
     /// Learns an address it has (see `Addresses::learn`); true if anything changed
@@ -159,6 +173,10 @@ pub struct SyncState {
     /// Sync was on when it was last switched, by the user or by Keel's desktop app (for `startup` "last")
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub last_enabled: bool,
+    /// How this PC wants to be reached (`Reach`, set in Keel's desktop app: keel-settings.json's
+    /// `reach`, read in by the networking); told to every device that connects. Not in sync.json.
+    #[serde(skip)]
+    pub reach: Option<super::net::Reach>,
     /// Fields a newer version wrote: kept as they are when this version saves (Keel's desktop app
     /// changes every app's file, whatever Keel version the app is on)
     #[serde(flatten)]
@@ -247,6 +265,7 @@ impl SyncState {
             refuse_requests: false,
             startup: None,
             last_enabled: false,
+            reach: None,
             other: serde_json::Map::new(),
         }
     }
@@ -408,6 +427,32 @@ pub fn state_path(data_dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pcs_reach_is_applied_once_per_change_and_kept_in_sync_json_but_never_its_own() {
+        use super::super::net::{Reach, ReachAddress};
+        let mut pc = PairedPc::new("0000000000000011".into(), "Laptop".into(), "ab".repeat(32), 1);
+        let reach = Reach { at: 5, addresses: vec![ReachAddress { ip: "100.64.0.9".into(), pinned: true }], removed: vec![] };
+        assert!(pc.apply_reach(&reach, 47680, 1, None));
+        assert_eq!(pc.reach_at, Some(5));
+        // (changed on the device meanwhile, e.g. by the user: an old reach doesn't undo it)
+        pc.addresses.set("100.64.0.9:47680", None, false);
+        assert!(!pc.apply_reach(&reach, 47680, 2, None));
+        assert!(!pc.addresses.0[0].pinned);
+        assert!(pc.apply_reach(&Reach { at: 6, ..reach }, 47680, 3, None));
+        assert!(pc.addresses.0[0].pinned);
+        // reachAt is stored; this PC's own reach (read from keel-settings.json) never is
+        let dir = tempfile::tempdir().unwrap();
+        let path = state_path(dir.path());
+        let mut state = SyncState::load_or_create(&path, 47680, || (vec![1, 2, 3], vec![4, 5])).unwrap();
+        state.pcs.push(pc);
+        state.reach = Some(Reach::default());
+        state.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"reachAt\": 6"), "{text}");
+        assert!(!text.contains("\"reach\""), "{text}");
+        assert_eq!(SyncState::load_or_create(&path, 47680, || panic!()).unwrap().pcs[0].reach_at, Some(6));
+    }
 
     #[test]
     fn creates_once_then_loads_the_same_identity() {
