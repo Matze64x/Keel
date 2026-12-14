@@ -175,6 +175,11 @@
 				{/if}
 			</div>
 		</div>
+	{:else if installedHere}
+		<div class="field">
+			<span class="label">Version</span>
+			<span>Start {appName} once so Keel can update it.</span>
+		</div>
 	{/if}
 
 	{#if copy.kind === 'pc'}
