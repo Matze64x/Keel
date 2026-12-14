@@ -15,10 +15,10 @@ interface ProfilesWorkspace<D> {
 	readonly deletedProfiles: readonly { readonly id: string; readonly at: number }[];
 	onProfilesChange(listener: () => void): () => void;
 	profileOf(datasetId: string): string | null;
-	ensureProfile(dataset: Dataset): Promise<string | null>;
+	ensureProfile(dataset: Dataset, from?: { readonly peer: string; readonly empty: boolean }): Promise<string | null>;
 	profileDeleted(datasetId: string, at: number): Promise<void>;
 	profileStore(pid: string): Promise<SyncStore<D> & { onChange(listener: (peer: string | null) => void): () => void }>;
-	profileState(pid: string): Promise<{ dataset: Dataset | null; empty: boolean }>;
+	profileState(pid: string, peer?: string): Promise<{ dataset: Dataset | null; empty: boolean; based?: boolean }>;
 }
 
 /** The workspace's profiles, if it has them (an app's keel/workspace does; a test's store may not) */
@@ -26,24 +26,46 @@ function profilesOf<D>(workspace: SyncWorkspace<D>): ProfilesWorkspace<D> | null
 	return typeof (workspace as Partial<ProfilesWorkspace<D>>).profileStore === 'function' ? (workspace as unknown as ProfilesWorkspace<D>) : null;
 }
 
-/** This device's profiles as it tells them (one with data but no data set yet gets one, named after the device) */
-async function profilesInfo<D>(workspace: ProfilesWorkspace<D>, deviceName: string): Promise<ProfilesInfo> {
-	const list: { dataset: Dataset; empty: boolean }[] = [];
+/** Gives a profile a data set if it has none (the shown one through the app's workspace, so it knows it at once) */
+async function makeDataset<D>(workspace: ProfilesWorkspace<D>, pid: string, deviceName: string): Promise<Dataset | null> {
+	const shown = workspace.profiles.find((p) => p.current)?.pid === pid;
+	const store = shown ? (workspace as unknown as SyncStore<D>) : await workspace.profileStore(pid).catch(() => null);
+	return (await store?.ensureDataset?.(deviceName).catch(() => null)) ?? null;
+}
+
+/**
+ * This device's profiles as told to device `peer`: one with data but no data set yet gets one, named
+ * after the device, unless it keeps a base for `peer` (they synced before data sets existed): that
+ * one waits for `peer`'s data set (see `takeProfiles`). `based`: the profile keeps a base for `peer`.
+ */
+async function profilesInfo<D>(workspace: ProfilesWorkspace<D>, deviceName: string, peer: string): Promise<ProfilesInfo> {
+	const list: ProfilesInfo['list'][number][] = [];
+	let waiting = false;
+	const deleted = new Set(workspace.deletedProfiles.map((d) => d.id));
 	for (const p of workspace.profiles) {
-		let state = await workspace.profileState(p.pid).catch(() => null);
+		let state = await workspace.profileState(p.pid, peer).catch(() => null);
 		if (!state) continue;
+		// (the shown one as the app's workspace has it: its own workspace hears an edit a moment later)
+		if (p.current) {
+			const shown = workspace as unknown as SyncStore<D>;
+			state = { ...state, dataset: p.dataset, empty: shown.isEmpty?.(shown.current()) ?? state.empty };
+		}
 		if (!state.dataset && !p.dataset) {
+			// (also an empty one: the merger makes the data set for both)
+			if (state.based) {
+				waiting = true;
+				continue;
+			}
 			if (state.empty) continue;
-			const store = await workspace.profileStore(p.pid).catch(() => null);
-			const dataset = await store?.ensureDataset?.(deviceName).catch(() => null);
+			const dataset = await makeDataset(workspace, p.pid, deviceName);
 			if (!dataset) continue;
 			state = { ...state, dataset };
 		}
 		// (one just made: its data set may not be saved in its own keys yet; the index has it)
 		const dataset = state.dataset ?? p.dataset;
-		if (dataset) list.push({ dataset, empty: state.empty });
+		if (dataset && !deleted.has(dataset.id)) list.push({ dataset, empty: state.empty, ...(state.based ? { based: true as const } : {}) });
 	}
-	return { list, deleted: workspace.deletedProfiles.map((d) => ({ id: d.id, at: d.at })) };
+	return { list, deleted: workspace.deletedProfiles.map((d) => ({ id: d.id, at: d.at })), ...(waiting ? { waiting: true as const } : {}) };
 }
 
 /** An open, authenticated connection to another device, carrying text messages in order */
@@ -156,6 +178,7 @@ export class SyncManager<D extends object, S> {
 	 */
 	attach(connection: SyncConnection, peerIsPhone: boolean, hooks: { synced?: () => void } = {}): { receive: (text: string) => void; closed: () => void } {
 		const self = this.#self();
+		const merger = isMerger(self, connection.peerId, peerIsPhone);
 		const { workspace, format, names, report: notify } = this.#options;
 		/** Rounds finished on this connection (a round follows every change: only the first, and those that brought changes, are logged) */
 		let rounds = 0;
@@ -178,7 +201,7 @@ export class SyncManager<D extends object, S> {
 			new PeerSession({
 				self,
 				again,
-				merger: isMerger(self, connection.peerId, peerIsPhone),
+				merger,
 				store: profile?.store ?? workspace,
 				format,
 				appName: names.appName,
@@ -186,8 +209,9 @@ export class SyncManager<D extends object, S> {
 				send: profile ? sendProfile(profile.id) : (message) => connection.send(JSON.stringify(message)),
 				...(profiled && !profile
 					? {
-							profiles: () => profilesInfo(profiled, self.name),
-							strictDatasets: true,
+							profiles: () => profilesInfo(profiled, self.name, connection.peerId),
+							// (one profile: a base still relates them, as before profiles)
+							strictDatasets: () => profiled.profiles.length > 1,
 							onProfiles: (theirs: ProfilesInfo) => {
 								profilesActive = true;
 								takeProfiles(theirs);
@@ -290,22 +314,45 @@ export class SyncManager<D extends object, S> {
 						if (!dataset || typeof dataset.id !== 'string' || typeof dataset.name !== 'string' || typeof dataset.renamedAt !== 'number') continue;
 						theirIds.add(dataset.id);
 						let pid = profiled!.profileOf(dataset.id);
-						// (a blank one there, e.g. a new install's: nothing to make here for it)
-						if (pid === null && !(entry.empty && dataset.renamedAt === 0)) pid = await profiled!.ensureProfile(dataset);
+						const based = (entry as { based?: unknown }).based === true;
+						// (a blank one there, e.g. a new install's: nothing to make here for it; one that synced
+						// with this device before data sets existed: this side's profile from then takes it)
+						if (pid === null && !(entry.empty && dataset.renamedAt === 0 && !based)) pid = await profiled!.ensureProfile(dataset, based ? { peer: connection.peerId, empty: entry.empty === true } : undefined);
 						if (pid !== null) await profileSession(dataset.id, pid);
 					}
+					// a profile here that synced with that device before data sets existed and still has no
+					// data set (that side had none to give): the merger gives it one, the other side takes it;
+					// if only this side waits and it isn't the merger (that side lost its base), it makes its own
+					if (!merger && theirs.waiting === true) return;
+					let made = false;
+					for (const p of profiled!.profiles) {
+						if (p.dataset) continue;
+						const state = await profiled!.profileState(p.pid, connection.peerId).catch(() => null);
+						if (!state || state.dataset || !state.based) continue;
+						const dataset = await makeDataset(profiled!, p.pid, self.name);
+						if (!dataset) continue;
+						made = true;
+						await profileSession(dataset.id, p.pid);
+					}
+					if (made) tellProfiles();
 				})
 				.catch((e: unknown) => log.warn('sync', `Can’t take the profiles of ${attached.state.peer?.name ?? connection.peerId}: ${errorMessage(e)}`));
 		};
+		/** What was told last (the same isn't told again) */
+		let told = '';
 		/** This side's profiles changed: told to the other side (it makes, deletes or renames them) */
 		const tellProfiles = (): void => {
 			if (!profilesActive || !profiled) return;
 			profilesQueue = profilesQueue
 				.then(async () => {
-					const info = await profilesInfo(profiled, self.name);
-					// (deleted here: its session ends; the other side deletes it as it hears)
-					for (const id of [...profileSessions.keys()]) if (profiled.deletedProfiles.some((d) => d.id === id)) closeProfile(id);
-					connection.send(JSON.stringify({ type: 'profiles', ...info }));
+					const info = await profilesInfo(profiled, self.name, connection.peerId);
+					// (deleted here, or its data set id changed (both devices agreed on another): its session ends;
+					// the other side deletes it as it hears, or ends it too)
+					for (const id of [...profileSessions.keys()]) if (profiled.deletedProfiles.some((d) => d.id === id) || profiled.profileOf(id) === null) closeProfile(id);
+					const text = JSON.stringify({ type: 'profiles', ...info });
+					if (text === told) return;
+					told = text;
+					connection.send(text);
 				})
 				.catch(() => undefined);
 		};
@@ -342,7 +389,8 @@ export class SyncManager<D extends object, S> {
 		const stopShownChange = profiled
 			? workspace.onChange((cause) => {
 					const shown = profiled.profiles.find((p) => p.current)?.dataset;
-					if (cause === null && shown && !theirIds.has(shown.id) && !profileSessions.has(shown.id)) tellProfiles();
+					// (no data set yet, e.g. after the only profile was deleted: telling it gives it one)
+					if (cause === null && (!shown || (!theirIds.has(shown.id) && !profileSessions.has(shown.id)))) tellProfiles();
 				})
 			: () => {};
 		const attached: Attached<D, S> = {
@@ -390,6 +438,7 @@ export class SyncManager<D extends object, S> {
 						for (const id of [...profileSessions.keys()]) closeProfile(id);
 						profilesActive = false;
 						generation++;
+						told = '';
 						attached.session = newSession(true);
 						attached.session.start();
 					}

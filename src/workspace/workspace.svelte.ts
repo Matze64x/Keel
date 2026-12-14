@@ -863,7 +863,8 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 
 	/** The profile with this data set, if there is one */
 	profileOf(datasetId: string): ProfileId | null {
-		return this.profiles.find((p) => p.dataset?.id === datasetId)?.pid ?? null;
+		// (a profile's own workspace knows its data set before the index does)
+		return this.profiles.find((p) => (this.#datasetNow(p.pid)?.id ?? p.dataset?.id) === datasetId)?.pid ?? null;
 	}
 
 	/**
@@ -923,13 +924,49 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	 * The profile for a data set another device has (sync): the one there is; else this device's
 	 * shown profile if it's blank (no data, never named, never synced: e.g. a new install), which
 	 * becomes it; else a new one. Null if it was deleted (then the other device deletes it too).
+	 *
+	 * `from`: the other device (`peer`) keeps a base for this data set from this device (`empty`: it
+	 * has no data there). A profile here without a data set that keeps a base for that device (they
+	 * synced before data sets existed) becomes it, data and all. One that got a data set of its own
+	 * for that (both never named): one id is kept, as sync agrees on one (the one with data if the
+	 * other has none, else the smaller), so all devices end up with it; null while the other device
+	 * takes this side's (it tells it next).
 	 */
-	ensureProfile(dataset: Dataset): Promise<ProfileId | null> {
+	ensureProfile(dataset: Dataset, from?: { readonly peer: string; readonly empty: boolean }): Promise<ProfileId | null> {
 		if (this.#inner) return Promise.reject(new Error('keel/workspace: a profile’s own workspace has no profiles'));
 		return this.#oneAtATime(async () => {
 			if (this.deletedProfiles.some((d) => d.id === dataset.id)) return null;
 			const known = this.profileOf(dataset.id);
 			if (known !== null) return known;
+			if (from !== undefined) {
+				const { peer } = from;
+				// (one without a data set first; then one that made its own for that device, never named)
+				const candidates = [...this.profiles].sort((a, b) => Number(a.dataset !== null) - Number(b.dataset !== null));
+				for (const p of candidates) {
+					if (p.dataset && p.dataset.renamedAt !== 0) continue;
+					const target = p.pid === this.#pid && this.#loadedPid === p.pid ? this : await this.#other(p.pid).catch(() => null);
+					if (!target) continue;
+					const outcome = await target.#serial(async (): Promise<'adopted' | 'theirs take mine' | null> => {
+						if (!target.ready || target.unreadable || (await target.#base(peer)) === null) return null;
+						const mine = target.#dataset;
+						if (mine && !(mine.renamedAt === 0 && dataset.renamedAt === 0)) return null;
+						if (mine) {
+							// (as sync's `agreeOn`: the one with data if the other has none, else the smaller id)
+							const mineEmpty = target.#format.isEmpty(target.#current.working);
+							const keepMine = mineEmpty !== from.empty ? from.empty : mine.id < dataset.id;
+							if (keepMine) return 'theirs take mine';
+						}
+						await target.#commit(target.#current, target.#beforeImport, undefined, null, dataset);
+						return 'adopted';
+					});
+					if (outcome === null) continue;
+					if (outcome === 'theirs take mine') return null;
+					target.#emitDataset(null);
+					// (listed at once: a second message for it mustn't make another profile)
+					await this.#noteDataset(p.pid);
+					return p.pid;
+				}
+			}
 			const blank = await this.#serial(async () => {
 				if (!this.ready || this.unreadable || !this.#format.isEmpty(this.#current.working) || (this.#dataset && this.#dataset.renamedAt > 0) || (await this.#storage.hasBases())) return false;
 				await this.#commit(this.#current, this.#beforeImport, undefined, null, dataset);
@@ -963,8 +1000,23 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 			const next = this.profiles.find((p) => p.pid !== pid);
 			if (!next) {
 				// (the only one: cleared, and it forgets its data set; the deleted one is remembered)
-				await this.#changeIndex((i) => ({ ...i, current: this.#pid, profiles: [{ pid: this.#pid }], deleted: tombstone(i.deleted) }));
-				await this.clear();
+				try {
+					await this.#changeIndex((i) => ({ ...i, current: this.#pid, profiles: [{ pid: this.#pid }], deleted: tombstone(i.deleted) }));
+					// (its own workspace, for sync, still has the deleted data set: a new one is made when needed)
+					const other = this.#others.get(pid);
+					this.#others.delete(pid);
+					this.#loadedOthers.delete(pid);
+					const workspace = await other?.catch(() => null);
+					if (workspace) {
+						await workspace.settled();
+						workspace.#deleted = true;
+						workspace.#dispose();
+					}
+					await this.clear();
+				} finally {
+					// (it stays, empty: sync uses it again)
+					this.#deleting.delete(pid);
+				}
 				return;
 			}
 			await this.#switch(next.pid);
@@ -1056,10 +1108,15 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 		return this.#other(pid);
 	}
 
-	/** A profile's data set and whether it has data (loads its own workspace) */
-	async profileState(pid: ProfileId): Promise<{ dataset: Dataset | null; empty: boolean }> {
+	/**
+	 * A profile's data set and whether it has data (loads its own workspace); `based`: whether it
+	 * keeps a base for device `peer` (they synced before)
+	 */
+	async profileState(pid: ProfileId, peer?: string): Promise<{ dataset: Dataset | null; empty: boolean; based: boolean }> {
 		const w = await this.profileStore(pid);
-		return { dataset: w.#dataset, empty: this.#format.isEmpty(w.#current.working) };
+		// (as sync reads it: a base that can't be read counts as none)
+		const based = peer !== undefined && (await w.#serial(() => w.#base(peer))) !== null;
+		return { dataset: w.#dataset, empty: this.#format.isEmpty(w.#current.working), based };
 	}
 
 	/** Forgets what was last agreed on with a device (it was unpaired). */

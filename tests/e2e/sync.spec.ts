@@ -141,6 +141,35 @@ test('deleting a profile on one device deletes it everywhere: the next sync take
 	await connect(pc, phone);
 	await expect(notes(pc.page)).toHaveCount(0);
 	await expect(notes(phone.page)).toHaveCount(0);
+	// and new data syncs on the same connection
+	await add(pc.page, 'After');
+	await expect(note(phone.page, 'After')).toBeVisible();
+
+	await pcContext.close();
+	await phoneContext.close();
+});
+
+test('another device’s unrelated data becomes a profile; Settings → Data shows both, also when opened again', async ({ browser }) => {
+	const pcContext = await browser.newContext();
+	const phoneContext = await browser.newContext();
+	const pc = await openDevice(pcContext, 'pc-1', 'pc');
+	const phone = await openDevice(phoneContext, 'phone-1', 'phone');
+	for (const text of ['Run', 'Read']) await add(pc.page, text);
+	await add(phone.page, 'Mine');
+	await connect(pc, phone);
+
+	const settings = pc.page.getByRole('dialog', { name: 'Settings' });
+	const openData = async () => {
+		await pc.page.getByRole('button', { name: 'Settings' }).click();
+		await settings.getByRole('button', { name: 'Data', exact: true }).click();
+	};
+	await openData();
+	await expect(settings.getByRole('list', { name: 'Profiles' }).getByRole('listitem')).toHaveCount(2);
+	await pc.page.keyboard.press('Escape');
+	await expect(settings).toHaveCount(0);
+	await openData();
+	await expect(settings.getByRole('list', { name: 'Profiles' }).getByRole('listitem')).toHaveCount(2);
+	await expect(notes(pc.page)).toHaveCount(2);
 
 	await pcContext.close();
 	await phoneContext.close();

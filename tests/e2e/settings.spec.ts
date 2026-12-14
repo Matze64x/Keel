@@ -94,7 +94,7 @@ test('Data: profiles are made, shown, merged into another and deleted', async ({
 	await data.getByLabel('New profile').fill('Ours');
 	await data.getByRole('button', { name: 'Make' }).click();
 	// (made and shown: the new one is empty)
-	await expect(data.getByRole('textbox', { name: 'Profile' })).toHaveValue('Ours');
+	await expect(data.getByRole('textbox', { name: 'Profile', exact: true })).toHaveValue('Ours');
 	const list = data.getByRole('list', { name: 'Profiles' });
 	await expect(list.getByRole('listitem')).toHaveCount(2);
 	await page.getByRole('button', { name: 'Done' }).click();

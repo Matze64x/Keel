@@ -4,17 +4,17 @@
  * other, a deleted one goes there too, a new install's blank profile becomes the other's first, and
  * a device on an older version syncs the shown profile only, as before.
  */
-import { SyncManager, type DeviceInfo, type SyncFormat, type SyncWorkspace } from 'keel/sync';
+import { hashText, SyncManager, type DeviceInfo, type SyncFormat, type SyncWorkspace } from 'keel/sync';
 import { StaleWorkspaceError, type StorageBackend, type StoreCheck, type StoreOp, type StoreRead } from 'keel/workspace';
 import { describe, expect, it, vi } from 'vitest';
-import { addNote, EMPTY, FORMAT_VERSION, mergeNotes, parseNotes, serializeNotes, summarizeNotes, totalNoteChanges, type NoteChanges, type NotesData } from '../../demo/src/notes';
-import { workspace, type NotesWorkspace } from '../workspace/helpers';
+import { addNote, deleteNote, EMPTY, FORMAT_VERSION, mergeNotes, parseNotes, serializeNotes, summarizeNotes, totalNoteChanges, type NoteChanges, type NotesData } from '../../demo/src/notes';
+import { started, workspace, type NotesWorkspace } from '../workspace/helpers';
 
 const format: SyncFormat<NotesData, NoteChanges> = { version: FORMAT_VERSION, parse: parseNotes, serialize: serializeNotes, merge: mergeNotes, summarize: summarizeNotes, total: totalNoteChanges };
 const names = { appName: 'Demo', codePrefix: 'KD1', channelLabel: 'demo', storageKey: 'profiles-sync-v1', lockName: 'profiles-sync', lastSyncedKey: 'profiles-last-synced-v1' };
 
 /** One device's storage, in memory */
-function memoryBackend(): StorageBackend {
+function memoryBackend(): StorageBackend & { keys(): string[] } {
 	const values = new Map<string, unknown>();
 	return {
 		async read(keys: readonly string[], prefixes: readonly string[] = []): Promise<StoreRead> {
@@ -24,6 +24,7 @@ function memoryBackend(): StorageBackend {
 				ranges: new Map(prefixes.map((p) => [p, sorted.filter(([k]) => k.startsWith(p)).map(([, v]) => structuredClone(v))])),
 			};
 		},
+		keys: () => [...values.keys()],
 		async commit(check: StoreCheck, ops: readonly StoreOp[]): Promise<void> {
 			if (((values.get(check.key) as { revision?: number } | undefined)?.revision ?? 0) !== check.revision) throw new StaleWorkspaceError();
 			for (const op of ops) {
@@ -37,18 +38,18 @@ function memoryBackend(): StorageBackend {
 
 interface Device {
 	readonly self: DeviceInfo;
+	readonly backend: StorageBackend;
 	readonly workspace: NotesWorkspace;
 	readonly manager: SyncManager<NotesData, NoteChanges>;
 }
 
 let channels = 0;
-async function device(id: string, name: string): Promise<Device> {
-	const backend = memoryBackend();
+async function device(id: string, name: string, backend = memoryBackend()): Promise<Device> {
 	// (its own channel: devices in one test process mustn't hear each other's saves)
-	const w = workspace('Discipline', { backend: () => backend, channel: `profiles-test-${channels++}` });
-	await w.load();
+	// (the sync's hash, as the apps pass it: the bases it saves are checked with it)
+	const w = await started(workspace('Discipline', { backend: () => backend, channel: `profiles-test-${channels++}`, hash: hashText }));
 	const self: DeviceInfo = { id, name, kind: 'pc' };
-	return { self, workspace: w, manager: new SyncManager({ workspace: w, format, names, report: () => {} }, () => self) };
+	return { self, backend, workspace: w, manager: new SyncManager({ workspace: w, format, names, report: () => {} }, () => self) };
 }
 
 /** Connects two managers (messages delivered asynchronously, in order) */
@@ -66,6 +67,17 @@ function connect(a: { manager: SyncManager<NotesData, NoteChanges>; self: Device
 		ha.closed();
 		hb.closed();
 	};
+}
+
+/** The device's stored data as a version before data sets wrote it (no `dataset` anywhere); its bases stay */
+async function withoutDatasets(backend: StorageBackend): Promise<void> {
+	const keys = (backend as StorageBackend & { keys(): string[] }).keys();
+	for (const key of keys) {
+		const value = (await backend.read([key])).values.get(key) as { dataset?: unknown; revision?: number } | undefined;
+		if (!value || typeof value !== 'object' || !('dataset' in value)) continue;
+		const { dataset: _, ...rest } = value;
+		await backend.commit({ key, revision: value.revision ?? 0 }, [{ put: key, value: rest }]);
+	}
 }
 
 const texts = (data: NotesData) => data.notes.map((n) => n.text).sort();
@@ -110,6 +122,25 @@ describe('profiles over the sync', () => {
 		again();
 	});
 
+	it('the only profile deleted on one device: deleted on the other too, and new data syncs on the same connection', async () => {
+		const desk = await device('00000000000000aa', 'Desk');
+		await desk.workspace.edit('Add', (d, now) => addNote(d, 'old', now));
+		const laptop = await device('0000000000000011', 'Laptop');
+		let close = connect(desk, laptop);
+		await vi.waitFor(() => expect(texts(laptop.workspace.current())).toEqual(['old']));
+		await new Promise((r) => setTimeout(r, 50));
+		close();
+		await laptop.workspace.deleteProfile('');
+		close = connect(desk, laptop);
+		await vi.waitFor(() => expect(texts(desk.workspace.current())).toEqual([]));
+		await vi.waitFor(() => expect(desk.workspace.dataset).toBeNull());
+		await desk.workspace.edit('Add', (d, now) => addNote(d, 'new', now));
+		await vi.waitFor(() => expect(texts(laptop.workspace.current())).toEqual(['new']));
+		expect(desk.workspace.profiles).toHaveLength(1);
+		expect(laptop.workspace.profiles).toHaveLength(1);
+		close();
+	});
+
 	it('another device’s unrelated data becomes a profile of its own; nothing is merged', async () => {
 		const desk = await device('00000000000000aa', 'Desk');
 		await desk.workspace.edit('Add', (d, now) => addNote(d, 'mine', now));
@@ -147,5 +178,109 @@ describe('profiles over the sync', () => {
 		expect(old.workspace.profiles).toHaveLength(1);
 		close();
 		expect(EMPTY.notes).toEqual([]);
+	});
+
+	it('two devices that synced before data sets existed keep syncing, as one data set, without asking', async () => {
+		let desk = await device('00000000000000aa', 'Desk');
+		await desk.workspace.edit('Add', (d, now) => addNote(d, 'shared', now));
+		let laptop = await device('0000000000000011', 'Laptop');
+		let close = connect(desk, laptop);
+		await vi.waitFor(() => expect(texts(laptop.workspace.current())).toEqual(['shared']));
+		await new Promise((r) => setTimeout(r, 50));
+		close();
+		// (as a version before data sets stored it: no data set; each keeps its base for the other)
+		await withoutDatasets(desk.backend);
+		await withoutDatasets(laptop.backend);
+		desk = await device(desk.self.id, 'Desk', desk.backend as ReturnType<typeof memoryBackend>);
+		laptop = await device(laptop.self.id, 'Laptop', laptop.backend as ReturnType<typeof memoryBackend>);
+		expect(desk.workspace.dataset).toBeNull();
+		await desk.workspace.edit('Add', (d, now) => addNote(d, 'desk', now));
+		// (a deletion on one side: only their shared base makes it count)
+		await laptop.workspace.edit('Delete', (d) => deleteNote(d, d.notes[0]!.id));
+		close = connect(desk, laptop);
+		for (const d of [desk, laptop]) await vi.waitFor(() => expect(texts(d.workspace.current())).toEqual(['desk']));
+		await new Promise((r) => setTimeout(r, 50));
+		expect(desk.workspace.profiles).toHaveLength(1);
+		expect(laptop.workspace.profiles).toHaveLength(1);
+		expect(desk.workspace.dataset?.id).toBeTruthy();
+		expect(laptop.workspace.dataset?.id).toBe(desk.workspace.dataset?.id);
+		expect(desk.manager.unrelated).toEqual({});
+		close();
+	});
+
+	it('three devices that synced before data sets existed, connected at once: one data set everywhere, no second profile', async () => {
+		const ids = ['00000000000000a1', '00000000000000a2', 'ffffffffffffff01'];
+		let [pc1, pc2, phone] = await Promise.all(ids.map((id, i) => device(id, ['PC1', 'PC2', 'Phone'][i]!)));
+		await pc1!.workspace.edit('Add', (d, now) => addNote(d, 'shared', now));
+		for (const [a, b] of [[pc1!, pc2!], [pc1!, phone!], [pc2!, phone!]] as const) {
+			const close = connect(a, b);
+			await vi.waitFor(() => expect(texts(b.workspace.current())).toEqual(['shared']));
+			await new Promise((r) => setTimeout(r, 50));
+			close();
+		}
+		for (const d of [pc1!, pc2!, phone!]) await withoutDatasets(d.backend);
+		[pc1, pc2, phone] = await Promise.all([pc1!, pc2!, phone!].map((d) => device(d.self.id, d.self.name, d.backend as ReturnType<typeof memoryBackend>)));
+		await phone!.workspace.edit('Add', (d, now) => addNote(d, 'phone', now));
+		// (the phone with both PCs at once: each PC merges toward it)
+		const closes = [connect(pc1!, phone!), connect(pc2!, phone!)];
+		await new Promise((r) => setTimeout(r, 300));
+		closes.push(connect(pc1!, pc2!));
+		for (const d of [pc1!, pc2!, phone!]) await vi.waitFor(() => expect(texts(d.workspace.current())).toEqual(['phone', 'shared']), { timeout: 5000 });
+		await vi.waitFor(() => {
+			const sets = [pc1!, pc2!, phone!].map((d) => d.workspace.profiles.map((p) => p.dataset?.id ?? null));
+			expect(sets.map((s) => s.length)).toEqual([1, 1, 1]);
+			expect(new Set(sets.flat()).size).toBe(1);
+		}, { timeout: 5000 });
+		for (const close of closes) close();
+	});
+
+	it('only one side kept its base (the other lost its data): its data reaches the other device', async () => {
+		let desk = await device('00000000000000aa', 'Desk');
+		await desk.workspace.edit('Add', (d, now) => addNote(d, 'shared', now));
+		let phone = await device('ffffffffffffff01', 'Phone');
+		let close = connect(desk, phone);
+		await vi.waitFor(() => expect(texts(phone.workspace.current())).toEqual(['shared']));
+		await new Promise((r) => setTimeout(r, 50));
+		close();
+		await withoutDatasets(phone.backend);
+		phone = await device(phone.self.id, 'Phone', phone.backend as ReturnType<typeof memoryBackend>);
+		// (the PC, the merger, starts over: no data, no base)
+		desk = await device(desk.self.id, 'Desk');
+		close = connect(desk, phone);
+		await vi.waitFor(() => expect(texts(desk.workspace.current())).toEqual(['shared']));
+		expect(desk.workspace.profiles).toHaveLength(1);
+		expect(phone.workspace.profiles).toHaveLength(1);
+		close();
+	});
+
+	it('the same with one side on an older version (no profiles): its base still vouches while there is one profile', async () => {
+		let desk = await device('00000000000000aa', 'Desk');
+		await desk.workspace.edit('Add', (d, now) => addNote(d, 'shared', now));
+		let old = await device('0000000000000011', 'Old');
+		let close = connect(desk, old);
+		await vi.waitFor(() => expect(texts(old.workspace.current())).toEqual(['shared']));
+		await new Promise((r) => setTimeout(r, 50));
+		close();
+		await withoutDatasets(desk.backend);
+		await withoutDatasets(old.backend);
+		desk = await device(desk.self.id, 'Desk', desk.backend as ReturnType<typeof memoryBackend>);
+		old = await device(old.self.id, 'Old', old.backend as ReturnType<typeof memoryBackend>);
+		await desk.workspace.edit('Add', (d, now) => addNote(d, 'desk', now));
+		await old.workspace.edit('Delete', (d) => deleteNote(d, d.notes[0]!.id));
+		const plain: SyncWorkspace<NotesData> = {
+			current: () => old.workspace.current(),
+			transact: (peer, change) => old.workspace.transact(peer, change),
+			ensureDataset: (n) => old.workspace.ensureDataset(n),
+			isEmpty: (d) => old.workspace.isEmpty(d),
+			onChange: (l) => old.workspace.onChange(l),
+			onDatasetChange: (l) => old.workspace.onDatasetChange(l),
+			forgetPeer: (p) => old.workspace.forgetPeer(p),
+		};
+		const oldManager = new SyncManager({ workspace: plain, format, names, report: () => {} }, () => old.self);
+		close = connect(desk, { manager: oldManager, self: old.self });
+		for (const w of [desk.workspace, old.workspace]) await vi.waitFor(() => expect(texts(w.current())).toEqual(['desk']));
+		expect(desk.manager.unrelated).toEqual({});
+		expect(old.workspace.dataset?.id).toBe(desk.workspace.dataset?.id);
+		close();
 	});
 });

@@ -38,8 +38,11 @@ export type SyncMessage =
 
 /** A device's profiles, as it tells them (each a data set; the deleted ones by id, never brought back) */
 export interface ProfilesInfo {
-	readonly list: readonly { readonly dataset: Dataset; readonly empty: boolean }[];
+	/** `based` (optional): the profile keeps a base for the device it's told to (they synced before) */
+	readonly list: readonly { readonly dataset: Dataset; readonly empty: boolean; readonly based?: true }[];
 	readonly deleted: readonly { readonly id: string; readonly at: number }[];
+	/** A profile here synced with the device told before data sets existed and waits for a data set (it takes that device's) */
+	readonly waiting?: true;
 }
 
 /**

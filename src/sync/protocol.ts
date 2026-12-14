@@ -158,8 +158,10 @@ export interface PeerSessionOptions<D extends object, S> {
 	 * Data sets are related only by their id, or when one side has no data (not by a base kept for
 	 * the other device: with profiles, that base may be another profile's). For a device with
 	 * profiles talking to one on an older version, whose session follows whichever profile is shown.
+	 * Asked each time (a function): with a single profile, a base still relates them (devices that
+	 * synced before data sets existed).
 	 */
-	readonly strictDatasets?: boolean;
+	readonly strictDatasets?: boolean | (() => boolean);
 }
 
 /**
@@ -188,6 +190,10 @@ export class PeerSession<D extends object, S> {
 	#mine: Dataset | null = null;
 	/** The other side's data set, as its `hello` named it (null: an older version, no check) */
 	#theirs: Dataset | null = null;
+	#strict(): boolean {
+		const strict = this.#options.strictDatasets;
+		return typeof strict === 'function' ? strict() : strict === true;
+	}
 	/** Client: the merger said the data sets aren't related; no rounds until it says `changed` or `combine()` */
 	#unrelated = false;
 	/** Client: send `combine` with the next state */
@@ -225,7 +231,14 @@ export class PeerSession<D extends object, S> {
 		// (a store without data sets: introduced at once, as always)
 		if (!store.ensureDataset && !this.#options.profiles) return hello(null, undefined);
 		this.#queue = this.#queue
-			.then(async () => hello(store.ensureDataset ? await this.#readDataset() : null, await this.#options.profiles?.()))
+			.then(async () => {
+				if (!this.#options.profiles) return hello(store.ensureDataset ? await this.#readDataset() : null, undefined);
+				// (with profiles: none made for data from before data sets that synced with this device: it
+				// takes the other side's data set, see the manager's `takeProfiles`)
+				const based = store.dataset ? false : await store.transact(this.#options.peerId, (working, base) => ({ working, base, value: base !== null }));
+				const dataset = based ? null : store.ensureDataset ? await this.#readDataset() : null;
+				return hello(dataset, await this.#options.profiles());
+			})
 			.catch((e: unknown) => this.#fail(e instanceof Error ? e : new Error(String(e))));
 	}
 
@@ -364,7 +377,7 @@ export class PeerSession<D extends object, S> {
 		const { working, base, stored } = await this.#options.store.transact(peer.id, (working, base, stored) => ({ working, base, value: { working, base, stored } }));
 		// (profiles here, an older device there: another profile shown now isn't the data set it has)
 		const theirs = this.#theirs;
-		if (this.#options.strictDatasets && theirs && dataset && theirs.id !== dataset.id && !this.#combining() && !(this.#options.store.isEmpty?.(working) ?? false)) {
+		if (this.#strict() && theirs && dataset && theirs.id !== dataset.id && !this.#combining() && !(this.#options.store.isEmpty?.(working) ?? false)) {
 			this.#inRound = false;
 			this.#again = false;
 			this.#unrelated = true;
@@ -466,7 +479,7 @@ export class PeerSession<D extends object, S> {
 					mine.id === theirsDataset.id ||
 					// (they synced before: from before data sets, or one side lost its base; with profiles that
 					// base may be another profile's)
-					(stored !== null && !this.#options.strictDatasets) ||
+					(stored !== null && !this.#strict()) ||
 					isEmpty(working) ||
 					isEmpty(theirs) ||
 					combine ||
