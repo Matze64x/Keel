@@ -143,6 +143,11 @@ export interface PeerSessionOptions<D extends object, S> {
 	readonly onSynced?: (report: SyncReport<S>) => void;
 	/** The session can't go on (wrong version, invalid data, …); the transport should close the connection */
 	readonly onFailed?: (error: Error) => void;
+	/**
+	 * The session's data is gone (its profile was deleted here): a failure then tells the other side
+	 * nothing (it hears of the deletion) before `onFailed`
+	 */
+	readonly gone?: () => boolean;
 	/** Merger: the user chose to combine this device's data set with the other's (see `combine()`) */
 	readonly allowCombine?: () => boolean;
 	/** The data sets aren't related: nothing was merged (until `combine()`) */
@@ -306,9 +311,10 @@ export class PeerSession<D extends object, S> {
 	}
 
 	#fail(error: Error): void {
-		if (this.#failed) return;
+		// (closed, e.g. replaced by a new session for the same profile: a round still under way ends quietly)
+		if (this.#failed || this.#closed) return;
 		this.#failed = true;
-		if (!(error instanceof RemoteError)) this.#options.send({ type: 'error', message: error.message });
+		if (!(error instanceof RemoteError) && !this.#options.gone?.()) this.#options.send({ type: 'error', message: error.message });
 		this.#options.onFailed?.(error);
 	}
 

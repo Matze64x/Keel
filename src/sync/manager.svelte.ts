@@ -196,6 +196,8 @@ export class SyncManager<D extends object, S> {
 		const theirIds = new Set<string>();
 		/** Telling and taking profiles, one at a time */
 		let profilesQueue: Promise<unknown> = Promise.resolve();
+		/** The profile with this data set was deleted here (or got another data set id) */
+		const profileGone = (id: string): boolean => !!profiled && (profiled.deletedProfiles.some((d) => d.id === id) || profiled.profileOf(id) === null);
 		const sendProfile = (id: string) => (message: SyncMessage) => connection.send(JSON.stringify({ type: 'profile', id, message }));
 		const newSession = (again = false, profile: { id: string; store: SyncStore<D> } | null = null): PeerSession<D, S> =>
 			new PeerSession({
@@ -239,7 +241,13 @@ export class SyncManager<D extends object, S> {
 					hooks.synced?.();
 					if (format.total(report.changes) > 0) notify(report);
 				},
+				...(profile && profiled ? { gone: () => profileGone(profile.id) } : {}),
 				onFailed: (error) => {
+					// (a round still under way in a profile deleted here: its session just ends, the other side hears of the deletion)
+					if (profile && profileGone(profile.id)) {
+						log.info('sync', `A deleted profile stopped syncing with ${attached.state.peer?.name ?? connection.peerId}`);
+						return closeProfile(profile.id);
+					}
 					logFailure(error.message);
 					this.#update(attached, { error: error.message });
 					this.#problem(connection.peerId, error.message);

@@ -63,6 +63,8 @@ abstract class Storage {
 	// One channel for sending and receiving: a channel doesn't receive its own messages, so a tab is
 	// only told about saves of other tabs (a second channel object in the same tab would hear them).
 	readonly #channel: BroadcastChannel | null;
+	/** Let go of (`close`): a save still under way when its profile was deleted tells no other tab */
+	#closed = false;
 
 	constructor(
 		/** The key whose value holds the revision */
@@ -91,7 +93,7 @@ abstract class Storage {
 	async destroy(revision: number): Promise<void> {
 		const { keys, prefixes } = this.own();
 		await this.backend.commit({ key: this.key, revision }, [...prefixes.map((p) => ({ deletePrefix: p })), ...keys.map((k) => ({ delete: k }))]);
-		this.#channel?.postMessage('saved');
+		this.#tell();
 	}
 
 	/** Whether any device's base is stored (the data was synced before) */
@@ -101,7 +103,13 @@ abstract class Storage {
 
 	/** Lets go of the BroadcastChannel (a profile no longer shown, or deleted) */
 	close(): void {
+		this.#closed = true;
 		this.#channel?.close();
+	}
+
+	/** Tells other tabs about a save (not once closed: a closed channel throws) */
+	#tell(): void {
+		if (!this.#closed) this.#channel?.postMessage('saved');
 	}
 
 	/** Another value through this storage's backend (the profile index, kept next to the first profile's keys) */
@@ -115,7 +123,7 @@ abstract class Storage {
 	 */
 	async writeValue(key: string, revision: number, value: unknown): Promise<void> {
 		await this.backend.commit({ key, revision }, [{ put: key, value }]);
-		this.#channel?.postMessage('saved');
+		this.#tell();
 	}
 
 	#baseKey(peer: string): string {
@@ -163,7 +171,7 @@ abstract class Storage {
 		if (base === 'forget all') ops.push({ deletePrefix: this.#basePrefix });
 		else if (base) ops.push(base.value ? { put: this.#baseKey(base.peer), value: base.value } : { delete: this.#baseKey(base.peer) });
 		await this.backend.commit({ key: this.key, revision }, ops);
-		this.#channel?.postMessage('saved');
+		this.#tell();
 		return revision + 1;
 	}
 }
