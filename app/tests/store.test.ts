@@ -3,6 +3,7 @@
  * wins, removals stay removed), malformed entries left out, saved through the desktop side.
  */
 import { describe, expect, it } from 'vitest';
+import { profileText } from '../src/model';
 import { DeviceStore, EMPTY, merged, parsed } from '../src/store.svelte';
 import { settle, twoPcs } from './helpers';
 
@@ -65,5 +66,22 @@ describe('Keel’s device list', () => {
 		deskStore.putDevice({ id: 'p', name: 'iPhone', kind: 'phone' });
 		await settle();
 		expect(laptopStore.device('p')?.name).toBe('iPhone');
+	});
+});
+
+describe('profile names in the grid', () => {
+	const home = { id: 'a', name: 'Home', renamedAt: 1 };
+	const work = { id: 'b', name: 'Work', renamedAt: 1 };
+	it('lists every profile, the shown one by its newest name; an out-of-date list names only the shown one', () => {
+		expect(profileText({ dataset: home, profiles: [home, work] })).toBe('Home, Work');
+		// (renamed in Keel: the shown one's record is newer than the list)
+		expect(profileText({ dataset: { ...home, name: 'Family', renamedAt: 2 }, profiles: [home, work] })).toBe('Family, Work');
+		// (a list without the shown one: from before the app agreed on another data set, or an older version)
+		expect(profileText({ dataset: { id: 'c', name: 'Other', renamedAt: 0 }, profiles: [home, work] })).toBe('Other');
+		expect(profileText({ dataset: home, profiles: null })).toBe('Home');
+		expect(profileText({ dataset: null, profiles: [] })).toBe('No profile');
+		// (the last one deleted: its record stays behind)
+		expect(profileText({ dataset: home, profiles: [] })).toBe('No profile');
+		expect(profileText({ dataset: null, profiles: null })).toBe('Profile not known');
 	});
 });

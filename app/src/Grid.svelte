@@ -9,7 +9,7 @@
 	import { backUpAllTo, renameDevice, type Context } from './actions';
 	import { chooseFolder, joinPath } from './dialogs';
 	import CopySettings from './CopySettings.svelte';
-	import { placeText, type Copy, type Grid } from './model';
+	import { placeText, profileText, type Copy, type Grid } from './model';
 	import type { PhysicalDevice } from './store.svelte';
 
 	let { grid, ctx, thisPcId }: { grid: Grid; ctx: Context; thisPcId: string | null } = $props();
@@ -89,7 +89,7 @@
 	<span class="place" class:live={copy.locked === ''}>{#if copy.locked === ''}<span class="dot" aria-hidden="true">●</span> {/if}{placeText(copy)}</span>
 	{#if deviceName !== null && copy.name !== deviceName}<span class="alias">“{copy.name}”</span>{/if}
 	<span class="facts"
-		>{copy.dataset ? copy.dataset.name : 'Data set not known'} · {copy.pcs === null ? '?' : copy.pcs.length} PC{copy.pcs?.length === 1 ? '' : 's'}{copy.kind === 'pc'
+		>{profileText(copy)} · {copy.pcs === null ? '?' : copy.pcs.length} PC{copy.pcs?.length === 1 ? '' : 's'}{copy.kind === 'pc'
 			? ` · ${copy.phones.length} phone${copy.phones.length === 1 ? '' : 's'}`
 			: ''}</span
 	>

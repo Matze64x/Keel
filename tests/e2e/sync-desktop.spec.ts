@@ -136,6 +136,7 @@ async function installFakeTauri(page: Page) {
 				// the phone's side runs in the test
 				sync_send: ({ conn, text }) => (window as never as { __toPhone: (conn: number, text: string) => Promise<void> }).__toPhone(conn as number, text as string),
 				sync_close: ({ conn }) => void fake.calls.push(`close ${conn}`),
+				sync_set_profiles: ({ profiles }) => (fake.calls.push(`profiles ${(profiles as { name: string }[]).map((p) => p.name).join(',')}`), info()),
 				// (Keel's desktop app's link; Keel syncing for the app answers its calls as the app's Rust side would)
 				keel_local_send: ({ text }) => {
 					fake.calls.push(`keel ${text as string}`);
@@ -490,6 +491,22 @@ test('networking is off at every start; the header switch turns it on and off', 
 	await syncSwitch(page).uncheck();
 	await expect.poll(async () => (await fake(page)).calls).toEqual(expect.arrayContaining(['enabled true', 'enabled false']));
 	await expect(syncState(page)).toHaveText('Sync off');
+});
+
+test('every profile’s name is mirrored in sync.json for Keel’s grid, as profiles come and go', async ({ page }) => {
+	await makeProfile(page, 'Mine');
+	await expect.poll(async () => (await fake(page)).calls).toContain('profiles Mine');
+	await page.getByRole('button', { name: 'Settings' }).click();
+	const settings = page.getByRole('dialog', { name: 'Settings' });
+	await settings.getByRole('button', { name: 'Data', exact: true }).click();
+	const data = settings.getByRole('region', { name: 'Data' });
+	await data.getByRole('button', { name: 'New profile…' }).click();
+	await data.getByLabel('New profile').fill('Work');
+	await data.getByRole('button', { name: 'Make' }).click();
+	await expect.poll(async () => (await fake(page)).calls).toContain('profiles Mine,Work');
+	await data.getByRole('button', { name: 'Delete Mine…' }).click();
+	await page.getByRole('dialog', { name: 'Delete “Mine”?' }).getByRole('button', { name: 'Delete', exact: true }).click();
+	await expect.poll(async () => (await fake(page)).calls.at(-1)).toBe('profiles Work');
 });
 
 test('a phone with another data set: nothing merged, Settings says so with both names; Combine merges them', async ({ page }) => {

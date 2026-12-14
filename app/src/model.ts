@@ -28,6 +28,8 @@ export interface Copy {
 	/** The device's name in the app */
 	readonly name: string;
 	readonly dataset: Dataset | null;
+	/** Every profile's data set (null: not known, a version from before profiles) */
+	readonly profiles: readonly Dataset[] | null;
 	/** Its PCs (null: not known yet, e.g. a phone that hasn't answered) */
 	readonly pcs: readonly PairedSeen[] | null;
 	readonly phones: readonly PairedSeen[];
@@ -134,6 +136,7 @@ export function buildGrid(input: GridInput): Grid {
 			kind: 'pc',
 			name: app.deviceName ?? 'PC',
 			dataset: app.dataset,
+			profiles: app.profiles,
 			pcs,
 			phones,
 			...pcSettings(app.settings),
@@ -157,6 +160,7 @@ export function buildGrid(input: GridInput): Grid {
 				kind: 'pc',
 				name: app.deviceName ?? peer.name,
 				dataset: app.dataset ?? null,
+				profiles: app.profiles ?? null,
 				pcs,
 				phones,
 				...pcSettings(app.settings),
@@ -178,6 +182,7 @@ export function buildGrid(input: GridInput): Grid {
 			kind: 'phone',
 			name: session.name,
 			dataset: session.dataset,
+			profiles: session.profiles,
 			pcs,
 			phones: [],
 			updates: session.updates,
@@ -199,6 +204,7 @@ export function buildGrid(input: GridInput): Grid {
 				kind: 'phone',
 				name: session.name,
 				dataset: session.dataset,
+				profiles: session.profiles ?? null,
 				pcs,
 				phones: [],
 				updates: session.updates ?? null,
@@ -219,6 +225,7 @@ export function buildGrid(input: GridInput): Grid {
 			kind: seen.kind,
 			name: seen.name,
 			dataset: seen.dataset,
+			profiles: seen.profiles ?? null,
 			pcs: seen.pcs,
 			phones: seen.phones,
 			updates: seen.updates ?? null,
@@ -233,7 +240,7 @@ export function buildGrid(input: GridInput): Grid {
 	// only heard of
 	for (const [key, h] of heard) {
 		if (copies.has(key) || !known.some((k) => k.identifier === h.identifier)) continue;
-		put({ ...h, dataset: null, pcs: null, phones: [], updates: null, backup: null, address: null, place: { at: 'away', seenAt: null }, locked: away(h.kind, input.connected) });
+		put({ ...h, dataset: null, profiles: null, pcs: null, phones: [], updates: null, backup: null, address: null, place: { at: 'away', seenAt: null }, locked: away(h.kind, input.connected) });
 	}
 
 	// rows: the devices with a copy on them (this PC always), by name
@@ -320,4 +327,18 @@ export function placeText(copy: Copy): string {
 		case 'away':
 			return copy.place.seenAt ? seenText(copy.place.seenAt) : 'Not seen yet';
 	}
+}
+
+/**
+ * A copy's profiles' names, as the grid shows them. The shown one's record (`dataset`) is the newest
+ * (Keel renames it there): its name wins; a list without it is out of date (an app on a version
+ * before profiles, which Keel's stand-in gave a list once) and only the shown one is named.
+ */
+export function profileText(copy: Pick<Copy, 'dataset' | 'profiles'>): string {
+	const list = copy.profiles;
+	const shown = copy.dataset;
+	// (none: the shown one's record stays behind when the last profile is deleted)
+	if (list?.length === 0) return 'No profile';
+	if (!list || (shown && !list.some((p) => p.id === shown.id))) return shown ? shown.name : 'Profile not known';
+	return list.map((p) => (p.id === shown?.id ? shown.name : p.name)).join(', ');
 }

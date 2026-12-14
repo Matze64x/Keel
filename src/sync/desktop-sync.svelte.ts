@@ -27,6 +27,7 @@ import { errorMessage } from '../ui/errors';
 import { notices } from '../ui/notice-list.svelte';
 import { SyncManager, type ManagerState } from './manager.svelte';
 import { checkNames, type SyncNames, type SyncOptions } from './options';
+import { profilesMirror, profilesOf } from './profiles-mirror';
 import type { Dataset } from './types';
 
 export interface DesktopInfo {
@@ -362,9 +363,11 @@ export class DesktopSync<D extends object, S> {
 			log.error('sync', `Sync can’t start: ${this.problem}`);
 		}
 		const stopMirroring = this.#options.workspace.onDatasetChange?.(() => void this.#mirrorDataset()) ?? (() => {});
+		const stopProfiles = profilesOf(this.#options.workspace)?.onProfilesChange(() => void this.#mirrorProfiles()) ?? (() => {});
 		return () => {
 			for (const stop of stops) stop();
 			stopMirroring();
+			stopProfiles();
 			this.manager.stop();
 		};
 	}
@@ -421,6 +424,7 @@ export class DesktopSync<D extends object, S> {
 	 * Keel left there while the app was closed. Quiet if it can't (an older desktop side, data not loaded).
 	 */
 	async #mirrorDataset(): Promise<void> {
+		void this.#mirrorProfiles();
 		const store = this.#options.workspace;
 		const mirrored = this.info?.dataset;
 		try {
@@ -436,6 +440,31 @@ export class DesktopSync<D extends object, S> {
 			log.info('sync', `Data set not mirrored for Keel: ${errorMessage(e)}`);
 		}
 	}
+
+	/** What `#mirrorProfiles` mirrored last (the same isn't written again) */
+	#profilesMirrored: string | null = null;
+
+	/** Keeps every profile's data set mirrored in sync.json, for Keel's grid. Quiet if it can't (an older desktop side). */
+	async #mirrorProfiles(): Promise<void> {
+		const workspace = profilesOf(this.#options.workspace);
+		if (!workspace) return;
+		const profiles = profilesMirror(workspace);
+		const text = JSON.stringify(profiles);
+		if (profiles === null || text === this.#profilesMirrored) return;
+		this.#profilesMirrored = text;
+		// (one after the other: a later list never lands before an earlier one)
+		const run = this.#profilesQueue.then(async () => {
+			try {
+				await this.#call('sync_set_profiles', { profiles });
+			} catch (e) {
+				if (this.#profilesMirrored === text) this.#profilesMirrored = null;
+				log.info('sync', `Profiles not mirrored for Keel: ${errorMessage(e)}`);
+			}
+		});
+		this.#profilesQueue = run;
+		await run;
+	}
+	#profilesQueue: Promise<void> = Promise.resolve();
 
 	#askEvent(event: AskEvent): void {
 		switch (event.state) {

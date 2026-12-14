@@ -123,6 +123,20 @@ pub struct DatasetMirror {
     pub renamed_at: u64,
 }
 
+/// The most profiles a mirror keeps (more are left out)
+pub const MAX_PROFILES: usize = 100;
+
+/// A list of profiles as it comes from a page or another PC's Keel: the valid ones, each id once
+pub fn checked_profiles(profiles: Vec<DatasetMirror>) -> Vec<DatasetMirror> {
+    let mut out: Vec<DatasetMirror> = Vec::new();
+    for p in profiles.into_iter().filter_map(DatasetMirror::checked) {
+        if out.len() < MAX_PROFILES && !out.iter().any(|q| q.id == p.id) {
+            out.push(p);
+        }
+    }
+    out
+}
+
 impl DatasetMirror {
     /// Checked as it comes from a page or another PC's Keel (None: not valid)
     pub fn checked(self) -> Option<Self> {
@@ -155,6 +169,11 @@ pub struct SyncState {
     /// at its next start. Added 2026-12-11 (missing before).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dataset: Option<DatasetMirror>,
+    /// Every profile's data set (keel/workspace's profiles, in their order; empty: the app has no
+    /// profile now), mirrored by the app so Keel's desktop app shows them all. Added 2026-12-15
+    /// (missing: an older version, not known).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profiles: Option<Vec<DatasetMirror>>,
     /// PCs and phones the user removed (their ids): one that asks to sync again is refused without
     /// asking the user; pairing again takes it off. Added 2026-12-11.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -260,6 +279,7 @@ impl SyncState {
             phones: Vec::new(),
             pcs: Vec::new(),
             dataset: None,
+            profiles: None,
             removed: Vec::new(),
             blocked: Vec::new(),
             refuse_requests: false,
@@ -489,6 +509,24 @@ mod tests {
         assert!(back.other.is_empty());
         assert_eq!(DatasetMirror { id: "a b".into(), name: "x".into(), renamed_at: 0 }.checked(), None);
         assert_eq!(DatasetMirror { id: "a".into(), name: " ".into(), renamed_at: 0 }.checked(), None);
+    }
+
+    #[test]
+    fn the_profiles_mirror_is_optional_checked_and_each_id_once() {
+        let mut state = SyncState::create(&[1], &[2], 47680);
+        assert!(!serde_json::to_string(&state).unwrap().contains("profiles"), "missing: not known");
+        let home = DatasetMirror { id: "a".into(), name: "Home".into(), renamed_at: 0 };
+        let work = DatasetMirror { id: "b".into(), name: " Work ".into(), renamed_at: 3 };
+        let bad = DatasetMirror { id: "c d".into(), name: "x".into(), renamed_at: 0 };
+        state.profiles = Some(checked_profiles(vec![home.clone(), bad, work, home.clone()]));
+        let back = SyncState::parse(&serde_json::to_string(&state).unwrap(), 47680).unwrap();
+        assert_eq!(back.profiles, Some(vec![home, DatasetMirror { id: "b".into(), name: "Work".into(), renamed_at: 3 }]));
+        // (none now: an empty list, not "not known")
+        state.profiles = Some(vec![]);
+        let back = SyncState::parse(&serde_json::to_string(&state).unwrap(), 47680).unwrap();
+        assert_eq!(back.profiles, Some(vec![]));
+        let many = (0..150).map(|i| DatasetMirror { id: format!("p{i}"), name: "n".into(), renamed_at: 0 }).collect();
+        assert_eq!(checked_profiles(many).len(), MAX_PROFILES);
     }
 
     #[test]

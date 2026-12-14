@@ -4,7 +4,7 @@
  * other, a deleted one goes there too, a new install's blank profile becomes the other's first, and
  * a device on an older version syncs the shown profile only, as before.
  */
-import { hashText, SyncManager, type DeviceInfo, type SyncFormat, type SyncWorkspace } from 'keel/sync';
+import { hashText, profilesMirror, SyncManager, type DeviceInfo, type SyncFormat, type SyncWorkspace } from 'keel/sync';
 import { StaleWorkspaceError, type StorageBackend, type StoreCheck, type StoreOp, type StoreRead } from 'keel/workspace';
 import { describe, expect, it, vi } from 'vitest';
 import { addNote, deleteNote, EMPTY, FORMAT_VERSION, mergeNotes, parseNotes, serializeNotes, summarizeNotes, totalNoteChanges, type NoteChanges, type NotesData } from '../../demo/src/notes';
@@ -314,5 +314,15 @@ describe('profiles over the sync', () => {
 		expect(desk.manager.unrelated).toEqual({});
 		expect(old.workspace.dataset?.id).toBe(desk.workspace.dataset?.id);
 		close();
+	});
+});
+
+describe('the profiles’ mirror for Keel’s grid', () => {
+	it('every profile’s data set, each once; none while one has no data set yet (it would read as fewer)', () => {
+		const view = (datasets: ({ id: string; name: string; renamedAt: number } | null)[]) => ({ profiles: datasets.map((dataset) => ({ dataset })), onProfilesChange: () => () => {} });
+		const a = { id: 'a', name: 'A', renamedAt: 0 };
+		expect(profilesMirror(view([a, { id: 'b', name: 'B', renamedAt: 1 }, a]))).toEqual([a, { id: 'b', name: 'B', renamedAt: 1 }]);
+		expect(profilesMirror(view([]))).toEqual([]);
+		expect(profilesMirror(view([a, null]))).toBeNull();
 	});
 });

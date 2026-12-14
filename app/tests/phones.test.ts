@@ -143,6 +143,23 @@ describe('phones connected to Keel', () => {
 		expect(copyOf(desk, hub, ctx, PHONE.id)).toMatchObject({ name: 'Pocket', dataset: { id: 'ds1', name: 'Home' } });
 	});
 
+	it('the phone’s profiles, from its sync’s hello and when they change, show in the grid', async () => {
+		const { desk, hub, ctx } = await connected();
+		phone(desk, [{ pcId: 'dev-desk', name: 'desk' }]);
+		await phoneConnects(desk);
+		const mine = { id: 'ds1', name: 'Mine', renamedAt: 0 };
+		const ours = { id: 'ds2', name: 'Ours', renamedAt: 5 };
+		const say = (message: object) => desk.emit('keel-phone', { identifier: DISCIPLINE, event: 'message', conn: 3, text: JSON.stringify(message) });
+		say({ type: 'hello', protocol: 1, format: 1, device: PHONE, dataset: mine, profiles: { list: [{ dataset: mine, empty: false }, { dataset: ours, empty: true }, { dataset: { id: 7 } }], deleted: [] } });
+		await settle();
+		expect(copyOf(desk, hub, ctx, PHONE.id).profiles).toEqual([mine, ours]);
+		say({ type: 'profiles', list: [{ dataset: ours, empty: false }], deleted: [{ id: 'ds1', at: 1 }] });
+		await settle();
+		expect(copyOf(desk, hub, ctx, PHONE.id).profiles).toEqual([ours]);
+		// (this PC's app tells its own in sync.json)
+		expect(copyOf(desk, hub, ctx, desk.discipline.deviceId!).profiles).toBeNull();
+	});
+
 	it('a phone from before renames (no `device` in its answer): it says to update the app', async () => {
 		const { desk, hub, ctx } = await connected();
 		phone(desk, [{ pcId: 'dev-desk', name: 'desk' }], { renames: false });

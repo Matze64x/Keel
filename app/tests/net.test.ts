@@ -15,6 +15,19 @@ describe('Keel ↔ Keel', () => {
 		expect(laptopOnDesk(desk)).toMatchObject({ here: false, there: false });
 	});
 
+	it('each app’s profiles go along (an older Keel’s inventory has none: not known)', async () => {
+		const { desk, laptop } = await twoPcs();
+		expect(desk.net.peers['laptop']?.apps[0]?.profiles).toBeNull();
+		const profiles = [
+			{ id: 'ds1', name: 'Mine', renamedAt: 0 },
+			{ id: 'ds2', name: 'Ours', renamedAt: 3 },
+		];
+		laptop.discipline = { ...laptop.discipline, profiles };
+		laptop.net.sendInventory();
+		await settle();
+		expect(desk.net.peers['laptop']?.apps[0]?.profiles).toEqual(profiles);
+	});
+
 	it('pairing an app: both copies know each other (with their keys and addresses)', async () => {
 		const { desk, laptop } = await twoPcs();
 		await pairApp(desk.net, desk.local, desk.discipline, laptopOnDesk(desk));

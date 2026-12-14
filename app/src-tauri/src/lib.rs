@@ -60,6 +60,8 @@ pub struct AppView {
     pcs: Vec<Device>,
     /// The app's data set as it mirrors it (null: not yet, or a version from before 2026-12-11)
     dataset: Option<DatasetMirror>,
+    /// Every profile's data set as the app mirrors them (null: not known, a version from before 2026-12-15)
+    profiles: Option<Vec<DatasetMirror>>,
     /// Keel answers phones in its place right now
     served: bool,
     /// Its keel-settings.json (null: none, the app isn't on a version that has it, or damaged)
@@ -147,6 +149,7 @@ fn view(app: InstalledApp, served: bool) -> AppView {
         phones: sync.as_ref().map(|s| s.phones.iter().map(|p| device(&p.id, &p.name, p.paired_at, None)).collect()).unwrap_or_default(),
         pcs: sync.as_ref().map(|s| s.pcs.iter().map(|p| device(&p.id, &p.name, p.paired_at, Some(&p.fingerprint))).collect()).unwrap_or_default(),
         dataset: sync.as_ref().and_then(|s| s.dataset.clone()),
+        profiles: sync.as_ref().and_then(|s| s.profiles.clone()),
         served,
         settings,
         update,
@@ -285,6 +288,7 @@ fn keel_rename_dataset(app: AppHandle, serving: State<'_, Serving>, nets: State<
             if d.renamed_at >= dataset.renamed_at {
                 return false;
             }
+            rename_in_profiles(s, &dataset);
             s.dataset = Some(dataset);
             true
         }
@@ -307,12 +311,35 @@ fn keel_mirror_dataset(app: AppHandle, serving: State<'_, Serving>, nets: State<
         let newer_there = s.dataset.as_ref().is_some_and(|d| d.id == dataset.id && d.renamed_at > dataset.renamed_at);
         let change = !newer_there && s.dataset.as_ref() != Some(&dataset);
         if change {
+            rename_in_profiles(s, &dataset);
             s.dataset = Some(dataset);
         }
         now = s.dataset.clone();
         change
     })?;
     Ok(now)
+}
+
+/// The same data set's entry in the profiles' mirror takes a newer name (Keel renamed the shown one)
+fn rename_in_profiles(s: &mut keel::sync::state::SyncState, dataset: &DatasetMirror) {
+    if let Some(p) = s.profiles.iter_mut().flatten().find(|p| p.id == dataset.id && p.renamed_at < dataset.renamed_at) {
+        p.name = dataset.name.clone();
+        p.renamed_at = dataset.renamed_at;
+    }
+}
+
+/// Mirrors every profile's data set of an app whose data Keel syncs in its place in its sync.json,
+/// as the app's window does
+#[tauri::command(async)]
+fn keel_mirror_profiles(app: AppHandle, serving: State<'_, Serving>, nets: State<'_, Nets>, identifier: String, profiles: Vec<DatasetMirror>) -> Result<(), String> {
+    let profiles = keel::sync::state::checked_profiles(profiles);
+    change_app(&app, &serving, &nets, &identifier, |s| {
+        let change = s.profiles.as_ref() != Some(&profiles);
+        if change {
+            s.profiles = Some(profiles);
+        }
+        change
+    })
 }
 
 /// The updates found for the apps (by identifier), to install; and the apps being updated now
@@ -1344,7 +1371,7 @@ pub fn run() {
         .manage(Clients::default())
         .manage(Nets::default())
         .manage(AppUpdates::default())
-        .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_set_settings, keel_forget, keel_rename, keel_rename_dataset, keel_mirror_dataset, keel_app_update_check, keel_app_update_install, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close, keel_module_read, keel_workspace_open, keel_workspace_read, keel_workspace_commit, keel_pc_send, keel_pc_close, keel_link_open, keel_link_send, keel_link_close, keel_net_start, keel_net_stop, keel_net_call, keel_nets, keel_set_keel_syncs, keel_reach, keel_set_reach, keel_background, keel_set_background, keel_set_autostart, keel_set_connect_at_start, keel_quit])
+        .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_set_settings, keel_forget, keel_rename, keel_rename_dataset, keel_mirror_dataset, keel_mirror_profiles, keel_app_update_check, keel_app_update_install, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close, keel_module_read, keel_workspace_open, keel_workspace_read, keel_workspace_commit, keel_pc_send, keel_pc_close, keel_link_open, keel_link_send, keel_link_close, keel_net_start, keel_net_stop, keel_net_call, keel_nets, keel_set_keel_syncs, keel_reach, keel_set_reach, keel_background, keel_set_background, keel_set_autostart, keel_set_connect_at_start, keel_quit])
         .run(tauri::generate_context!())
         .expect("error while running Keel");
 }

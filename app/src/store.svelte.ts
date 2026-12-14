@@ -47,6 +47,8 @@ export interface CopySeen {
 	/** The device's name in the app */
 	readonly name: string;
 	readonly dataset: Dataset | null;
+	/** Every profile's data set (since 2026-12-15; null or missing: not known) */
+	readonly profiles?: readonly Dataset[] | null;
 	readonly pcs: readonly PairedSeen[];
 	/** (a PC's copy: its phones) */
 	readonly phones: readonly PairedSeen[];
@@ -118,7 +120,7 @@ export function parsed(value: unknown): StoreData {
 		v: 1,
 		devices: entries(value.devices, (d) => str(d.id) && str(d.name) && (d.kind === 'pc' || d.kind === 'phone') && num(d.at)),
 		assignments: entries(value.assignments, (a) => (a.device === null || str(a.device)) && num(a.at)),
-		seen: entries(value.seen, (c) => str(c.identifier) && str(c.copyId) && (c.kind === 'pc' || c.kind === 'phone') && str(c.name) && num(c.seenAt) && dataset(c.dataset) && paired(c.pcs) && paired(c.phones) && optional(c.updates, (u) => u === 'auto' || u === 'ask') && optional(c.backup, backup) && optional(c.address, address)),
+		seen: entries(value.seen, (c) => str(c.identifier) && str(c.copyId) && (c.kind === 'pc' || c.kind === 'phone') && str(c.name) && num(c.seenAt) && dataset(c.dataset) && paired(c.pcs) && paired(c.phones) && optional(c.updates, (u) => u === 'auto' || u === 'ask') && optional(c.backup, backup) && optional(c.address, address) && optional(c.profiles, (l) => Array.isArray(l) && l.length <= 100 && l.every((d) => d !== null && dataset(d)))),
 		pendingNames: entries(value.pendingNames, (p) => str(p.name) && num(p.at)),
 	};
 }

@@ -21,6 +21,7 @@ const app = (identifier: string, extra: Partial<InstalledApp> = {}): InstalledAp
 	phones: [],
 	pcs: [],
 	dataset: null,
+	profiles: null,
 	served: false,
 	settings: { updates: 'auto', backupPath: null, backupWrittenAt: null },
 	update: { version: '2026.1130.7', problem: null },

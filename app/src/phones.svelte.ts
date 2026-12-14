@@ -17,7 +17,7 @@ import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen as tauriListen } from '@tauri-apps/api/event';
 import { log } from 'keel/log';
 import { errorMessage } from 'keel/ui';
-import type { Dataset, InstalledApp } from './apps';
+import { readProfiles, type Dataset, type InstalledApp } from './apps';
 import type { Backend } from './net.svelte';
 import type { DeviceInfo } from 'keel/sync';
 import type { StandInApp, StandIns } from './stand-ins.svelte';
@@ -47,6 +47,8 @@ export interface PhoneSession {
 	/** Its PCs (null until it answered) */
 	readonly pairings: readonly PhonePairing[] | null;
 	readonly dataset: Dataset | null;
+	/** Every profile's data set, from its sync's hello and profile updates (null: not known, a version without profiles) */
+	readonly profiles: readonly Dataset[] | null;
 	/** It takes a new name and data set name (a phone from before 2026-12-11 doesn't) */
 	readonly renames: boolean;
 	/** Too old to take anything from Keel */
@@ -79,6 +81,12 @@ const readDataset = (v: unknown): Dataset | null => {
 	const d = v as Partial<Dataset> | null | undefined;
 	return d && typeof d.id === 'string' && typeof d.name === 'string' && typeof d.renamedAt === 'number' ? { id: d.id, name: d.name, renamedAt: d.renamedAt } : null;
 };
+
+/** The data sets in a phone's profiles info (`{ list: [{ dataset }] }`; null: none told) */
+function profilesIn(info: unknown): Dataset[] | null {
+	const list = (info as { list?: unknown } | null | undefined)?.list;
+	return Array.isArray(list) ? readProfiles(list.map((e: { dataset?: unknown } | null) => e?.dataset)) : null;
+}
 
 export class PhoneHub {
 	sessions = $state.raw<readonly PhoneSession[]>([]);
@@ -240,7 +248,7 @@ export class PhoneHub {
 				if (served) void this.#backend.invoke('keel_phone_close', { identifier: old.identifier, conn: old.conn }).catch(() => undefined);
 			}
 			this.#drop((s) => s.identifier === e.identifier && s.phoneId === e.phoneId);
-			const session: PhoneSession = { identifier: e.identifier, conn: e.conn, phoneId: e.phoneId ?? '', name: e.phoneName ?? 'Phone', pairings: null, dataset: null, renames: false, outdated: false, updates: null };
+			const session: PhoneSession = { identifier: e.identifier, conn: e.conn, phoneId: e.phoneId ?? '', name: e.phoneName ?? 'Phone', pairings: null, dataset: null, profiles: null, renames: false, outdated: false, updates: null };
 			this.sessions = [...this.sessions, session];
 			log.info('keel', `${session.name} connected to Keel (${e.identifier})`);
 			this.onChange?.();
@@ -263,8 +271,19 @@ export class PhoneHub {
 		if (text.startsWith('{"type":"hello"')) {
 			// (its data set, also from a phone that can't tell it in its answer)
 			try {
-				const dataset = readDataset((JSON.parse(text) as { dataset?: unknown }).dataset);
+				const hello = JSON.parse(text) as { dataset?: unknown; profiles?: { list?: unknown } };
+				const dataset = readDataset(hello.dataset);
 				if (dataset) this.#update(e.conn, { dataset });
+				const profiles = profilesIn(hello.profiles);
+				if (profiles) this.#update(e.conn, { profiles });
+			} catch {
+				// (not for Keel)
+			}
+		} else if (text.startsWith('{"type":"profiles"')) {
+			// (its profiles changed: one made, deleted, renamed)
+			try {
+				const profiles = profilesIn(JSON.parse(text));
+				if (profiles) this.#update(e.conn, { profiles });
 			} catch {
 				// (not for Keel)
 			}

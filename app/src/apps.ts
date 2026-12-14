@@ -30,6 +30,8 @@ export interface InstalledApp {
 	readonly pcs: readonly Device[];
 	/** Its data set as the app mirrors it in sync.json (null: not yet, or an older version) */
 	readonly dataset: Dataset | null;
+	/** Every profile's data set, as the app mirrors them (null: not known, a version from before 2026-12-15) */
+	readonly profiles: readonly Dataset[] | null;
 	/** Keel answers phones in its place right now */
 	readonly served: boolean;
 	/** Its keel-settings.json (null: none, it isn't on a version that has it) */
@@ -52,6 +54,17 @@ export interface Dataset {
 	readonly name: string;
 	/** ms since 1970 (0: never renamed) */
 	readonly renamedAt: number;
+}
+
+/** A list of data sets as it comes from another Keel or a phone: the valid ones (null: not a list, not known) */
+export function readProfiles(v: unknown): Dataset[] | null {
+	if (!Array.isArray(v)) return null;
+	const out: Dataset[] = [];
+	for (const d of v as (Partial<Dataset> | null)[]) {
+		if (!d || typeof d.id !== 'string' || d.id === '' || d.id.length > 64 || typeof d.name !== 'string' || typeof d.renamedAt !== 'number') continue;
+		if (out.length < 100 && !out.some((o) => o.id === d.id)) out.push({ id: d.id, name: d.name.slice(0, 64), renamedAt: d.renamedAt });
+	}
+	return out;
 }
 
 export const listApps = () => invoke<InstalledApp[]>('keel_apps');

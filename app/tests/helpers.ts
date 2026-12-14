@@ -42,6 +42,7 @@ export class Pc {
 			phones: [],
 			pcs: [],
 			dataset: null,
+			profiles: null,
 			served: false,
 			settings: { updates: 'auto', backupPath: null, backupWrittenAt: null },
 		};

@@ -25,7 +25,7 @@ import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { log } from 'keel/log';
 import { errorMessage } from 'keel/ui';
-import type { Dataset, InstalledApp, KeelSettingsView } from './apps';
+import { readProfiles, type Dataset, type InstalledApp, type KeelSettingsView } from './apps';
 
 const VERSION = 1;
 /** How long an answer may take (changing an app's file takes a moment) */
@@ -84,6 +84,8 @@ export interface PeerApp {
 	/** The same with their names (since 2026-12-11) */
 	readonly phoneNames?: readonly { readonly id: string; readonly name: string }[];
 	readonly dataset?: Dataset | null;
+	/** Every profile's data set (since 2026-12-15: missing from an older Keel, or not known) */
+	readonly profiles?: readonly Dataset[] | null;
 	/** Its Keel settings (since step 5: missing from an older Keel) */
 	readonly settings?: KeelSettingsView | null;
 	/** Its Keel can take a phone (`link-phone`): not one from before that */
@@ -97,6 +99,8 @@ export interface PeerSession {
 	readonly name: string;
 	readonly pairings: readonly { readonly pcId: string; readonly name: string }[] | null;
 	readonly dataset: Dataset | null;
+	/** Every profile's data set (since 2026-12-15: missing from an older Keel, or not known) */
+	readonly profiles?: readonly Dataset[] | null;
 	/** Its Updates choice (null: not known, or a phone that can't tell it) */
 	readonly updates?: 'auto' | 'ask' | null;
 }
@@ -168,6 +172,7 @@ function normalized(app: Partial<PeerApp>): PeerApp {
 		phones: Array.isArray(app.phones) ? app.phones : [],
 		phoneNames: Array.isArray(app.phoneNames) ? app.phoneNames : undefined,
 		dataset: app.dataset ?? null,
+		profiles: readProfiles(app.profiles),
 		settings: app.settings,
 		givesPhones: Array.isArray(app.phones),
 	};
@@ -189,6 +194,7 @@ export function peerApp(app: InstalledApp): PeerApp {
 		phones: app.phones.map((p) => p.id),
 		phoneNames: app.phones.map((p) => ({ id: p.id, name: p.name })),
 		dataset: app.dataset,
+		profiles: app.profiles,
 		settings: app.settings,
 	};
 }
@@ -434,7 +440,7 @@ export class KeelNet {
 			case 'inventory':
 				this.peers = {
 					...this.peers,
-					[c.peerId]: { id: c.peerId, name: m.name, ip: m.ip, apps: (Array.isArray(m.apps) ? m.apps : []).map(normalized), sessions: Array.isArray(m.sessions) ? m.sessions : [] },
+					[c.peerId]: { id: c.peerId, name: m.name, ip: m.ip, apps: (Array.isArray(m.apps) ? m.apps : []).map(normalized), sessions: (Array.isArray(m.sessions) ? m.sessions : []).map((s: PeerSession) => ({ ...s, profiles: readProfiles(s?.profiles) })) },
 				};
 				return;
 			case 'devices':

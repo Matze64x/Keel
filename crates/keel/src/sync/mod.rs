@@ -652,6 +652,7 @@ impl SyncNet {
             "sync_forget" => json(self.forget(arg(args, "phoneId")?)),
             "sync_rename" => json(self.rename(arg(args, "name")?)),
             "sync_set_dataset" => json(self.set_dataset(arg(args, "dataset")?)),
+            "sync_set_profiles" => json(self.set_profiles(arg(args, "profiles")?)),
             "sync_send" => json(self.send(arg(args, "conn")?, arg(args, "text")?)),
             "sync_close" => json(self.close(arg(args, "conn")?)),
             "sync_pcs" => json(self.pcs()),
@@ -753,6 +754,22 @@ impl SyncNet {
                 if !newer_there && s.dataset.as_ref() != Some(&dataset) {
                     let mut next = s.clone();
                     next.dataset = Some(dataset);
+                    next.save(&inner.path).map_err(|e| format!("Can't save: {e}"))?;
+                    *s = next;
+                }
+            }
+            Ok(info(inner))
+        })
+    }
+    /// Mirrors every profile's data set in sync.json (see `SyncState::profiles`)
+    pub fn set_profiles(&self, profiles: Vec<state::DatasetMirror>) -> Result<SyncInfo, String> {
+        with_inner(self, |inner| {
+            let profiles = state::checked_profiles(profiles);
+            {
+                let mut s = inner.state.lock().unwrap();
+                if s.profiles.as_ref() != Some(&profiles) {
+                    let mut next = s.clone();
+                    next.profiles = Some(profiles);
                     next.save(&inner.path).map_err(|e| format!("Can't save: {e}"))?;
                     *s = next;
                 }
@@ -1001,6 +1018,12 @@ pub fn sync_rename(service: State<'_, SyncService>, name: String) -> Result<Sync
 #[tauri::command(async)]
 pub fn sync_set_dataset(service: State<'_, SyncService>, dataset: state::DatasetMirror) -> Result<SyncInfo, String> {
     service.net.set_dataset(dataset)
+}
+
+/// Mirrors every profile's data set in sync.json (see `SyncState::profiles`)
+#[tauri::command(async)]
+pub fn sync_set_profiles(service: State<'_, SyncService>, profiles: Vec<state::DatasetMirror>) -> Result<SyncInfo, String> {
+    service.net.set_profiles(profiles)
 }
 
 #[tauri::command(async)]

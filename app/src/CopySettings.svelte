@@ -119,7 +119,7 @@
 			void act(() => renameDataset(ctx, copy, datasetName));
 		}}
 	>
-		<label for="dataset-{copy.key}">Data set</label>
+		<label for="dataset-{copy.key}">{(copy.profiles?.length ?? 0) > 1 ? 'Shown profile' : 'Profile'}</label>
 		<input id="dataset-{copy.key}" bind:value={datasetName} maxlength="64" placeholder={copy.dataset ? '' : 'Not known yet'} disabled={renameLocked || !copy.dataset} />
 		<button type="submit" disabled={renameLocked || !copy.dataset || datasetName.trim() === '' || datasetName.trim() === copy.dataset?.name}>Rename</button>
 	</form>

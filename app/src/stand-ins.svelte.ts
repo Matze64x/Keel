@@ -12,7 +12,7 @@ import { untrack } from 'svelte';
 import { DesktopFiles } from 'keel/desktop';
 import { log } from 'keel/log';
 import { checkKeelModule, type KeelModule } from 'keel/module';
-import { SyncManager, type DeviceInfo, type ManagerAction } from 'keel/sync';
+import { profilesMirror, SyncManager, type DeviceInfo, type ManagerAction } from 'keel/sync';
 
 /** Which connection: a phone's (keel::manager's endpoint) or another PC's (its PcNet) */
 export type PeerKind = 'phone' | 'pc';
@@ -210,8 +210,33 @@ export class StandIns {
 					if (!ok && mirrored === text) mirrored = null;
 				});
 			};
-			const stopMirroring = workspace.onDatasetChange(() => mirror());
+			const stopDataset = workspace.onDatasetChange(() => mirror());
 			mirror(true);
+			// (every profile's data set too, for the grid)
+			let profilesMirrored: string | null = null;
+			let profilesQueue: Promise<void> = Promise.resolve();
+			const mirrorProfiles = () => {
+				const profiles = profilesMirror(workspace);
+				const text = JSON.stringify(profiles);
+				if (profiles === null || text === profilesMirrored || this.#apps.get(identifier) !== mine || mine.stopped) return;
+				profilesMirrored = text;
+				// (one after the other: a later list never lands before an earlier one)
+				profilesQueue = profilesQueue.then(() =>
+					this.#backend.invoke('keel_mirror_profiles', { identifier, profiles }).then(
+						() => this.ondataset?.(),
+						(e: unknown) => {
+							if (profilesMirrored === text) profilesMirrored = null;
+							log.info('keel', `Profiles not mirrored: ${errorMessage(e)}`);
+						},
+					),
+				);
+			};
+			const stopProfiles = workspace.onProfilesChange(mirrorProfiles);
+			mirrorProfiles();
+			const stopMirroring = () => {
+				stopDataset();
+				stopProfiles();
+			};
 			// (the app's window, while it's Keel's client, shows the sync's state: told at each change)
 			const stopTelling = $effect.root(() => {
 				$effect(() => {
