@@ -847,10 +847,12 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	#deleted = false;
 	/** Another profile is being shown, or showing it failed (its data couldn't be read): nothing is saved */
 	#notShown = $state(false);
+	/** Another profile is being loaded (not failed: Settings doesn't say it can't be read meanwhile) */
+	#showing = $state(false);
 
 	/** Showing the chosen profile failed (its data can't be read): nothing can be edited or exported until another one is shown */
 	get showFailed(): boolean {
-		return this.#notShown;
+		return this.#notShown && !this.#showing;
 	}
 
 	/** A profile's data set now (the shown one's, or its own workspace's) */
@@ -963,7 +965,12 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 		this.#redo = [];
 		this.#backedUp = null;
 		this.backupError = null;
-		await this.load();
+		this.#showing = true;
+		try {
+			await this.load();
+		} finally {
+			this.#showing = false;
+		}
 		this.#notShown = false;
 		// (the app shows other data; that profile's data didn't change: sync isn't told)
 		if (this.#current.working !== before) for (const listener of this.#listeners) listener(null);

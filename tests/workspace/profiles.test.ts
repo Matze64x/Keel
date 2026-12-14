@@ -30,6 +30,21 @@ describe('profile keys', () => {
 	});
 });
 
+describe('a profile that can’t be read', () => {
+	it('showing it fails and says so (a profile shown fine doesn’t)', async () => {
+		const w = workspace('Discipline');
+		await w.load();
+		await w.edit('Add', (d, now) => addNote(d, 'mine', now));
+		const ours = await w.createProfile('Ours');
+		await w.switchProfile(ours);
+		expect(w.showFailed).toBe(false);
+		await w.switchProfile('');
+		await seed({ [`discipline-workspace-v1@${ours}`]: { current: { working: 'not json', fileName: null }, beforeImport: null, revision: 3 } });
+		await expect(w.switchProfile(ours)).rejects.toThrow();
+		expect(w.showFailed).toBe(true);
+	});
+});
+
 describe.each(['Discipline', 'Cogito'] as App[])('%s: profiles', (app) => {
 	it('makes, shows and keeps profiles apart; a reload shows the one shown last', async () => {
 		const w = workspace(app);
