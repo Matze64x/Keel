@@ -43,6 +43,8 @@ export class AppUpdates {
 	readonly #logged = new Map<string, string>();
 	/** The apps whose automatic update failed: not tried again until the next check */
 	readonly #failed = new Set<string>();
+	/** No automatic update starts while this says so (Keel is installing its own update and restarts) */
+	paused: () => boolean = () => false;
 
 	/**
 	 * `installed`: after an update, Keel starts syncing the app's data in its place anew, with the new
@@ -103,6 +105,7 @@ export class AppUpdates {
 	/** Installs what's found for the closed apps set to Automatic updates */
 	async auto(apps: readonly InstalledApp[]): Promise<void> {
 		for (const app of apps) {
+			if (this.paused()) return;
 			if (!this.newerFor(app) || this.installing.has(app.identifier) || this.#failed.has(app.identifier) || app.state !== 'closed' || app.settings?.updates !== 'auto') continue;
 			// (Keel logged why; the next check tries again)
 			await this.install(app).catch(() => this.#failed.add(app.identifier));

@@ -86,4 +86,17 @@ describe('Keel updating the closed apps', () => {
 		await updates.auto([a]);
 		expect(calls.filter((c) => c === 'keel_app_update_install')).toHaveLength(2);
 	});
+
+	it('starts no automatic update while Keel installs its own', async () => {
+		const b = backend();
+		const updates = new AppUpdates(b.invoke, b.reload);
+		let keelUpdating = true;
+		updates.paused = () => keelUpdating;
+		await updates.check([app('a')]);
+		await updates.auto([app('a')]);
+		expect(b.calls.filter((c) => c.startsWith('keel_app_update_install'))).toEqual([]);
+		keelUpdating = false;
+		await updates.auto([app('a')]);
+		expect(b.calls.filter((c) => c.startsWith('keel_app_update_install'))).toEqual(['keel_app_update_install a']);
+	});
 });

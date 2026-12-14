@@ -73,6 +73,7 @@
 	const appUpdates = new AppUpdates(invoke, () => load(), (identifier) => (nets.nets[identifier] ? nets.restart(identifier) : hub.stopOne(identifier)));
 	// (Keel updates itself in the background between its apps' updates)
 	restartWhen(() => appUpdates.installing.size === 0);
+	appUpdates.paused = () => updates.updating;
 	const ctx: Context = {
 		net,
 		hub,
