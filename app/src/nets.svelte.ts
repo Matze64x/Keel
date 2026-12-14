@@ -49,6 +49,8 @@ export class NetHub {
 	readonly #kinds = new Map<string, PeerKind>();
 	readonly #apps = new Map<string, InstalledApp>();
 	readonly #starting = new Set<string>();
+	/** The apps whose window is Keel's client now: it writes the backup file then (it has the user's current choice) */
+	readonly #clients = new Set<string>();
 	readonly #backend: Backend;
 	readonly #standIns: StandIns;
 
@@ -61,8 +63,20 @@ export class NetHub {
 		const stops = await Promise.all([
 			this.#backend.listen<NetEvent>('keel-net', ({ payload }) => this.#event(payload)),
 			this.#backend.listen<string>('keel-net-attached', ({ payload }) => void this.#attached(payload)),
+			// (the app's window opened as Keel's client: the stand-in syncs with its version's module)
+			this.#backend.listen<string>('keel-client', ({ payload }) => {
+				this.#clients.add(payload);
+				void this.#client(payload);
+			}),
+			// (the app's window, as Keel's client, saved its data: the stand-in reloads)
+			this.#backend.listen<string>('keel-workspace-changed', ({ payload }) => {
+				this.#standIns.changed(payload);
+				// (a stand-in that couldn't start, e.g. the data was made only by this first save, tries again)
+				if (!this.#standIns.has(payload)) void this.#client(payload);
+			}),
 			this.#backend.listen<{ identifier: string; connections: Connection[] }>('keel-net-detached', ({ payload }) => void this.#detached(payload.identifier, payload.connections)),
 			this.#backend.listen<{ identifier: string; event: string; text?: string }>('keel-link', ({ payload }) => {
+				if (payload.event === 'closed') this.#clients.delete(payload.identifier);
 				if (payload.event !== 'message') return;
 				try {
 					const m = JSON.parse(payload.text ?? '') as { t?: unknown; on?: unknown };
@@ -87,7 +101,9 @@ export class NetHub {
 	#standInApp(app: InstalledApp): StandInApp | null {
 		const self = this.#selves.get(app.identifier);
 		if (!self) return null;
-		return { identifier: app.identifier, name: app.name, self, backupPath: () => this.backupPathOf(app.identifier), transport: this.#transport(app.identifier) };
+		// (no backup while the app's window is Keel's client: the window writes it)
+		const backupPath = () => (this.#clients.has(app.identifier) ? null : this.backupPathOf(app.identifier));
+		return { identifier: app.identifier, name: app.name, self, backupPath, transport: this.#transport(app.identifier) };
 	}
 
 	/** Keel syncs for each app that wants it (while `connect`); stops for the others */
@@ -194,14 +210,14 @@ export class NetHub {
 	 * new stand-in; also one that couldn't start before, without a module). The devices' connections
 	 * are closed: they connect again, to the new one. Nothing if the app runs (or starts meanwhile).
 	 */
-	async restart(identifier: string): Promise<void> {
+	async restart(identifier: string, why = 'updated'): Promise<void> {
 		const app = this.#apps.get(identifier);
 		const standIn = app && this.#standInApp(app);
 		if (!standIn || this.nets[identifier]?.attached !== false) return;
 		await this.#standIns.stop(identifier, { flush: true });
 		// (the app started during the flush: its window syncs now)
 		if (this.nets[identifier]?.attached !== false) return;
-		log.info('keel', `${app.name} updated: Keel syncs its data with its new version`);
+		log.info('keel', `${app.name} ${why}: Keel syncs its data with ${why === 'updated' ? 'its new version' : 'the version that opened'}`);
 		this.#standIns.prepare(identifier, this.#transport(identifier));
 		void this.#standIns.start(standIn);
 		const transport = this.#transport(identifier);
@@ -209,6 +225,17 @@ export class NetHub {
 			// (its "closed" event tidies up, as for any connection that ends)
 			void transport.close(Number(key.slice(identifier.length + 1)), this.#kinds.get(key) ?? 'phone').catch(() => undefined);
 		}
+	}
+
+	/**
+	 * The app's window opened as Keel's client (it wrote its Keel module just now): a stand-in on
+	 * another version's module starts anew with this one (the app may have updated itself), and one
+	 * that couldn't start (no module or data yet) tries again
+	 */
+	async #client(identifier: string): Promise<void> {
+		const text = await this.#backend.invoke<string | null>('keel_module_read', { identifier }).catch(() => null);
+		if (text === null || (await this.#standIns.runs(identifier, text))) return;
+		await this.restart(identifier, 'opened');
 	}
 
 	/** The app closed: Keel syncs its data again, on the connections there are */

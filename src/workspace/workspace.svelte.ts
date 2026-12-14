@@ -14,10 +14,11 @@
  *
  * The app subclasses it with its data format, keys and names (see `WorkspaceOptions`).
  */
+import { log } from '../log';
 import { requestPersistentStorage, saveFile } from '../desktop/files';
 import { fileNameOf, isDesktop, onWindowClose, readFile, writeFile } from '../desktop/tauri';
 import { errorMessage } from '../ui/errors';
-import { FileBackend, IndexedDbBackend, UnreadableDataError, type StorageBackend, type StoreKeys } from './backend';
+import { desktopBackend, IndexedDbBackend, UnreadableDataError, type StorageBackend, type StoreKeys } from './backend';
 import { readDataset, RecordsStorage, SingleStorage, StaleWorkspaceError, type RecordChanges, type StoredBaseText, type StoredSnapshot } from './storage';
 import type { ChangeListener, DataFormat, Dataset, ImportCandidate, RecordsLayout, StoredBase, SyncStore, WorkspaceOptions } from './types';
 
@@ -117,7 +118,7 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 		this.#backupDelayMs = options.backupDelayMs ?? 3000;
 		this.#undoDepth = Math.max(1, options.undoDepth ?? 50);
 		const storage = options.storage;
-		const backend = options.backend ?? (isDesktop ? (keys: StoreKeys): StorageBackend => new FileBackend(keys) : (): StorageBackend => new IndexedDbBackend());
+		const backend = options.backend ?? (isDesktop ? (keys: StoreKeys): StorageBackend => desktopBackend(keys) : (): StorageBackend => new IndexedDbBackend());
 		if (storage.layout === 'single') {
 			this.#records = null;
 			this.#storage = new SingleStorage(storage.key, options.basePrefix, options.channel, backend);
@@ -211,10 +212,19 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	}
 
 	/** Loads the data and keeps it up to date with other tabs; the desktop app backs it up before closing. Throws only if the data can't be loaded. */
+	/**
+	 * Reloads when another tab saved, or another writer of the same store (the backend's `watch`);
+	 * part of `start`, for a workspace that isn't started (Keel's stand-in). Returns the function
+	 * that stops it.
+	 */
+	watch(): () => void {
+		return this.#storage.watch(() => void this.#serial(() => this.#reload()).catch((e: unknown) => log.warn('workspace', `Can’t reload: ${errorMessage(e)}`)));
+	}
+
 	async start(): Promise<() => void> {
 		void requestPersistentStorage();
 		await this.load();
-		const stopWatchingTabs = this.#storage.watch(() => this.#serial(() => this.#reload()));
+		const stopWatchingTabs = this.watch();
 		let stopWatchingClose = () => {};
 		if (this.isDesktop) {
 			stopWatchingClose = await onWindowClose(() => this.flushBackup());

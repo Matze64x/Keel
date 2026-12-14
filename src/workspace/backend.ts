@@ -12,6 +12,7 @@
 import { log } from '../log';
 import { createStore, get, promisifyRequest, type UseStore } from '../kv';
 import { errorMessage } from '../ui/errors';
+import { keelLink } from '../desktop/keel-link';
 
 /** A change in a commit; a commit applies them in order */
 export type StoreOp = { readonly put: string; readonly value: unknown } | { readonly delete: string } | { readonly deletePrefix: string };
@@ -175,11 +176,14 @@ export class FileBackend implements StorageBackend {
 	readonly #keys: StoreKeys;
 	readonly #fallback: IndexedDbBackend | null;
 	#opened: Promise<StorageBackend> | null = null;
+	/** Another writer of the same files committed (`StorageBackend.watch`): e.g. Keel's desktop app and the app's window */
+	readonly watch?: (onChange: () => void) => () => void;
 
-	constructor(keys: StoreKeys, options: { invoke?: StoreInvoke; fallback?: IndexedDbBackend | null } = {}) {
+	constructor(keys: StoreKeys, options: { invoke?: StoreInvoke; fallback?: IndexedDbBackend | null; watch?: (onChange: () => void) => () => void } = {}) {
 		this.#keys = keys;
 		this.#invoke = options.invoke ?? tauriInvoke;
 		this.#fallback = options.fallback === undefined ? new IndexedDbBackend() : options.fallback;
+		if (options.watch) this.watch = options.watch;
 	}
 
 	#open(): Promise<StorageBackend> {
@@ -251,4 +255,15 @@ export class FileBackend implements StorageBackend {
 	async commit(check: StoreCheck, ops: readonly StoreOp[]): Promise<void> {
 		return (await this.#open()).commit(check, ops);
 	}
+}
+
+/**
+ * The desktop app's store: its own files, or, while its window is Keel's client (Keel syncs for the
+ * app: "Let Keel sync"), the same files through Keel, which holds them and syncs them; Keel's
+ * commits reload the window (`workspace-changed`). Keel not answering: `KeelUnavailableError`.
+ */
+export function desktopBackend(keys: StoreKeys): StorageBackend {
+	const invoke: StoreInvoke = async <T>(command: Parameters<StoreInvoke>[0], args?: Record<string, unknown>): Promise<T> =>
+		(await keelLink.mode()) === 'client' ? keelLink.call<T>(command, args) : tauriInvoke<T>(command, args);
+	return new FileBackend(keys, { invoke, watch: (onChange) => keelLink.transport.on('workspace-changed', () => onChange()) });
 }

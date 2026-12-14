@@ -45,7 +45,31 @@ async function installFakeTauri(page: Page) {
 			const callbacks: Record<number, (payload: unknown) => void> = {};
 			const listeners = new Map<number, string>();
 			let nextId = 1;
+			/** The app's files as Keel holds them (the crate's store: JSON text, revisions kept per key) */
+			const store = { opened: false, values: {} as Record<string, string>, revisions: {} as Record<string, number> };
+			const keelStore = (command: string, args: Record<string, unknown>): unknown => {
+				fake.calls.push(`keel store ${command}`);
+				if (command === 'keel_client') return { v: 1 };
+				if (command === 'workspace_open') return { fresh: !store.opened && (store.opened = true) };
+				if (command === 'workspace_read') {
+					const { keys, prefixes } = args as { keys: string[]; prefixes: string[] };
+					const sorted = Object.entries(store.values).sort(([a], [b]) => (a < b ? -1 : 1));
+					return { values: Object.fromEntries(keys.filter((k) => k in store.values).map((k) => [k, store.values[k]])), ranges: Object.fromEntries(prefixes.map((p) => [p, sorted.filter(([k]) => k.startsWith(p))])) };
+				}
+				const { check, ops } = args as { check: { key: string; revision: number }; ops: ({ put: string; value: string; revision?: number } | { delete: string } | { deletePrefix: string })[] };
+				if ((store.revisions[check.key] ?? 0) !== check.revision) throw 'keel:stale';
+				for (const op of ops) {
+					if ('put' in op) {
+						store.values[op.put] = op.value;
+						if (op.revision === undefined) delete store.revisions[op.put];
+						else store.revisions[op.put] = op.revision;
+					} else if ('delete' in op) delete store.values[op.delete];
+					else for (const k of Object.keys(store.values)) if (k.startsWith(op.deletePrefix)) delete store.values[k];
+				}
+				return null;
+			};
 			const fake = {
+				store,
 				phones: [] as { id: string; name: string; pairedAt: number }[],
 				pcs: [] as { id: string; name: string; pairedAt: number; refused?: boolean; addresses?: unknown[] }[],
 				found: [] as { id: string; name: string }[],
@@ -116,6 +140,16 @@ async function installFakeTauri(page: Page) {
 					fake.calls.push(`keel ${text as string}`);
 					const m = JSON.parse(text as string) as { t: string; id?: number; command?: string; args?: Record<string, unknown> };
 					const reply = (message: unknown) => setTimeout(() => fake.emit('keel-local', { event: 'message', text: JSON.stringify(message) }));
+					// (a Keel that knows clients holds the app's data: `fake-keel-client`; an older one doesn't know the commands)
+					if (m.t === 'call' && (m.command === 'keel_client' || m.command!.startsWith('workspace_'))) {
+						if (!sessionStorage.getItem('fake-keel-client')) return reply({ t: 'reply', id: m.id, ok: false, error: `unknown command ${m.command}` });
+						try {
+							reply({ t: 'reply', id: m.id, ok: true, value: keelStore(m.command!, m.args ?? {}) });
+						} catch (e) {
+							reply({ t: 'reply', id: m.id, ok: false, error: String(e) });
+						}
+						return;
+					}
 					if (m.t === 'call') {
 						const command = commands[m.command === 'sync_start' ? 'sync_start' : m.command!];
 						try {
@@ -617,6 +651,56 @@ test('sync when the app starts: the choice is saved, and "on" turns it on at the
 	await page.reload();
 	await expect.poll(async () => (await fake(page)).calls).toContain('enabled true');
 	await expect(syncSwitch(page)).toBeChecked();
+});
+
+test('Keel holds the data and syncs (the window is its client): edits go to Keel, Keel’s commits reload the window, no takeover', async ({ page }) => {
+	await page.evaluate(() => {
+		sessionStorage.setItem('fake-keel-syncs', '1');
+		sessionStorage.setItem('fake-keel-client', '1');
+	});
+	await page.addInitScript(() => Object.assign(window, { __keelLinked: true }));
+	await page.reload();
+	await expect(page.getByText('Sync on through Keel')).toBeVisible();
+	await add(page, 'First');
+	await expect.poll(async () => (await fake(page)).calls).toContain('keel store workspace_commit');
+	const calls = (await fake(page)).calls;
+	expect(calls).toContain('keel store keel_client');
+	expect(calls).not.toContain('keel {"t":"attach"}');
+	// (nothing in the browser's storage: the data is Keel's)
+	const stored = await page.evaluate(() => (window as never as { fake: { store: { values: Record<string, string>; revisions: Record<string, number> } } }).fake.store);
+	const key = Object.keys(stored.revisions)[0]!;
+	await add(page, 'Second');
+	await expect(notes(page)).toHaveCount(2);
+	// Keel's stand-in commits (a sync result: here, the data as it was after the first note) and tells the window
+	await page.evaluate(
+		([key, value]) => {
+			const store = (window as never as { fake: { store: { values: Record<string, string>; revisions: Record<string, number> } } }).fake.store;
+			const revision = store.revisions[key!]! + 1;
+			store.values[key!] = JSON.stringify({ ...(JSON.parse(value!) as object), revision });
+			store.revisions[key!] = revision;
+		},
+		[key, stored.values[key]] as const,
+	);
+	await emit(page, 'keel-local', { event: 'message', text: JSON.stringify({ t: 'event', name: 'workspace-changed', payload: null }) });
+	await expect(notes(page)).toHaveCount(1);
+	await expect(notes(page).filter({ hasText: 'First' })).toBeVisible();
+	// an edit builds on Keel's data
+	await add(page, 'Third');
+	await expect(notes(page)).toHaveCount(2);
+});
+
+test('Keel isn’t running and doesn’t start: the data can’t load, and the app says how to go on', async ({ page }) => {
+	await page.clock.install();
+	await page.evaluate(() => sessionStorage.setItem('fake-keel-syncs', '1'));
+	await page.reload();
+	const alert = page.getByRole('alert').filter({ hasText: 'Keel isn’t running. Start Keel, or turn off “Let Keel sync” in Settings.' });
+	// (time passes in steps: the page's wait may start only after the first ones, under load)
+	await expect
+		.poll(async () => {
+			await page.clock.runFor(2_000);
+			return alert.count();
+		})
+		.toBe(1);
 });
 
 test('Keel syncs for the app: its commands go to Keel, it takes over the connections, and says when Keel is gone', async ({ page }) => {

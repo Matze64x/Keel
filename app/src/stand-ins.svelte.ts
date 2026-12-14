@@ -54,6 +54,8 @@ export interface StandInTransport {
 interface StandIn {
 	readonly transport: StandInTransport;
 	readonly module: KeelModule;
+	/** The module's code it runs (the app's keel-module.js when it started) */
+	readonly moduleText: string;
 	readonly workspace: Workspace<object, { readonly next: object }, number>;
 	readonly manager: SyncManager<object, unknown>;
 	/** By kind and connection number (phones and PCs count their connections apart) */
@@ -62,6 +64,8 @@ interface StandIn {
 	readonly mirror: (force?: boolean) => void;
 	/** Stops mirroring the data set */
 	readonly stopMirroring: () => void;
+	/** Stops reloading on the app window's commits */
+	readonly stopWatching: () => void;
 }
 
 const key = (kind: PeerKind, conn: number) => `${kind}:${conn}`;
@@ -105,6 +109,8 @@ export class StandIns {
 	ondataset: (() => void) | null = null;
 	/** The mirror each app's sync.json had last (Keel shows it anew only when it changed) */
 	readonly #shown = new Map<string, string | null>();
+	/** By identifier: the stand-in's reload when the app's window (Keel's client) committed */
+	readonly #watchers = new Map<string, Set<() => void>>();
 
 	constructor(backend: Pick<Backend, 'invoke'>, load: ModuleLoader = loadFromBlob) {
 		this.#backend = backend;
@@ -153,8 +159,11 @@ export class StandIns {
 				now: () => Date.now(),
 				files: new DesktopFiles(module.files),
 				backupPath: { get: () => app.backupPath(), set: () => undefined },
-				backend: (keys) => new FileBackend(keys, { invoke, fallback: null }),
+				backend: (keys) => new FileBackend(keys, { invoke, fallback: null, watch: (onChange) => this.#watch(identifier, onChange) }),
 			});
+			// (the app's window, as Keel's client, edits the same files: reloaded after each of its commits,
+			// also one that comes while it loads)
+			const stopWatching = workspace.watch();
 			await workspace.load();
 			const manager = new SyncManager<object, unknown>(
 				{
@@ -172,6 +181,7 @@ export class StandIns {
 			// (stopped meanwhile)
 			if (!current()) {
 				manager.stop();
+				stopWatching();
 				return null;
 			}
 			this.#set(identifier, { problem: null, lastSync: null });
@@ -196,7 +206,7 @@ export class StandIns {
 			};
 			const stopMirroring = workspace.onDatasetChange(() => mirror());
 			mirror(true);
-			return { transport, module, workspace, manager, connections: new Map(), mirror, stopMirroring };
+			return { transport, module, moduleText: text, workspace, manager, connections: new Map(), mirror, stopMirroring, stopWatching };
 		} catch (e) {
 			// (stopped meanwhile, e.g. the app started: not a problem to show)
 			if (!current()) return null;
@@ -207,6 +217,29 @@ export class StandIns {
 			this.#apps.delete(identifier);
 			return null;
 		}
+	}
+
+	/** Whether the app has a stand-in (running, or starting) */
+	has(identifier: string): boolean {
+		return this.#apps.has(identifier);
+	}
+
+	/** Whether the app's stand-in runs, with this module code */
+	async runs(identifier: string, moduleText: string | null): Promise<boolean> {
+		const standIn = await this.#apps.get(identifier)?.ready;
+		return !!standIn && standIn.moduleText === moduleText;
+	}
+
+	/** The app's window (Keel's client) committed to its files: its stand-in reloads (`keel-workspace-changed`) */
+	changed(identifier: string): void {
+		for (const onChange of this.#watchers.get(identifier) ?? []) onChange();
+	}
+
+	#watch(identifier: string, onChange: () => void): () => void {
+		const set = this.#watchers.get(identifier) ?? new Set();
+		this.#watchers.set(identifier, set);
+		set.add(onChange);
+		return () => void set.delete(onChange);
 	}
 
 	/** The data set into the app's sync.json; a newer name Keel left there is taken (as the app's window does) */
@@ -253,6 +286,7 @@ export class StandIns {
 		for (const c of new Set(standIn.connections.values())) c.closed();
 		standIn.connections.clear();
 		standIn.stopMirroring();
+		standIn.stopWatching();
 		standIn.manager.stop();
 		// (the app catches up on a backup it missed at its next start)
 		if (flush) await standIn.workspace.flushBackup().catch(() => undefined);

@@ -19,7 +19,7 @@
  *   to Keel:       { t: 'status', v: 1, enabled, updates, backupPath }   on connecting and after each change
  */
 import { log } from '../log';
-import { KeelTransport } from './keel-transport';
+import { keelLink, KeelUnavailableError, type KeelMode, type KeelTransport } from '../desktop/keel-link';
 import type { AddressKind } from './addresses';
 import type { SyncStartup } from './phone-sync.svelte';
 import { backupPathProblem } from '../desktop/paths';
@@ -220,39 +220,45 @@ export class DesktopSync<D extends object, S> {
 		return this.#keel ? this.#keel.call<T>(command, args) : invoke<T>(command, args);
 	}
 
-	/** keel-settings.json's `keelSyncs` (false where it can't be read) */
-	async #readKeelSyncs(): Promise<boolean> {
-		try {
-			const text = await invoke<string | null>('keel_settings_read');
-			return text !== null && (JSON.parse(text) as { keelSyncs?: unknown }).keelSyncs === true;
-		} catch {
-			return false;
-		}
-	}
+	/**
+	 * This window is Keel's client (a Keel that knows it: client-server): Keel holds the data and
+	 * runs the sync rounds, and this window shows Keel's state and passes on the user's answers. Else,
+	 * with an older Keel, the window takes over Keel's connections and runs the rounds (`attach`).
+	 */
+	#client = false;
 
-	/** Waits until the app is linked to Keel (it links by itself every few seconds) */
-	async #waitLinked(ms: number): Promise<boolean> {
-		const until = Date.now() + ms;
-		while (Date.now() < until) {
-			if (await invoke<boolean>('keel_local_linked').catch(() => false)) return true;
-			await new Promise((r) => setTimeout(r, 250));
-		}
-		return false;
+	/** The window takes part in Keel's syncing for the app: as its client, or by taking over the connections (an older Keel) */
+	async #takeOver(): Promise<void> {
+		if (this.#client) await this.#keel?.call('keel_client');
+		else await this.#keel?.attach();
 	}
 
 	/** Listens for phones, then starts the endpoint. Returns the function that stops listening. */
 	async start(): Promise<() => void> {
 		const { listen: tauriListen } = await import('@tauri-apps/api/event');
-		this.keelSyncs = await this.#readKeelSyncs();
+		await keelLink.start().catch((e: unknown) => log.warn('sync', `Can’t hear Keel’s desktop app: ${errorMessage(e)}`));
+		// (decided once for the window: its data goes the same way, keel/workspace's desktopBackend)
+		let mode: KeelMode | 'unavailable';
+		try {
+			mode = await keelLink.mode();
+		} catch (e) {
+			if (!(e instanceof KeelUnavailableError)) throw e;
+			mode = 'unavailable';
+		}
+		this.keelSyncs = mode !== 'off';
 		// (Keel holds this app's ports: the app never serves by itself then, even while Keel isn't there)
 		if (this.keelSyncs) {
-			this.#keel = new KeelTransport((text) => invoke('keel_local_send', { text }));
+			this.#keel = keelLink.transport;
 			this.viaKeel = true;
 			log.info('sync', 'Keel’s desktop app syncs for this app');
 			// (the app's own networking may still run from before the window started anew: Keel holds the ports now)
 			await invoke('sync_set_enabled', { enabled: false }).catch(() => undefined);
-			if (await this.#waitLinked(10_000)) this.keelLinked = true;
-			else log.warn('sync', 'Keel syncs for this app, but it isn’t running');
+			if (mode === 'unavailable') log.warn('sync', 'Keel syncs for this app, but it isn’t running');
+			else {
+				this.#client = mode === 'client';
+				this.keelLinked = true;
+				log.info('sync', this.#client ? 'This window is Keel’s client: Keel holds the data and syncs it' : 'An older Keel: this window runs the sync on its connections');
+			}
 		}
 		const keel = this.#keel;
 		// (the networking's events: from Keel, or from the app's own Rust side)
@@ -279,11 +285,8 @@ export class DesktopSync<D extends object, S> {
 				void this.refreshPhones();
 				this.onPaired?.(payload.phoneName);
 			}),
-			tauriListen<{ event: 'connected' | 'message' | 'closed'; text?: string }>('keel-local', ({ payload }) => {
-				// (Keel's answers and events for the sync: right away, not behind the start)
-				if (payload.event === 'message' && this.#keel?.message(payload.text ?? '')) return;
-				inOrder(() => void this.#fromKeel(payload.event, payload.text));
-			}),
+			// (Keel's answers and events for the sync go to the transport at once, not behind the start)
+			Promise.resolve(keelLink.onOther((event, text) => inOrder(() => void this.#fromKeel(event, text)))),
 			// (late events of a stopped instance don't count once networking is off)
 			// (the addresses phones connect to; one address or null before 2026-12-13)
 			listen<readonly string[] | string | null>('sync-address', ({ payload }) => {
@@ -327,7 +330,7 @@ export class DesktopSync<D extends object, S> {
 			// (Keel hands this window the connections there are: it runs their sync from now on)
 			if (this.#keel && !this.keelActive) {
 				this.keelActive = true;
-				await this.#keel.attach();
+				await this.#takeOver();
 			}
 			// on at the start, if the user chose so: unless Keel is linked (then its Connect switch decides)
 			const startup = this.info.startup ?? 'off';
@@ -340,7 +343,7 @@ export class DesktopSync<D extends object, S> {
 		} catch (e) {
 			// (not taken over; Keel's Connect is off: asking to take over gets its `paused`, with the reason to show)
 			this.keelActive = false;
-			if (this.#keel && this.keelLinked) void this.#keel.attach().catch(() => undefined);
+			if (this.#keel && this.keelLinked) void this.#takeOver().catch(() => undefined);
 			// (Keel isn't linked yet: the app takes over once it links, `#keelLink`)
 			this.problem = this.#keel && !this.keelLinked ? `Keel syncs ${this.names.appName} on this PC, but it isn’t running. Start Keel.` : e instanceof Error ? e.message : String(e);
 			log.error('sync', `Sync can’t start: ${this.problem}`);
@@ -482,7 +485,6 @@ export class DesktopSync<D extends object, S> {
 	 */
 	async #keelLink(linked: boolean): Promise<void> {
 		if (!linked) {
-			this.#keel?.closed();
 			return this.#keelPaused(`Keel’s desktop app closed: ${this.names.appName} syncs again once it runs.`);
 		}
 		// (taken over already: once is enough, whatever told this window again)
@@ -490,8 +492,10 @@ export class DesktopSync<D extends object, S> {
 		this.keelActive = true;
 		this.problem = null;
 		try {
+			// (a window that started while Keel wasn't there learns now whether it's Keel's client)
+			if (!this.#client) this.#client = (await keelLink.mode()) === 'client';
 			this.info = await this.#call<DesktopInfo>('sync_start');
-			await this.#keel?.attach();
+			await this.#takeOver();
 		} catch (e) {
 			// (not taken over: the next `resume` or link tries again)
 			this.keelActive = false;

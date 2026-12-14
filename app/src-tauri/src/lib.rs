@@ -743,7 +743,87 @@ fn keel_workspace_read(app: AppHandle, serving: State<'_, Serving>, identifier: 
 
 #[tauri::command(async)]
 fn keel_workspace_commit(app: AppHandle, serving: State<'_, Serving>, identifier: String, check: keel::desktop::store::Check, ops: Vec<keel::desktop::store::Op>) -> Result<(), String> {
-    with_store(&app, &serving, &identifier, |s| s.workspace_commit(&check, &ops), |dir| keel::desktop::store::commit(dir, &check, &ops))
+    let mut direct = false;
+    with_store(&app, &serving, &identifier, |s| s.workspace_commit(&check, &ops), |dir| {
+        direct = true;
+        keel::desktop::store::commit(dir, &check, &ops)
+    })?;
+    // (the app's window, if it's Keel's client, reloads: Keel synced its data)
+    if direct {
+        send_to_app(&app, &identifier, serde_json::json!({ "t": "event", "name": WORKSPACE_CHANGED, "payload": null }));
+    }
+    Ok(())
+}
+
+/// The apps whose window is Keel's client now (client-server: it said `keel_client` over its link;
+/// until the link closes). Their windows hear the sync's events for the screens (pairing, devices
+/// asking, addresses), not the connections: Keel's stand-in syncs.
+#[derive(Default)]
+struct Clients(Mutex<std::collections::HashSet<String>>);
+
+fn is_client(app: &AppHandle, identifier: &str) -> bool {
+    app.state::<Clients>().0.lock().unwrap().contains(identifier)
+}
+
+/// The app's window says it's Keel's client (its data through Keel, the sync Keel's): from now on
+/// it's told about the sync's events, and a device asking to sync gets a popup there
+fn keel_client(app: &AppHandle, identifier: &str) -> Result<serde_json::Value, String> {
+    known(identifier)?;
+    app.state::<Clients>().0.lock().unwrap().insert(identifier.to_string());
+    if let Some(net) = net_of(app, identifier) {
+        net.answers.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    log::info!("{identifier}: its window is Keel's client");
+    // (the app just wrote its Keel module: the stand-in syncs with that version, or starts now)
+    let _ = app.emit("keel-client", identifier.to_string());
+    Ok(serde_json::json!({ "v": 1 }))
+}
+
+/// The sync's events about connections: the stand-in's alone while the app's window is a client
+fn is_connection_event(name: &str) -> bool {
+    matches!(name, "sync-connected" | "sync-message" | "sync-closed")
+}
+
+/// Told to the other side after a commit to an app's files by the app's window (Keel's window: its
+/// stand-in reloads) or by Keel's stand-in (the app's window, over the link: it reloads)
+const WORKSPACE_CHANGED: &str = "workspace-changed";
+
+/// The app's window as Keel's client (client-server): its workspace's file store commands
+/// (`workspace_open/read/commit`, as keel/workspace's FileBackend invokes them), answered on the
+/// app's files, which Keel holds while it syncs for the app. Only while Keel syncs for it and the
+/// window doesn't run the sync itself (an older app's handover, `attach`).
+fn client_store(app: &AppHandle, identifier: &str, command: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    if net_of(app, identifier).is_some_and(|net| net.attached.load(std::sync::atomic::Ordering::SeqCst)) {
+        return Err("The app syncs its data itself now.".into());
+    }
+    let known = known(identifier)?;
+    let dir = data_root(app)?.join(known.identifier);
+    // (only for an app Keel syncs for: else the app keeps its files itself; a window that said it's
+    // Keel's client is, also while its settings file is being rewritten)
+    if !is_client(app, identifier) && !settings_view(&dir).is_some_and(|s| s.keel_syncs) {
+        return Err(format!("Keel doesn't sync for {} now.", known.name));
+    }
+    fn arg<T: serde::de::DeserializeOwned>(args: &serde_json::Value, command: &str, name: &str) -> Result<T, String> {
+        serde_json::from_value(args[name].clone()).map_err(|e| format!("{command}: {name}: {e}"))
+    }
+    let value = match command {
+        "workspace_open" => {
+            log::info!("{}: its window opens its data through Keel", known.name);
+            serde_json::to_value(keel::desktop::store::open(&dir)?)
+        }
+        "workspace_read" => {
+            let (keys, prefixes): (Vec<String>, Vec<String>) = (arg(args, command, "keys")?, arg(args, command, "prefixes")?);
+            serde_json::to_value(keel::desktop::store::read(&dir, &keys, &prefixes)?)
+        }
+        "workspace_commit" => {
+            let (check, ops): (keel::desktop::store::Check, Vec<keel::desktop::store::Op>) = (arg(args, command, "check")?, arg(args, command, "ops")?);
+            keel::desktop::store::commit(&dir, &check, &ops)?;
+            let _ = app.emit("keel-workspace-changed", identifier.to_string());
+            Ok(serde_json::Value::Null)
+        }
+        _ => return Err(format!("unknown command {command}")),
+    };
+    value.map_err(|e| e.to_string())
 }
 
 // ------------------------------------------------------------------------------------- Keel syncs for the apps
@@ -796,9 +876,14 @@ fn route_link(app: &AppHandle, e: keel::sync::local::LinkEvent) {
                         "sync_start" => "sync_info",
                         command => command,
                     };
-                    let result = match net_of(&app, &identifier) {
-                        Some(net) => net.net.call(command, &message["args"]),
-                        None => Err("Keel’s Connect is off.".into()),
+                    let result = match command {
+                        // (the window as Keel's client: its data, in the files Keel holds, also while Connect is off)
+                        "keel_client" => keel_client(&app, &identifier),
+                        c if c.starts_with("workspace_") => client_store(&app, &identifier, c, &message["args"]),
+                        _ => match net_of(&app, &identifier) {
+                            Some(net) => net.net.call(command, &message["args"]),
+                            None => Err("Keel’s Connect is off.".into()),
+                        },
                     };
                     let reply = match result {
                         Ok(value) => serde_json::json!({ "t": "reply", "id": id, "ok": true, "value": value }),
@@ -828,6 +913,14 @@ fn route_link(app: &AppHandle, e: keel::sync::local::LinkEvent) {
     }
     // (an older link's end, after the app linked anew, takes nothing from the new one)
     let newer = e.event == "closed" && app.state::<Links>().0.lock().unwrap().as_ref().and_then(|s| s.link_of(&e.identifier)).is_some();
+    if e.event == "closed" && !newer && app.state::<Clients>().0.lock().unwrap().remove(&e.identifier) {
+        if let Some(net) = net_of(app, &e.identifier)
+            && !net.attached.load(std::sync::atomic::Ordering::SeqCst)
+        {
+            net.answers.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+        log::info!("{}: its window closed", e.identifier);
+    }
     if e.event == "closed"
         && !newer
         && let Some(net) = net_of(app, &e.identifier)
@@ -854,7 +947,8 @@ fn keel_net_start(app: AppHandle, nets: State<'_, Nets>, identifier: String) -> 
     let dir = data_root(&app)?.join(known.identifier);
     let (tx, rx) = std::sync::mpsc::channel::<(String, serde_json::Value)>();
     let attached = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let answers = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // (a device asking gets a popup in the app's window: one that's Keel's client already)
+    let answers = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(is_client(&app, &identifier)));
     // (queued, never blocking: the networking emits while it holds its lock)
     let tx = Mutex::new(tx);
     let emit: keel::sync::Emit = std::sync::Arc::new(move |name: &str, payload: serde_json::Value| {
@@ -873,6 +967,10 @@ fn keel_net_start(app: AppHandle, nets: State<'_, Nets>, identifier: String) -> 
                 if router_attached.load(std::sync::atomic::Ordering::SeqCst) {
                     send_to_app(&router_app, &router_id, serde_json::json!({ "t": "event", "name": name, "payload": payload }));
                 } else {
+                    // (a client window shows the screens' events; the stand-in syncs the connections)
+                    if !is_connection_event(&name) && is_client(&router_app, &router_id) {
+                        send_to_app(&router_app, &router_id, serde_json::json!({ "t": "event", "name": name, "payload": payload }));
+                    }
                     let _ = router_app.emit("keel-net", NetEvent { identifier: router_id.clone(), name, payload });
                 }
             }
@@ -899,7 +997,7 @@ fn keel_net_stop(app: AppHandle, nets: State<'_, Nets>, identifier: String) {
     if let Some(net) = net {
         net.net.stop();
         // (the app's window waits for Keel: Connect is off, or Keel no longer syncs for it, `mode`)
-        if net.attached.load(std::sync::atomic::Ordering::SeqCst) {
+        if net.attached.load(std::sync::atomic::Ordering::SeqCst) || is_client(&app, &identifier) {
             send_to_app(&app, &identifier, serde_json::json!({ "t": "paused" }));
         }
     }
@@ -1049,6 +1147,21 @@ const QUIT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Quit (from the tray): Keel's window saves what's due first (`keel-quit`, then `keel_quit`)
 fn quit_keel(app: &AppHandle) {
+    // (an app whose window is Keel's client keeps its data through Keel: it couldn't save any more)
+    let state = app.state::<Clients>();
+    let mut clients: Vec<&str> = {
+        let set = state.0.lock().unwrap();
+        keel::known::APPS.iter().filter(|k| set.contains(k.identifier)).map(|k| k.name).collect()
+    };
+    if !clients.is_empty() {
+        clients.sort_unstable();
+        use tauri_plugin_dialog::DialogExt;
+        app.dialog()
+            .message(format!("Close {} first: Keel keeps its data while it’s open.", clients.join(", ")))
+            .title("Keel")
+            .show(|_| {});
+        return;
+    }
     if app.emit("keel-quit", ()).is_err() {
         app.exit(0);
         return;
@@ -1157,6 +1270,7 @@ pub fn run() {
         })
         .manage(Serving::default())
         .manage(Links::default())
+        .manage(Clients::default())
         .manage(Nets::default())
         .manage(AppUpdates::default())
         .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_set_settings, keel_forget, keel_rename, keel_rename_dataset, keel_mirror_dataset, keel_app_update_check, keel_app_update_install, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close, keel_module_read, keel_workspace_open, keel_workspace_read, keel_workspace_commit, keel_pc_send, keel_pc_close, keel_link_open, keel_link_send, keel_link_close, keel_net_start, keel_net_stop, keel_net_call, keel_nets, keel_set_keel_syncs, keel_background, keel_set_background, keel_set_autostart, keel_set_connect_at_start, keel_quit])
