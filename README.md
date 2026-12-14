@@ -747,7 +747,8 @@ Same contract as before: `sync_endpoint <state folder>`, the pairing code on the
 
 The apps' values (`default_port`; the rest is the app's name in lower case in the pattern above):
 Discipline 47680 `DS1`, CashGuard 47652 `CG1`, Cogito 47720 `CO1`, Clavile 47750 `CL1`;
-`portable_dir` `<App>-data` (`Discipline-data`, `CashGuard-data`, `Cogito-data`, `Clavile-data`).
+`portable_dir` `<App>-data` (`Discipline-data`, `CashGuard-data`, `Cogito-data`, `Clavile-data`);
+empty: never portable (Keel's desktop app, which ships installed only).
 `keel::known` has them all, pinned against the apps' own builds; the app writes its `KEEL`
 literally and keeps a test that it's unchanged, since a typo loses a portable copy's data, or
 the discovery by and pairing with PCs on older builds:
@@ -1196,7 +1197,7 @@ the plugins the app registers on the builder, but an app's own `RunEvent::Exit` 
    releases again.
 
    Needs what `app-desktop-builds.yml` needs (`scripts/desktop.sh packages`,
-   `scripts/portable-readme.txt`). `keel-release` (from the app's node_modules) computes the version,
+   `scripts/portable-readme.txt`; input `portable: false` builds no portable version, as for Keel's own app). `keel-release` (from the app's node_modules) computes the version,
    checks it against the latest release, sets it in tauri.conf.json for the build, and writes latest.json.
 6. `updates.start`'s `settled` also writes the backup file: "Update" restarts the app without
    closing the window, so the workspace's close handler (which writes it) doesn't run:

@@ -29,7 +29,8 @@ use tauri::{App, Builder, Manager, WebviewWindowBuilder, Wry};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Config {
     /// The folder next to the program that makes it portable, e.g. `"Discipline-data"`. Never
-    /// change it: a portable copy's data is in that folder.
+    /// change it: a portable copy's data is in that folder. Empty: never portable (Keel's desktop
+    /// app, which starts at login, sits in the tray and finds the installed apps).
     pub portable_dir: &'static str,
 }
 

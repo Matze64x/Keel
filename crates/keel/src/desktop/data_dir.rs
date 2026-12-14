@@ -27,8 +27,11 @@ fn program_dir() -> Option<PathBuf> {
     std::env::current_exe().ok()?.parent().map(Path::to_path_buf)
 }
 
-/// The portable data folder `portable_dir` in `dir`, if there is one.
+/// The portable data folder `portable_dir` in `dir`, if there is one (`portable_dir` empty: never).
 pub fn portable_in(dir: &Path, portable_dir: &str) -> Option<PathBuf> {
+    if portable_dir.is_empty() {
+        return None;
+    }
     let candidate = dir.join(portable_dir);
     candidate.is_dir().then_some(candidate)
 }
@@ -59,6 +62,8 @@ mod tests {
         assert_eq!(portable_in(dir.path(), PORTABLE_DIR), Some(dir.path().join(PORTABLE_DIR)));
         // another app's folder doesn't count
         assert_eq!(portable_in(dir.path(), "Cogito-data"), None);
+        // an app that's never portable: not even the folder it's in
+        assert_eq!(portable_in(dir.path(), ""), None);
     }
 
     #[test]

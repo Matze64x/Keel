@@ -102,7 +102,8 @@ pub const APPS: &[KnownApp] = &[
 
 /// Keel's own desktop app (its sync: Keel ↔ Keel and phones getting their pairings; 2026-12)
 pub const KEEL: Config = Config {
-    desktop: crate::desktop::Config { portable_dir: "Keel-data" },
+    // (never portable)
+    desktop: crate::desktop::Config { portable_dir: "" },
     sync: crate::sync::Config {
         default_port: 47600,
         code_prefix: "KL1",

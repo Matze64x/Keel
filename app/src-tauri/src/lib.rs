@@ -13,7 +13,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 /// Keel's names: literal, as on users' devices and on the wire once released (never change them)
 pub const KEEL: keel::Config = keel::Config {
-    desktop: keel::desktop::Config { portable_dir: "Keel-data" },
+    // (never portable: it starts at login, sits in the tray and finds the installed apps)
+    desktop: keel::desktop::Config { portable_dir: "" },
     sync: keel::sync::Config {
         default_port: 47600,
         code_prefix: "KL1",

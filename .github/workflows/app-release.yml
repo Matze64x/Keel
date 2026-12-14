@@ -44,6 +44,11 @@ on:
         required: false
         type: string
         default: .
+      portable:
+        description: Also a portable version (Windows .zip; the Linux .tar.gz is the app's scripts/desktop.sh packages); Keel's own app has none
+        required: false
+        type: boolean
+        default: true
     secrets:
       TAURI_SIGNING_PRIVATE_KEY:
         required: true
@@ -210,6 +215,7 @@ jobs:
           done
       # the program alone runs too (Tauri links everything in); the folder next to it makes it portable
       - name: Pack the portable version
+        if: inputs.portable
         shell: pwsh
         env:
           APP_NAME: ${{ inputs.name }}
@@ -268,6 +274,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           BRANCH: ${{ github.event.repository.default_branch }}
+          PORTABLE: ${{ inputs.portable }}
         run: |
           set -eu
           # (again: the branch may have moved on meanwhile; its newer run releases that)
@@ -298,11 +305,18 @@ jobs:
           npx keel-release manifest "$VERSION" "$NAME" "$GITHUB_REPOSITORY" "$installer" "$setup" $module > release/latest.json
           # (the signatures are in latest.json)
           rm release/*.sig
+          if [ "$PORTABLE" = true ]; then
+            windows_portable=" Portable: the \`.zip\` (keeps its data in the folder next to the program; never updates itself)."
+            linux_portable=", and the portable \`.tar.gz\`"
+          else
+            windows_portable=""
+            linux_portable=""
+          fi
           cat > notes.md <<EOF
           $APP_NAME for the desktop, $NAME (the web app's version of the same commit; release $VERSION).
 
-          - Windows: \`-setup.exe\` installs it for the current user; the installed app then updates itself. Portable: the \`.zip\` (keeps its data in the folder next to the program; never updates itself).
-          - Linux: \`-install.sh\` (\`sh <file>\`) installs it for the current user (program, menu entry, icons under ~/.local); the installed app then updates itself. Also a \`.deb\`, and the portable \`.tar.gz\`.
+          - Windows: \`-setup.exe\` installs it for the current user; the installed app then updates itself.$windows_portable
+          - Linux: \`-install.sh\` (\`sh <file>\`) installs it for the current user (program, menu entry, icons under ~/.local); the installed app then updates itself. Also a \`.deb\`$linux_portable.
           EOF
           gh release create "v$VERSION" release/* --target "$GITHUB_SHA" --title "$APP_NAME $NAME" --notes-file notes.md --latest
           echo "published=true" >> "$GITHUB_OUTPUT"

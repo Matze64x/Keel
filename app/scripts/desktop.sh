@@ -6,8 +6,8 @@
 #   sh scripts/desktop.sh install     builds it, then installs it for you: program in ~/.local/bin,
 #                                         menu entry and icons (no root rights); also updates it
 #   sh scripts/desktop.sh uninstall   removes the installed program (your data stays)
-#   sh scripts/desktop.sh packages    the packages to share: installer (.sh), .deb and portable
-#                                         .tar.gz in src-tauri/target/release/bundle/
+#   sh scripts/desktop.sh packages    the packages to share: installer (.sh) and .deb
+#                                         in src-tauri/target/release/bundle/
 set -eu
 self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 cd "$(dirname "$self")/.."
@@ -44,7 +44,6 @@ uninstall)
 packages)
 	dependencies
 	npm run tauri build -- --bundles deb
-	sh scripts/package-portable.sh
 	sh scripts/package-installer.sh
 	;;
 *)
