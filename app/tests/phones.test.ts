@@ -326,6 +326,10 @@ describe('the grid', () => {
 			['iPhone', 'Connected'],
 			['laptop', 'Connected'],
 		]);
+		// (this PC first, whatever the others are named)
+		ctx.store.putDevice({ id: 'p1', name: 'Android', kind: 'phone' });
+		expect(gridOf(desk, hub, ctx).rows.map((r) => r.device.name)).toEqual(['desk', 'Android', 'laptop']);
+		ctx.store.putDevice({ id: 'p1', name: 'iPhone', kind: 'phone' });
 		expect(grid.unassigned[DISCIPLINE] ?? []).toEqual([]);
 		// the phone gone: shown as seen (from the store), not changeable
 		ctx.store.see({ identifier: DISCIPLINE, copyId: PHONE.id, kind: 'phone', name: 'iPhone', dataset: DATASET, pcs: [{ id: 'dev-desk', name: 'desk' }], phones: [] });

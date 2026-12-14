@@ -274,7 +274,8 @@ export function buildGrid(input: GridInput): Grid {
 			const status = here ? 'This PC' : live ? 'Connected' : seen ? seenText(seen) : 'Not connected';
 			return { device, cells, status, live };
 		})
-		.sort((a, b) => a.device.name.localeCompare(b.device.name, undefined, { sensitivity: 'base' }) || a.device.id.localeCompare(b.device.id));
+		// (this PC first, the others by name)
+		.sort((a, b) => Number(b.device.id === thisPc?.id) - Number(a.device.id === thisPc?.id) || a.device.name.localeCompare(b.device.name, undefined, { sensitivity: 'base' }) || a.device.id.localeCompare(b.device.id));
 	for (const list of Object.values(unassigned)) list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
 	return { columns: known, rows, unassigned };
 }
