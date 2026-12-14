@@ -101,10 +101,17 @@ abstract class Storage {
 		});
 	}
 
-	/** Calls `onChange` when another tab saved the workspace. Returns a function to stop listening. */
+	/**
+	 * Calls `onChange` when another tab saved the workspace, or another writer of the same store
+	 * (the backend's `watch`). Returns a function to stop listening.
+	 */
 	watch(onChange: () => void): () => void {
 		this.#channel?.addEventListener('message', onChange);
-		return () => this.#channel?.removeEventListener('message', onChange);
+		const stopBackend = this.backend.watch?.(onChange);
+		return () => {
+			this.#channel?.removeEventListener('message', onChange);
+			stopBackend?.();
+		};
 	}
 
 	/**

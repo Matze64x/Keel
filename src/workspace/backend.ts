@@ -39,6 +39,13 @@ export interface StorageBackend {
 	read(keys: readonly string[], prefixes?: readonly string[]): Promise<StoreRead>;
 	/** Applies `ops` atomically if `check` holds; else throws `StaleWorkspaceError` */
 	commit(check: StoreCheck, ops: readonly StoreOp[]): Promise<void>;
+	/**
+	 * Calls `onChange` when another writer committed to the same store (not for this backend's own
+	 * commits), e.g. Keel's desktop app syncing the data while the app's window is its client.
+	 * Returns a function to stop. Optional: other tabs on IndexedDB are told through the
+	 * BroadcastChannel instead.
+	 */
+	watch?(onChange: () => void): () => void;
 }
 
 /** The stored data can't be read: damaged, or from a version the app no longer reads (or not yet) */
