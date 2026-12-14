@@ -51,6 +51,17 @@ function saveLastSynced(key: string, value: Record<string, number>): void {
 	}
 }
 
+/** What the screens show of a manager (Keel's stand-in sends it to the app's window, its client) */
+export interface ManagerState {
+	readonly connections: readonly ConnectionState[];
+	readonly problems: Readonly<Record<string, string>>;
+	readonly lastSynced: Readonly<Record<string, number>>;
+	readonly unrelated: Readonly<Record<string, { readonly theirs: Dataset; readonly mine: Dataset }>>;
+}
+
+/** The user's choices about a device, done where the sync runs (Keel's stand-in, for its client) */
+export type ManagerAction = { readonly t: 'combine' | 'forget-problem' | 'forget-device'; readonly peerId: string };
+
 interface Attached<D extends object, S> {
 	readonly connection: SyncConnection;
 	/** Replaced when the other side starts the conversation over on the same connection */
@@ -75,6 +86,11 @@ export class SyncManager<D extends object, S> {
 	unrelated = $state.raw<Readonly<Record<string, { readonly theirs: Dataset; readonly mine: Dataset }>>>({});
 	/** Devices the user chose to combine data sets with (this run) */
 	readonly #combining = new Set<string>();
+	/**
+	 * The sync runs elsewhere (the app's window as Keel's client): this manager only shows its state
+	 * (`mirror`), and the user's choices go there
+	 */
+	remote: ((action: ManagerAction) => void) | null = null;
 	#stopListening: () => void;
 	#stopListeningToDataset: () => void;
 
@@ -212,6 +228,8 @@ export class SyncManager<D extends object, S> {
 
 	/** A problem the transport found (e.g. the other device refused this one) */
 	setProblem(peerId: string, message: string): void {
+		// (the sync runs elsewhere, which hears it too)
+		if (this.remote) return;
 		this.#problem(peerId, message);
 		this.#forgetUnrelated(peerId);
 	}
@@ -221,6 +239,7 @@ export class SyncManager<D extends object, S> {
 	 * next round merges both, and both keep one data set.
 	 */
 	combine(peerId: string): void {
+		if (this.remote) return this.remote({ t: 'combine', peerId });
 		this.#combining.add(peerId);
 		for (const a of this.#attached) if (a.connection.peerId === peerId) a.session.combine();
 	}
@@ -232,18 +251,43 @@ export class SyncManager<D extends object, S> {
 
 	/** Forgets a device's problem (e.g. it was paired anew) */
 	forgetProblem(peerId: string): void {
+		if (this.remote) return this.remote({ t: 'forget-problem', peerId });
 		this.#problem(peerId, null);
 		this.#forgetUnrelated(peerId);
 	}
 
 	/** Forgets what's known about a device (it was unpaired) */
 	forgetDevice(peerId: string): void {
+		// (done where the sync runs; here too, for when this window syncs itself again)
+		this.remote?.({ t: 'forget-device', peerId });
 		this.#problem(peerId, null);
 		this.#forgetUnrelated(peerId);
 		this.#combining.delete(peerId);
 		const { [peerId]: _, ...others } = this.lastSynced;
 		this.lastSynced = others;
 		saveLastSynced(this.#options.names.lastSyncedKey, others);
+	}
+
+	/** What the screens show (for the app's window, while it's Keel's client) */
+	snapshot(): ManagerState {
+		return { connections: this.connections, problems: this.problems, lastSynced: this.lastSynced, unrelated: this.unrelated };
+	}
+
+	/** Shows another manager's state (the sync runs there: `remote`) */
+	mirror(state: ManagerState): void {
+		this.connections = state.connections;
+		this.problems = state.problems;
+		this.unrelated = state.unrelated;
+		// (kept: shown as it is once this window syncs itself again)
+		if (JSON.stringify(state.lastSynced) !== JSON.stringify(this.lastSynced)) saveLastSynced(this.#options.names.lastSyncedKey, state.lastSynced);
+		this.lastSynced = state.lastSynced;
+	}
+
+	/** Does a choice the app's window (Keel's client) passed on */
+	act(action: ManagerAction): void {
+		if (action.t === 'combine') this.combine(action.peerId);
+		else if (action.t === 'forget-problem') this.forgetProblem(action.peerId);
+		else if (action.t === 'forget-device') this.forgetDevice(action.peerId);
 	}
 
 	#publish(): void {

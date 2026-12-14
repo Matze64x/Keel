@@ -104,3 +104,32 @@ describe('a conversation started over on the same connection', () => {
 		expect(phone.problems).toEqual({});
 	});
 });
+
+describe('the app’s window as Keel’s client', () => {
+	it('shows the state of Keel’s manager and passes the user’s choices to it, which does them', () => {
+		const keel = new SyncManager({ workspace: new MemoryWorkspace(), format, names, report: () => {} }, () => PC);
+		const window = new SyncManager({ workspace: new MemoryWorkspace(), format, names, report: () => {} }, () => PC);
+		const actions: unknown[] = [];
+		window.remote = (action) => {
+			actions.push(action);
+			keel.act(action);
+		};
+		keel.setProblem(PHONE.id, 'It refused.');
+		window.mirror(keel.snapshot());
+		expect(window.problems).toEqual({ [PHONE.id]: 'It refused.' });
+		// (the window's own state stays as Keel's says: the choice is done there, then mirrored)
+		window.forgetProblem(PHONE.id);
+		window.combine(PHONE.id);
+		window.setProblem(PHONE.id, 'Ignored here: Keel hears it itself.');
+		expect(actions).toEqual([
+			{ t: 'forget-problem', peerId: PHONE.id },
+			{ t: 'combine', peerId: PHONE.id },
+		]);
+		expect(window.problems).toEqual({ [PHONE.id]: 'It refused.' });
+		expect(keel.problems).toEqual({});
+		window.mirror(keel.snapshot());
+		expect(window.problems).toEqual({});
+		keel.stop();
+		window.stop();
+	});
+});

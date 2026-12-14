@@ -8,10 +8,11 @@
  * Only a store the app made is used: an app on a version without one is told to update (Keel never
  * makes one: the app would then skip moving its data out of IndexedDB).
  */
+import { untrack } from 'svelte';
 import { DesktopFiles } from 'keel/desktop';
 import { log } from 'keel/log';
 import { checkKeelModule, type KeelModule } from 'keel/module';
-import { SyncManager, type DeviceInfo } from 'keel/sync';
+import { SyncManager, type DeviceInfo, type ManagerAction } from 'keel/sync';
 
 /** Which connection: a phone's (keel::manager's endpoint) or another PC's (its PcNet) */
 export type PeerKind = 'phone' | 'pc';
@@ -66,6 +67,8 @@ interface StandIn {
 	readonly stopMirroring: () => void;
 	/** Stops reloading on the app window's commits */
 	readonly stopWatching: () => void;
+	/** Stops telling the app's window the sync's state */
+	readonly stopTelling: () => void;
 }
 
 const key = (kind: PeerKind, conn: number) => `${kind}:${conn}`;
@@ -185,6 +188,9 @@ export class StandIns {
 				return null;
 			}
 			this.#set(identifier, { problem: null, lastSync: null });
+			void this.#send(identifier, 'keel-standin-problem', null);
+			// (combining the user chose before a restart still holds)
+			for (const peerId of this.#combining.get(identifier) ?? []) manager.combine(peerId);
 			log.info('keel', `Syncing ${app.name}’s data in its place`);
 			const backend = this.#backend;
 			const transport: StandInTransport = app.transport ?? {
@@ -206,17 +212,65 @@ export class StandIns {
 			};
 			const stopMirroring = workspace.onDatasetChange(() => mirror());
 			mirror(true);
-			return { transport, module, moduleText: text, workspace, manager, connections: new Map(), mirror, stopMirroring, stopWatching };
+			// (the app's window, while it's Keel's client, shows the sync's state: told at each change)
+			const stopTelling = $effect.root(() => {
+				$effect(() => {
+					const state = manager.snapshot();
+					untrack(() => void this.#tell(identifier, state));
+				});
+			});
+			return { transport, module, moduleText: text, workspace, manager, connections: new Map(), mirror, stopMirroring, stopWatching, stopTelling };
 		} catch (e) {
 			// (stopped meanwhile, e.g. the app started: not a problem to show)
 			if (!current()) return null;
 			const problem = errorMessage(e);
 			if (this.states[identifier]?.problem !== problem) log.warn('keel', `Can’t sync ${app.name}’s data in its place: ${problem}`);
 			this.#set(identifier, { problem, lastSync: null });
+			// (the app's window, if it's Keel's client, says so)
+			void this.#send(identifier, 'keel-standin-problem', problem);
 			// (its connections are closed; the next `start` tries again)
 			this.#apps.delete(identifier);
 			return null;
 		}
+	}
+
+	/** By identifier: the last message to the app's window (they go one after the other: separate invokes could overtake each other) */
+	readonly #told = new Map<string, Promise<void>>();
+	/** By identifier: the devices the user chose to combine data sets with (kept through a stand-in's restart) */
+	readonly #combining = new Map<string, Set<string>>();
+
+	/** Tells the app's window an event (nothing if it isn't linked), after the ones before */
+	#send(identifier: string, name: string, payload: unknown): Promise<void> {
+		const text = JSON.stringify({ t: 'event', name, payload });
+		const next = (this.#told.get(identifier) ?? Promise.resolve()).then(() => this.#backend.invoke<void>('keel_link_send', { identifier, text })).catch(() => undefined);
+		this.#told.set(identifier, next);
+		return next;
+	}
+
+	/** Tells the app's window the sync's state */
+	#tell(identifier: string, state: ReturnType<SyncManager<object, unknown>['snapshot']>): Promise<void> {
+		return this.#send(identifier, 'keel-sync-state', state);
+	}
+
+	/** Tells the app's window (it just became Keel's client) the sync's state as it is */
+	async tellState(identifier: string): Promise<void> {
+		const standIn = await this.#apps.get(identifier)?.ready;
+		if (standIn) await this.#tell(identifier, standIn.manager.snapshot());
+		await this.#send(identifier, 'keel-standin-problem', this.states[identifier]?.problem ?? null);
+	}
+
+	/** A choice the user made in the app's window (Keel's client) about a device */
+	async act(identifier: string, action: ManagerAction): Promise<void> {
+		const combining = this.#combining.get(identifier) ?? new Set();
+		this.#combining.set(identifier, combining);
+		if (action.t === 'combine') combining.add(action.peerId);
+		else if (action.t === 'forget-device') combining.delete(action.peerId);
+		(await this.#apps.get(identifier)?.ready)?.manager.act(action);
+	}
+
+	/** Another PC refused this one (the networking says so): shown as the device's problem */
+	async refused(identifier: string, peerId: string, reason: string): Promise<void> {
+		(await this.#apps.get(identifier)?.ready)?.manager.setProblem(peerId, reason);
 	}
 
 	/** Whether the app has a stand-in (running, or starting) */
@@ -287,6 +341,7 @@ export class StandIns {
 		standIn.connections.clear();
 		standIn.stopMirroring();
 		standIn.stopWatching();
+		standIn.stopTelling();
 		standIn.manager.stop();
 		// (the app catches up on a backup it missed at its next start)
 		if (flush) await standIn.workspace.flushBackup().catch(() => undefined);

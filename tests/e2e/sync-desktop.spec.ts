@@ -689,6 +689,50 @@ test('Keel holds the data and syncs (the window is its client): edits go to Keel
 	await expect(notes(page)).toHaveCount(2);
 });
 
+test('the window as Keel’s client shows Keel’s sync state per device, and Combine goes to Keel', async ({ page }) => {
+	await page.evaluate(() => {
+		sessionStorage.setItem('fake-keel-syncs', '1');
+		sessionStorage.setItem('fake-keel-client', '1');
+	});
+	await page.addInitScript(() => Object.assign(window, { __keelLinked: true }));
+	await page.reload();
+	await expect(page.getByText('Sync on through Keel')).toBeVisible();
+	// (Keel's events reach a client window over the link)
+	const keelEvent = (name: string, payload: unknown) => emit(page, 'keel-local', { event: 'message', text: JSON.stringify({ t: 'event', name, payload }) });
+	await page.evaluate((id) => (window as never as { fake: Fake }).fake.phones.push({ id, name: 'Her iPhone', pairedAt: 0 }), PHONE_ID);
+	await keelEvent('sync-paired', { phoneId: PHONE_ID, phoneName: 'Her iPhone' });
+	const peer = { id: PHONE_ID, name: 'Her iPhone', kind: 'phone' };
+	const synced = Date.now() - 5 * 60_000;
+	await keelEvent('keel-sync-state', { connections: [{ peer, peerId: PHONE_ID, error: null, lastSync: synced }], problems: {}, lastSynced: { [PHONE_ID]: synced }, unrelated: {} });
+	const devices = await openDevices(page);
+	await expect(devices).toContainText('Her iPhone connected');
+	await keelEvent('keel-sync-state', { connections: [], problems: {}, lastSynced: { [PHONE_ID]: synced }, unrelated: {} });
+	await expect(devices).toContainText('synced 5 min ago');
+	// Keel's stand-in found another data set on the phone: the window says so, and Combine is Keel's to do
+	const message = 'Her iPhone has another Demo data set (“Hers”; this one is “Personal”). Syncing would combine them.';
+	await keelEvent('keel-sync-state', {
+		connections: [{ peer, peerId: PHONE_ID, error: null, lastSync: synced }],
+		problems: { [PHONE_ID]: message },
+		lastSynced: { [PHONE_ID]: synced },
+		unrelated: { [PHONE_ID]: { theirs: { id: 'theirs', name: 'Hers', renamedAt: 0 }, mine: { id: 'mine', name: 'Personal', renamedAt: 0 } } },
+	});
+	await expect(devices).toContainText(message);
+	await devices.getByRole('button', { name: 'Combine data sets' }).click();
+	await devices.getByRole('button', { name: 'Combine for good' }).click();
+	await expect.poll(async () => (await fake(page)).calls).toContain(`keel {"t":"sync-action","action":"combine","peerId":"${PHONE_ID}"}`);
+	// Keel can't sync the data (its stand-in didn't start): the window says why
+	await keelEvent('keel-standin-problem', 'Update Demo on this PC and open it once.');
+	await expect(devices).toContainText('Update Demo on this PC and open it once.');
+	await keelEvent('keel-standin-problem', null);
+	await expect(devices).not.toContainText('Update Demo on this PC and open it once.');
+	// Keel's Connect goes off: what Keel showed no longer holds
+	await keelEvent('keel-sync-state', { connections: [{ peer, peerId: PHONE_ID, error: null, lastSync: synced }], problems: {}, lastSynced: { [PHONE_ID]: synced }, unrelated: {} });
+	await expect(devices).toContainText('Her iPhone connected');
+	await emit(page, 'keel-local', { event: 'message', text: JSON.stringify({ t: 'paused' }) });
+	await expect(devices).not.toContainText('Her iPhone connected');
+	await expect(devices).toContainText('synced 5 min ago');
+});
+
 test('Keel isn’t running and doesn’t start: the data can’t load, and the app says how to go on', async ({ page }) => {
 	await page.clock.install();
 	await page.evaluate(() => sessionStorage.setItem('fake-keel-syncs', '1'));

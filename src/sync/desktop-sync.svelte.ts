@@ -25,7 +25,7 @@ import type { SyncStartup } from './phone-sync.svelte';
 import { backupPathProblem } from '../desktop/paths';
 import { errorMessage } from '../ui/errors';
 import { notices } from '../ui/notice-list.svelte';
-import { SyncManager } from './manager.svelte';
+import { SyncManager, type ManagerState } from './manager.svelte';
 import { checkNames, type SyncNames, type SyncOptions } from './options';
 import type { Dataset } from './types';
 
@@ -229,8 +229,11 @@ export class DesktopSync<D extends object, S> {
 
 	/** The window takes part in Keel's syncing for the app: as its client, or by taking over the connections (an older Keel) */
 	async #takeOver(): Promise<void> {
-		if (this.#client) await this.#keel?.call('keel_client');
-		else await this.#keel?.attach();
+		if (this.#client) {
+			// (Keel's stand-in syncs: the screens show its state, and the user's choices go to it)
+			this.manager.remote = (action) => void invoke('keel_local_send', { text: JSON.stringify({ t: 'sync-action', action: action.t, peerId: action.peerId }) }).catch(() => undefined);
+			await this.#keel?.call('keel_client');
+		} else await this.#keel?.attach();
 	}
 
 	/** Listens for phones, then starts the endpoint. Returns the function that stops listening. */
@@ -314,6 +317,16 @@ export class DesktopSync<D extends object, S> {
 			}),
 			listen<number>('sync-phone-ask-ended', ({ payload }) => {
 				this.askedList = this.askedList.filter((a) => !(a.kind === 'phone' && a.conn === payload));
+			}),
+			// (Keel's stand-in's state, while this window is its client)
+			listen<ManagerState>('keel-sync-state', ({ payload }) => {
+				if (this.#client && this.keelActive) this.manager.mirror(payload);
+			}),
+			// (why Keel can't sync the app's data now, e.g. its version doesn't hand Keel its module: null once it can)
+			listen<string | null>('keel-standin-problem', ({ payload }) => {
+				if (!this.#client || !this.keelActive) return;
+				if (payload) log.warn('sync', `Keel can’t sync the data: ${payload}`);
+				this.problem = payload;
 			}),
 			listen<{ peerId: string; reason: string }>('sync-pc-refused', ({ payload }) => {
 				log.warn('sync', `A PC refused the connection: ${payload.reason}`);
@@ -512,6 +525,8 @@ export class DesktopSync<D extends object, S> {
 	/** Keel doesn't run the networking for this app now: the connections (Keel's) are gone here */
 	#keelPaused(problem: string): void {
 		this.keelActive = false;
+		// (Keel's stand-in's state no longer holds: no connections, nothing to choose)
+		if (this.#client) this.manager.mirror({ connections: [], problems: {}, unrelated: {}, lastSynced: this.manager.lastSynced });
 		for (const [conn, c] of this.#connections) {
 			c.closed();
 			this.#connections.delete(conn);

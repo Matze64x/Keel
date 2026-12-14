@@ -79,7 +79,11 @@ export class NetHub {
 				if (payload.event === 'closed') this.#clients.delete(payload.identifier);
 				if (payload.event !== 'message') return;
 				try {
-					const m = JSON.parse(payload.text ?? '') as { t?: unknown; on?: unknown };
+					const m = JSON.parse(payload.text ?? '') as { t?: unknown; on?: unknown; action?: unknown; peerId?: unknown };
+					// (the user's choice about a device, in the app's window as Keel's client)
+					if (m.t === 'sync-action' && (m.action === 'combine' || m.action === 'forget-problem' || m.action === 'forget-device') && typeof m.peerId === 'string') {
+						void this.#standIns.act(payload.identifier, { t: m.action, peerId: m.peerId });
+					}
 					if (m.t === 'keel-syncs' && typeof m.on === 'boolean') void this.setKeelSyncs(payload.identifier, m.on).catch((e: unknown) => log.warn('keel', `Can’t switch Keel syncing: ${errorMessage(e)}`));
 				} catch {
 					// (not one for Keel's syncing)
@@ -188,6 +192,9 @@ export class NetHub {
 			// (a phone's answer to Keel's own message isn't the sync's)
 			if (!m.text.startsWith('{"type":"keel-done"')) this.#standIns.message(identifier, m.conn, m.text, kind);
 			if (kind === 'phone') this.#phone(identifier, 'message', m.conn, { text: m.text });
+		} else if (name === 'sync-pc-refused') {
+			const r = payload as { peerId: string; reason: string };
+			void this.#standIns.refused(identifier, r.peerId, r.reason);
 		} else if (name === 'sync-closed') {
 			const conn = payload as number;
 			const kind = this.#kinds.get(`${identifier}:${conn}`) ?? 'phone';
@@ -234,7 +241,8 @@ export class NetHub {
 	 */
 	async #client(identifier: string): Promise<void> {
 		const text = await this.#backend.invoke<string | null>('keel_module_read', { identifier }).catch(() => null);
-		if (text === null || (await this.#standIns.runs(identifier, text))) return;
+		// (a new stand-in tells the window its state when it starts; this one does now)
+		if (text === null || (await this.#standIns.runs(identifier, text))) return this.#standIns.tellState(identifier);
 		await this.restart(identifier, 'opened');
 	}
 
