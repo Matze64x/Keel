@@ -259,7 +259,8 @@ test('pairing with a PC by its code, then syncing both ways; after a restart it 
 		type: 'hello',
 		protocol: 1,
 		format: FORMAT_VERSION,
-		device: { id: device.id, name: device.name, kind: 'phone' },
+		// (since 2026-12-15 its version and whether it found an update, for Keel's overview)
+		device: { id: device.id, name: device.name, kind: 'phone', app: { version: expect.any(String), update: false, newVersion: null } },
 		// (the profile the phone's user made for the first note)
 		dataset: { id: expect.stringMatching(/^[0-9a-f]{32}$/), name: 'Mine', renamedAt: expect.any(Number) },
 		// (since 2026-12-15 the profiles: an additive field older PCs ignore)
@@ -552,8 +553,10 @@ test('Keel renames the phone and its data set and sets its Updates choice while 
 	await page.evaluate(() => (window as never as { __pcDrop: (c: number) => void }).__pcDrop(1));
 	const reply = () => [...pc.connections.values()].at(-1)?.messages.find((m) => m.startsWith('{"type":"keel-done"'));
 	await expect.poll(reply).toBeTruthy();
-	const done = JSON.parse(reply()!) as { device: { name: string }; dataset: { id: string; name: string }; updates: string };
+	const done = JSON.parse(reply()!) as { device: { name: string }; dataset: { id: string; name: string }; updates: string; app: unknown };
 	expect(done.device.name).toBe('Pocket');
+	// (since 2026-12-15 its version and whether it found an update: Keel asks now and then)
+	expect(done.app).toEqual({ version: expect.any(String), update: false, newVersion: null });
 	// (its Updates choice too, kept in the app's own settings)
 	expect(done.updates).toBe('ask');
 	expect(await page.evaluate(() => JSON.parse(localStorage.getItem('keel-demo-sync-settings-v1') ?? '{}').updates)).toBe('ask');

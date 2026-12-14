@@ -160,6 +160,21 @@ describe('phones connected to Keel', () => {
 		expect(copyOf(desk, hub, ctx, desk.discipline.deviceId!).profiles).toBeNull();
 	});
 
+	it('a phone that found an update says so in its hello: the grid shows it (a phone that doesn’t tell: nothing)', async () => {
+		const { desk, hub, ctx } = await connected();
+		phone(desk, [{ pcId: 'dev-desk', name: 'desk' }]);
+		await phoneConnects(desk);
+		const say = (message: object) => desk.emit('keel-phone', { identifier: DISCIPLINE, event: 'message', conn: 3, text: JSON.stringify(message) });
+		say({ type: 'hello', protocol: 1, format: 1, device: PHONE });
+		await settle();
+		expect(copyOf(desk, hub, ctx, PHONE.id).newer).toBeNull();
+		say({ type: 'hello', protocol: 1, format: 1, device: { ...PHONE, app: { version: '2026-12-13 aaaaaaa', update: true, newVersion: '2026-12-15 bbbbbbb' } } });
+		await settle();
+		expect(copyOf(desk, hub, ctx, PHONE.id).newer).toEqual({ to: '2026-12-15 bbbbbbb' });
+		// (this PC's app: what Keel found for it)
+		expect(copyOf(desk, hub, ctx, desk.discipline.deviceId!).newer).toBeNull();
+	});
+
 	it('a phone from before renames (no `device` in its answer): it says to update the app', async () => {
 		const { desk, hub, ctx } = await connected();
 		phone(desk, [{ pcId: 'dev-desk', name: 'desk' }], { renames: false });

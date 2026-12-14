@@ -12,6 +12,11 @@ export interface DeviceInfo {
 	readonly id: string;
 	readonly name: string;
 	readonly kind: DeviceKind;
+	/**
+	 * A phone's app version, and whether its update check found a newer one (`newVersion` null: not
+	 * known which), for Keel's overview (since 2026-12-15; older devices ignore it)
+	 */
+	readonly app?: { readonly version: string; readonly update: boolean; readonly newVersion: string | null };
 }
 
 /**

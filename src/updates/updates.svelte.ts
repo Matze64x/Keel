@@ -32,6 +32,7 @@ import { set } from '../kv';
 import { log } from '../log';
 import type * as Desktop from './desktop';
 import type { UpdatePolicy } from './policy';
+import { updateStatus } from './status';
 
 export { STALE_POLICY_MS, type UpdatePolicy } from './policy';
 export type { DesktopUpdateMode } from './desktop';
@@ -149,6 +150,7 @@ export class Updates {
 	#downloaded = false;
 
 	constructor(options: UpdatesOptions) {
+		updateStatus.version = APP_VERSION;
 		this.#options = options;
 	}
 
@@ -253,6 +255,7 @@ export class Updates {
 			this.available = Boolean(this.#registration?.waiting) || (typeof version === 'string' && version !== APP_VERSION);
 			this.newVersion = this.available && typeof version === 'string' && version !== APP_VERSION ? version : null;
 			log.info('updates', this.available ? `New version found: ${this.newVersion ?? 'installed, waiting'}` : `Up to date (${APP_VERSION})`);
+			Object.assign(updateStatus, { available: this.available, newVersion: this.newVersion });
 			// (automatic: lets the service worker download it now; else it refuses anyway)
 			if (this.available && this.#options.isAutomatic()) await this.#registration?.update();
 			this.checked = Date.now();
@@ -278,6 +281,7 @@ export class Updates {
 			this.newVersion = found ? (found.display ?? found.version) : null;
 			// (the window logs the check, by the versions' names; the Rust side downloading and installing)
 			log.info('updates', found ? `New version found: ${found.display ?? found.version}` : `Up to date (${APP_VERSION})`);
+			Object.assign(updateStatus, { available: this.available, newVersion: this.newVersion });
 			this.checked = Date.now();
 			if (found && !this.manual && this.#options.isAutomatic()) void this.#prepare(desktop);
 		} catch (e) {

@@ -48,6 +48,8 @@ export interface Copy {
 	readonly device: string | null;
 	/** Put on its device by Keel (a PC's own apps), not by the user */
 	readonly automatic: boolean;
+	/** A newer version is out for it (`to`: its name, null: not known which); null: none, or not known */
+	readonly newer?: { readonly to: string | null } | null;
 }
 
 export interface Row {
@@ -79,6 +81,8 @@ export interface GridInput {
 	readonly connected: boolean;
 	/** The running apps Keel is linked to, with their state (null: not told yet) */
 	readonly links?: Readonly<Record<string, AppStatus | null>>;
+	/** The newer version Keel found for one of this PC's apps (its name; null: none) */
+	readonly newerFor?: (app: InstalledApp) => string | null;
 }
 
 /** How others reach a PC copy (its app's pairing code, without secrets) */
@@ -98,6 +102,8 @@ const STATE_LOCK: Record<InstalledApp['state'], (name: string, where: string) =>
 	running: (name, where) => `${name} is open on ${where}: close it to change this.`,
 	unknown: (name, where) => `Update ${name} on ${where} and open it once, then close it to change this.`,
 };
+
+const newer = (to: string | null) => (to === null ? null : { to });
 
 export function buildGrid(input: GridInput): Grid {
 	const { known, thisPc, apps, peers, sessions, store } = input;
@@ -142,6 +148,7 @@ export function buildGrid(input: GridInput): Grid {
 			...pcSettings(app.settings),
 			address: addressOf(app, input.thisIp),
 			place: { at: 'here', app, ...(linked ? { linked } : {}) },
+			newer: newer(input.newerFor?.(app) ?? null),
 			locked: app.error ?? STATE_LOCK[app.state](app.name, 'this PC'),
 			...(thisPc ? { device: thisPc.id } : {}),
 		});
@@ -166,6 +173,7 @@ export function buildGrid(input: GridInput): Grid {
 				...pcSettings(app.settings),
 				address: addressOf(app, peer.ip),
 				place: { at: 'peer', peer, app },
+				newer: newer(app.newVersion ?? null),
 				locked: STATE_LOCK[app.state](nameOf(app.identifier), peer.name),
 				device: peer.id,
 			});
@@ -189,6 +197,7 @@ export function buildGrid(input: GridInput): Grid {
 			backup: null,
 			address: null,
 			place: { at: 'phone', session },
+			newer: session.app?.update ? { to: session.app.newVersion } : null,
 			locked: session.outdated ? `Update ${nameOf(session.identifier)} on ${session.name} to change it from Keel.` : session.pairings === null ? 'Waiting for the phone…' : '',
 		});
 		hear(session.identifier, pcs, 'pc');
@@ -211,6 +220,7 @@ export function buildGrid(input: GridInput): Grid {
 				backup: null,
 				address: null,
 				place: { at: 'peer-phone', peer, session },
+				newer: session.app?.update ? { to: session.app.newVersion } : null,
 				locked: `Connected to Keel on ${peer.name}: change it there.`,
 			});
 			hear(session.identifier, pcs, 'pc');

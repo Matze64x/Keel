@@ -6,6 +6,7 @@
  */
 import { get, set, update } from '../kv';
 import { log } from '../log';
+import { updateStatus } from '../updates/status';
 import { errorMessage } from '../ui/errors';
 import { SyncManager } from './manager.svelte';
 import { applyReach, dialOrder, learn, nowSeconds, order, put, readReach, splitAddress, type KnownAddress } from './addresses';
@@ -167,7 +168,8 @@ export class PhoneSync<D extends object, S> {
 
 	#self(): DeviceInfo {
 		const device = this.device!;
-		return { id: device.id, name: device.name, kind: 'phone' };
+		const { version, available, newVersion } = updateStatus;
+		return { id: device.id, name: device.name, kind: 'phone', ...(version ? { app: { version, update: available, newVersion } } : {}) };
 	}
 
 	async #save(): Promise<void> {
@@ -533,7 +535,8 @@ export class PhoneSync<D extends object, S> {
 			}
 			// (asked only what this device has: nothing to show)
 			if (added.length || remove.length) this.fromKeel = { from, added: added.map((p) => p.name), removed: remove };
-			log.info('sync', `Keel on ${from} gave this device ${added.length} PC${added.length === 1 ? '' : 's'}${remove.length ? ` and removed ${remove.length}` : ''}`);
+			// (asked only what it has: nothing to log; Keel asks now and then)
+			if (added.length || remove.length) log.info('sync', `Keel on ${from} gave this device ${added.length} PC${added.length === 1 ? '' : 's'}${remove.length ? ` and removed ${remove.length}` : ''}`);
 			link.send(
 				JSON.stringify({
 					type: 'keel-done',
@@ -542,6 +545,8 @@ export class PhoneSync<D extends object, S> {
 					device: { id: this.device!.id, name: this.device!.name },
 					dataset: store.dataset ?? null,
 					...(settings ? { updates: settings.updates } : {}),
+					// (since 2026-12-15: its version and whether it found an update, for Keel's overview)
+					...(this.#self().app ? { app: this.#self().app } : {}),
 				}),
 			);
 		} catch (e) {

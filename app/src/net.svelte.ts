@@ -26,6 +26,7 @@ import { listen } from '@tauri-apps/api/event';
 import { log } from 'keel/log';
 import { errorMessage } from 'keel/ui';
 import { readProfiles, type Dataset, type InstalledApp, type KeelSettingsView } from './apps';
+import { readAppVersion, type AppVersion } from './phones.svelte';
 
 const VERSION = 1;
 /** How long an answer may take (changing an app's file takes a moment) */
@@ -90,6 +91,8 @@ export interface PeerApp {
 	readonly settings?: KeelSettingsView | null;
 	/** Its Keel can take a phone (`link-phone`): not one from before that */
 	readonly givesPhones?: boolean;
+	/** The newer version its Keel found for it (since 2026-12-15; null: none, or not known) */
+	readonly newVersion?: string | null;
 }
 
 /** A phone connected to a Keel, as it tells the others */
@@ -103,6 +106,8 @@ export interface PeerSession {
 	readonly profiles?: readonly Dataset[] | null;
 	/** Its Updates choice (null: not known, or a phone that can't tell it) */
 	readonly updates?: 'auto' | 'ask' | null;
+	/** Its version and whether it found an update (since 2026-12-15) */
+	readonly app?: AppVersion | null;
 }
 
 /** A connected Keel: its PC and apps */
@@ -175,6 +180,7 @@ function normalized(app: Partial<PeerApp>): PeerApp {
 		profiles: readProfiles(app.profiles),
 		settings: app.settings,
 		givesPhones: Array.isArray(app.phones),
+		newVersion: typeof app.newVersion === 'string' ? app.newVersion.slice(0, 64) : null,
 	};
 }
 
@@ -209,6 +215,8 @@ const NOTHING_SHARED: SharedState = { devices: () => null, sessions: () => [], r
 
 export class KeelNet {
 	info = $state.raw<NetInfo | null>(null);
+	/** The newer version Keel found for one of this PC's apps (told to the other Keels) */
+	newVersionOf: (app: InstalledApp) => string | null = () => null;
 	/** Paired Keels */
 	pcs = $state.raw<readonly KeelPc[]>([]);
 	/** Keels on the network (paired ones too) */
@@ -406,7 +414,7 @@ export class KeelNet {
 	}
 
 	#inventory(): Message {
-		return { t: 'inventory', v: VERSION, name: this.info?.name ?? 'PC', ip: ipOf(this.info?.address ?? null), apps: this.#apps().map(peerApp), sessions: this.#shared.sessions() };
+		return { t: 'inventory', v: VERSION, name: this.info?.name ?? 'PC', ip: ipOf(this.info?.address ?? null), apps: this.#apps().map((a) => ({ ...peerApp(a), newVersion: this.newVersionOf(a) })), sessions: this.#shared.sessions() };
 	}
 
 	/** Tells the connected Keels about Keel's device list (after it changed here) */
@@ -440,7 +448,7 @@ export class KeelNet {
 			case 'inventory':
 				this.peers = {
 					...this.peers,
-					[c.peerId]: { id: c.peerId, name: m.name, ip: m.ip, apps: (Array.isArray(m.apps) ? m.apps : []).map(normalized), sessions: (Array.isArray(m.sessions) ? m.sessions : []).map((s: PeerSession) => ({ ...s, profiles: readProfiles(s?.profiles) })) },
+					[c.peerId]: { id: c.peerId, name: m.name, ip: m.ip, apps: (Array.isArray(m.apps) ? m.apps : []).map(normalized), sessions: (Array.isArray(m.sessions) ? m.sessions : []).map((s: PeerSession) => ({ ...s, profiles: readProfiles(s?.profiles), app: readAppVersion(s?.app) })) },
 				};
 				return;
 			case 'devices':

@@ -24,6 +24,9 @@ import type { StandInApp, StandIns } from './stand-ins.svelte';
 
 /** How long a phone may take to answer */
 export const ANSWER_MS = 20_000;
+/** When Keel asks a connected phone again what it has (its update check runs at its start), then how often */
+const ASK_FIRST_MS = 60_000;
+const ASK_AGAIN_MS = 60 * 60_000;
 
 interface PhoneEvent {
 	identifier: string;
@@ -55,6 +58,22 @@ export interface PhoneSession {
 	readonly outdated: boolean;
 	/** Its Updates choice (null: not known yet, or a phone that can't tell it) */
 	readonly updates: 'auto' | 'ask' | null;
+	/** Its version and whether it found an update (null: a phone that doesn't tell) */
+	readonly app?: AppVersion | null;
+}
+
+/** A copy's version, and whether a newer one is out for it (`newVersion` null: not known which) */
+export interface AppVersion {
+	readonly version: string;
+	readonly update: boolean;
+	readonly newVersion: string | null;
+}
+
+/** A version as another device or Keel told it (null: none, or not readable) */
+export function readAppVersion(value: unknown): AppVersion | null {
+	const v = value as Partial<AppVersion> | null | undefined;
+	if (!v || typeof v.version !== 'string' || typeof v.update !== 'boolean') return null;
+	return { version: v.version.slice(0, 64), update: v.update, newVersion: typeof v.newVersion === 'string' ? v.newVersion.slice(0, 64) : null };
 }
 
 /** A change to a phone (keel/sync's `keel` message) */
@@ -253,8 +272,15 @@ export class PhoneHub {
 			log.info('keel', `${session.name} connected to Keel (${e.identifier})`);
 			this.onChange?.();
 			if (served) this.#standIns?.connected(e.identifier, e.conn, session.phoneId);
-			// (what it has)
+			// (what it has; asked again now and then: e.g. an update it found after connecting)
+			const ask = (after: number) =>
+				setTimeout(() => {
+					if (this.session(e.identifier, session.phoneId)?.conn !== e.conn) return;
+					void this.change(e.identifier, session.phoneId, {}).catch(() => undefined);
+					ask(ASK_AGAIN_MS);
+				}, after);
 			void this.change(e.identifier, session.phoneId, {}).catch(() => undefined);
+			ask(ASK_FIRST_MS);
 			return;
 		}
 		const session = this.sessions.find((s) => s.conn === e.conn && s.identifier === e.identifier);
@@ -271,7 +297,9 @@ export class PhoneHub {
 		if (text.startsWith('{"type":"hello"')) {
 			// (its data set, also from a phone that can't tell it in its answer)
 			try {
-				const hello = JSON.parse(text) as { dataset?: unknown; profiles?: { list?: unknown } };
+				const hello = JSON.parse(text) as { dataset?: unknown; profiles?: { list?: unknown }; device?: { app?: unknown } };
+				const app = readAppVersion(hello.device?.app);
+				if (app) this.#update(e.conn, { app });
 				const dataset = readDataset(hello.dataset);
 				if (dataset) this.#update(e.conn, { dataset });
 				const profiles = profilesIn(hello.profiles);
@@ -338,6 +366,7 @@ export class PhoneHub {
 				...(typeof device?.name === 'string' ? { name: device.name } : {}),
 				...('dataset' in answer ? { dataset: readDataset(answer.dataset) } : {}),
 				updates: answer.updates === 'auto' || answer.updates === 'ask' ? answer.updates : null,
+				...(readAppVersion(answer.app) ? { app: readAppVersion(answer.app) } : {}),
 			});
 			if (change.updates && answer.updates !== change.updates) throw new Error(`Update the app on ${session.name} first: its version can’t take its Updates choice from Keel.`);
 			if ((change.name || change.dataset) && device === undefined) throw new Error(`Update the app on ${session.name} first: its version can’t be renamed from Keel.`);

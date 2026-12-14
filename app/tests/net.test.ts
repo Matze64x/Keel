@@ -28,6 +28,15 @@ describe('Keel ↔ Keel', () => {
 		expect(desk.net.peers['laptop']?.apps[0]?.profiles).toEqual(profiles);
 	});
 
+	it('an update a Keel found for its PC’s app goes along (an older Keel’s: none)', async () => {
+		const { desk, laptop } = await twoPcs();
+		expect(desk.net.peers['laptop']?.apps[0]?.newVersion).toBeNull();
+		laptop.net.newVersionOf = () => '2026-12-15 bbbbbbb';
+		laptop.net.sendInventory();
+		await settle();
+		expect(desk.net.peers['laptop']?.apps[0]?.newVersion).toBe('2026-12-15 bbbbbbb');
+	});
+
 	it('pairing an app: both copies know each other (with their keys and addresses)', async () => {
 		const { desk, laptop } = await twoPcs();
 		await pairApp(desk.net, desk.local, desk.discipline, laptopOnDesk(desk));

@@ -57,7 +57,7 @@
 	nets.backupPathOf = hub.backupPathOf;
 	nets.release = (identifier) => hub.stopOne(identifier);
 	nets.phones = hub;
-	const sessions = (): PeerSession[] => hub.sessions.map((s) => ({ identifier: s.identifier, phoneId: s.phoneId, name: s.name, pairings: s.pairings, dataset: s.dataset, profiles: s.profiles, updates: s.updates }));
+	const sessions = (): PeerSession[] => hub.sessions.map((s) => ({ identifier: s.identifier, phoneId: s.phoneId, name: s.name, pairings: s.pairings, dataset: s.dataset, profiles: s.profiles, updates: s.updates, app: s.app ?? null }));
 	const net = new KeelNet(
 		() => apps ?? [],
 		() => load(),
@@ -75,6 +75,12 @@
 	// (Keel updates itself in the background between its apps' updates)
 	restartWhen(() => appUpdates.installing.size === 0);
 	appUpdates.paused = () => updates.updating;
+	/** The newer version found for one of this PC's apps, by its name */
+	const newerFor = (app: InstalledApp): string | null => {
+		const found = appUpdates.newerFor(app);
+		return found ? (found.display ?? found.version) : null;
+	};
+	net.newVersionOf = newerFor;
 	const ctx: Context = {
 		net,
 		hub,
@@ -219,7 +225,13 @@
 	});
 
 	const thisPc = $derived(net.info ? { id: net.info.deviceId, name: net.info.name } : null);
-	const grid = $derived(buildGrid({ known, thisPc, thisIp: ipOf(net.info?.address ?? null), apps: apps ?? [], peers: net.peers, sessions: hub.sessions, store: store.data, connected: net.enabled, links: links.linked }));
+	const grid = $derived(buildGrid({ known, thisPc, thisIp: ipOf(net.info?.address ?? null), apps: apps ?? [], peers: net.peers, sessions: hub.sessions, store: store.data, connected: net.enabled, links: links.linked, newerFor }));
+
+	// (an update found for one of this PC's apps, or installed: the other Keels are told)
+	$effect(() => {
+		void appUpdates.found;
+		untrack(() => net.sendInventory());
+	});
 
 	// what's live is kept: the PCs as devices, their apps on them, what each copy looks like now
 	$effect(() => {

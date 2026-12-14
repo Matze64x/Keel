@@ -93,6 +93,7 @@
 			? ` · ${copy.phones.length} phone${copy.phones.length === 1 ? '' : 's'}`
 			: ''}</span
 	>
+	{#if copy.newer}<span class="newer" title={copy.newer.to ? `Version ${copy.newer.to}` : undefined}>Update available</span>{/if}
 {/snippet}
 
 <div class="grid" style:--apps={grid.columns.length} role="grid" aria-label="Devices and apps">
@@ -271,6 +272,10 @@
 	}
 	.alias {
 		font-style: italic;
+	}
+	.newer {
+		font-size: 0.85rem;
+		color: var(--accent);
 	}
 	.dot {
 		font-size: 0.7em;
