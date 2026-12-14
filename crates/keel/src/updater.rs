@@ -512,7 +512,17 @@ fn install_os_package<R: Runtime>(app: &AppHandle<R>, update: Update, package: &
             if let Some(dir) = &data_dir {
                 mark_installed(dir, &update.version);
             }
-            update.restart_after_install(restart != Restart::No).install(package).map_err(|e| format!("Can’t install the update: {e}"))
+            let show = shown_with_background_arg(app, restart, data_dir.as_deref());
+            let result = update.restart_after_install(restart != Restart::No).install(package).map_err(|e| format!("Can’t install the update: {e}"));
+            // (once the installer runs this process is gone: a cancelled installer leaves the marker,
+            // which only shows the window the user just had open, within minutes)
+            if result.is_err()
+                && show
+                && let Some(dir) = &data_dir
+            {
+                crate::desktop::forget_show_at_next_start(dir);
+            }
+            result
         }
         Os::Linux => {
             // (verified when downloaded; again here, as Tauri's install would)
@@ -523,13 +533,27 @@ fn install_os_package<R: Runtime>(app: &AppHandle<R>, update: Update, package: &
             }
             match restart {
                 Restart::No => {}
-                Restart::AsBefore => app.restart(),
+                Restart::AsBefore => {
+                    shown_with_background_arg(app, restart, data_dir.as_deref());
+                    app.restart()
+                }
                 Restart::Hidden => restart_hidden(app),
             }
             Ok(())
         }
         Os::Other => Err("Updates aren’t available on this system.".into()),
     }
+}
+
+/// A restart as before while the window is shown, in a process started hidden: its arguments (passed
+/// on) would start the new version hidden, so it's told to show its window. Whether it was.
+fn shown_with_background_arg<R: Runtime>(app: &AppHandle<R>, restart: Restart, dir: Option<&Path>) -> bool {
+    let Some(dir) = dir else { return false };
+    if restart != Restart::AsBefore || !started_hidden(app) || !app.webview_windows().values().any(|w| w.is_visible().unwrap_or(false)) {
+        return false;
+    }
+    crate::desktop::show_at_next_start(dir);
+    true
 }
 
 /// Whether this process was started hidden, in the background

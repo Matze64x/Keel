@@ -37,6 +37,37 @@ pub struct Config {
 /// login, or started by an app Keel syncs for); a second instance started so leaves the first as it is
 pub const BACKGROUND_ARG: &str = "--background";
 
+/// In the data folder: the app restarts into an update while its window is shown, but with
+/// [`BACKGROUND_ARG`] (this process was started hidden, and a restart passes its arguments on): the
+/// new version shows its window. Holds when it was written (seconds); an old one is ignored.
+const SHOW_FILE: &str = "keel-show-at-start";
+/// How long [`SHOW_FILE`] holds: the restart right after the install, not a start days later
+const SHOW_FOR_SECS: u64 = 10 * 60;
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// The next start (a restart into an update, in a moment) shows the window, even if started hidden
+pub fn show_at_next_start(dir: &std::path::Path) {
+    if let Err(e) = write_atomic(&dir.join(SHOW_FILE), now_secs().to_string().as_bytes()) {
+        log::warn!("can't write {SHOW_FILE}: {e}");
+    }
+}
+
+/// Forgets [`show_at_next_start`] (the restart didn't happen)
+pub fn forget_show_at_next_start(dir: &std::path::Path) {
+    let _ = std::fs::remove_file(dir.join(SHOW_FILE));
+}
+
+/// Whether this start shows the window although started hidden ([`show_at_next_start`], recently);
+/// forgets it either way
+fn take_show_at_start(dir: &std::path::Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(dir.join(SHOW_FILE)) else { return false };
+    forget_show_at_next_start(dir);
+    text.trim().parse::<u64>().is_ok_and(|at| now_secs().saturating_sub(at) <= SHOW_FOR_SECS)
+}
+
 /// A Tauri builder with Keel's parts: the single-instance plugin (registered first, as it must
 /// be), the dialog plugin, sync's state (feature `sync`), Keel's commands, and the setup (the data
 /// folder, the main window, and with feature `updater` the updater). The app adds its own plugins and state, and runs it with its
@@ -101,6 +132,7 @@ pub fn setup(app: &mut App<Wry>, config: &crate::Config) -> Result<(), Box<dyn s
     log::info!("{} {} started", app.package_info().name, app.package_info().version);
     let data_dir = data_dir::resolve(config.desktop.portable_dir, app.path().app_data_dir().ok());
     let webview_dir = data_dir.as_ref().and_then(DataDir::webview);
+    let shown_after_restart = data_dir.as_ref().is_some_and(|dir| take_show_at_start(&dir.path));
     // (before the window exists, so its first commands find it)
     if let Some(dir) = data_dir {
         // (held while the app runs: Keel's desktop app changes its files only while it's closed)
@@ -121,8 +153,9 @@ pub fn setup(app: &mut App<Wry>, config: &crate::Config) -> Result<(), Box<dyn s
     if let Some(dir) = webview_dir {
         window = window.data_directory(dir);
     }
-    // (started hidden, in the background: never shown, not even for a moment)
-    if std::env::args().any(|a| a == BACKGROUND_ARG) {
+    // (started hidden, in the background: never shown, not even for a moment; unless it restarted
+    // into an update while shown)
+    if std::env::args().any(|a| a == BACKGROUND_ARG) && !shown_after_restart {
         window = window.visible(false);
     }
     window.build()?;
@@ -131,4 +164,26 @@ pub fn setup(app: &mut App<Wry>, config: &crate::Config) -> Result<(), Box<dyn s
     #[cfg(feature = "updater")]
     crate::updater::setup(app.handle())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_restart_while_shown_shows_the_window_once_and_only_soon_after() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!take_show_at_start(dir.path()));
+        show_at_next_start(dir.path());
+        assert!(take_show_at_start(dir.path()));
+        // (once: the start after that is hidden again)
+        assert!(!take_show_at_start(dir.path()));
+        // (an old one, e.g. the restart didn't happen: a start at login days later stays hidden)
+        std::fs::write(dir.path().join(SHOW_FILE), (now_secs() - SHOW_FOR_SECS - 1).to_string()).unwrap();
+        assert!(!take_show_at_start(dir.path()));
+        assert!(!dir.path().join(SHOW_FILE).exists());
+        show_at_next_start(dir.path());
+        forget_show_at_next_start(dir.path());
+        assert!(!take_show_at_start(dir.path()));
+    }
 }
