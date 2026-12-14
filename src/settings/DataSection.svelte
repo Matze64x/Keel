@@ -124,6 +124,8 @@
 			{#each profiles as p (p.pid)}
 				<li>
 					<span class="name">{nameOf(p)}</span>
+					<!-- (the buttons wrap as one, under the name, when the row is too narrow) -->
+					<span class="actions">
 					{#if p.current}
 						<span class="muted">{workspace.showFailed ? 'can’t be read' : 'shown'}</span>
 					{/if}
@@ -133,6 +135,7 @@
 					{/if}
 					<button type="button" aria-label={`Merge ${nameOf(p)} into…`} disabled={busy || workspace.showFailed} onclick={() => (merging = { pid: p.pid, name: nameOf(p) })}>Merge into…</button>
 					<button type="button" class="danger" aria-label={`Delete ${nameOf(p)}…`} disabled={busy && !loadFailed} onclick={() => (confirmingDelete = { pid: p.pid, name: p.dataset?.name ?? null })}>Delete…</button>
+					</span>
 				</li>
 			{/each}
 		</ul>
@@ -261,6 +264,12 @@
 		flex: 1;
 		min-width: 6rem;
 		overflow-wrap: anywhere;
+	}
+	.profiles .actions {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		margin-left: auto;
 	}
 	.choices {
 		display: grid;

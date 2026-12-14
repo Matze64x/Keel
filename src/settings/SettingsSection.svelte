@@ -30,6 +30,8 @@
 <style>
 	.settings-section {
 		display: grid;
+		/* (the column fits the pane: a field's natural width doesn't widen it past a phone's screen) */
+		grid-template-columns: minmax(0, 1fr);
 		gap: 0.5rem;
 	}
 	h3 {
