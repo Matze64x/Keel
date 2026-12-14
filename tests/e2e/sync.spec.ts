@@ -87,41 +87,30 @@ test('two devices sync additions and deletions both ways, and keep their base ac
 	const phone = await openDevice(phoneContext, 'phone-1', 'phone');
 
 	for (const text of ['Run', 'Read', 'Write']) await add(pc.page, text);
-	await add(phone.page, 'Added on the phone');
+	// (a new device: its blank profile becomes the PC's; unrelated data would become a profile of its own, tests/sync/profiles.test.ts)
 	await connect(pc, phone);
 
-	// both have data and never synced: their data sets aren't related, nothing is merged until the
-	// user chooses to combine them (on either device; here the phone)
-	const unrelated = (page: Page, peer: string) =>
-		page.evaluate((peer) => (window as never as { __managers: { unrelated: Record<string, { theirs: { name: string }; mine: { name: string } }> }[] }).__managers.at(-1)!.unrelated[peer] ?? null, peer);
-	await expect.poll(() => unrelated(pc.page, 'phone-1')).toEqual({ theirs: { id: expect.any(String), name: 'phone-1', renamedAt: 0 }, mine: { id: expect.any(String), name: 'pc-1', renamedAt: 0 } });
-	await expect.poll(() => unrelated(phone.page, 'pc-1')).not.toBe(null);
-	await expect(notes(pc.page)).toHaveCount(3);
-	await expect(notes(phone.page)).toHaveCount(1);
-	await phone.page.evaluate(() => (window as never as { __managers: { combine(id: string): void }[] }).__managers.at(-1)!.combine('pc-1'));
-
-	// combined: both sides have everything, and the app's report
-	await expect(notes(pc.page)).toHaveCount(4);
-	await expect(notes(phone.page)).toHaveCount(4);
+	// both have everything, and the app's report
+	await expect(notes(phone.page)).toHaveCount(3);
 	await expect(phone.page.getByRole('status')).toContainText('Synced with pc-1. Notes: 3 added.');
 
 	// an addition on the phone reaches the PC; a deletion on the PC reaches the phone
 	await add(phone.page, 'Second on the phone');
 	await expect(note(pc.page, 'Second on the phone')).toBeVisible();
 	await pc.page.getByRole('button', { name: 'Delete Run' }).click();
-	await expect(notes(phone.page)).toHaveCount(4);
+	await expect(notes(phone.page)).toHaveCount(3);
 	await expect(note(phone.page, 'Run')).toHaveCount(0);
 
 	// after a restart (apart meanwhile), a deletion on the phone still carries over: the base was stored
 	await phone.page.reload();
 	await pc.page.reload();
-	await expect(notes(phone.page)).toHaveCount(4);
-	await phone.page.getByRole('button', { name: 'Delete Read' }).click();
 	await expect(notes(phone.page)).toHaveCount(3);
+	await phone.page.getByRole('button', { name: 'Delete Read' }).click();
+	await expect(notes(phone.page)).toHaveCount(2);
 	await add(pc.page, 'Added on the PC while apart');
 	await connect(pc, phone);
-	await expect(notes(pc.page)).toHaveCount(4);
-	await expect(notes(phone.page)).toHaveCount(4);
+	await expect(notes(pc.page)).toHaveCount(3);
+	await expect(notes(phone.page)).toHaveCount(3);
 	await expect(note(phone.page, 'Added on the PC while apart')).toBeVisible();
 	await expect(note(pc.page, 'Read')).toHaveCount(0);
 
@@ -129,7 +118,7 @@ test('two devices sync additions and deletions both ways, and keep their base ac
 	await phoneContext.close();
 });
 
-test('clearing the data on one device deletes nothing elsewhere: the next sync brings it back', async ({ browser }) => {
+test('deleting a profile on one device deletes it everywhere: the next sync takes it off the other device too', async ({ browser }) => {
 	const pcContext = await browser.newContext();
 	const phoneContext = await browser.newContext();
 	const pc = await openDevice(pcContext, 'pc-1', 'pc');
@@ -138,19 +127,20 @@ test('clearing the data on one device deletes nothing elsewhere: the next sync b
 	await connect(pc, phone);
 	await expect(notes(phone.page)).toHaveCount(3);
 
-	// apart (restarted), the phone clears its data; its base for the PC goes with it
+	// apart (restarted), the phone deletes its only profile
 	await phone.page.reload();
 	await pc.page.reload();
 	await expect(notes(phone.page)).toHaveCount(3);
 	await phone.page.getByRole('button', { name: 'Settings' }).click();
 	await phone.page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Data', exact: true }).click();
-	await phone.page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Clear data…' }).click();
-	await phone.page.getByRole('dialog', { name: 'Clear data?' }).getByRole('button', { name: 'Clear data' }).click();
+	await phone.page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Delete…' }).click();
+	await phone.page.getByRole('dialog', { name: /^Delete / }).getByRole('button', { name: 'Delete', exact: true }).click();
 	await expect(notes(phone.page)).toHaveCount(0);
 
+	// connected again: the PC deletes it too (its only profile: cleared), nothing comes back
 	await connect(pc, phone);
-	await expect(notes(phone.page)).toHaveCount(3);
-	await expect(notes(pc.page)).toHaveCount(3);
+	await expect(notes(pc.page)).toHaveCount(0);
+	await expect(notes(phone.page)).toHaveCount(0);
 
 	await pcContext.close();
 	await phoneContext.close();

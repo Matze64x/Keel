@@ -368,19 +368,18 @@ test('Settings → Data: the backup file is chosen, changed and turned off there
 	await data.getByRole('button', { name: 'Change…' }).click();
 	await expect.poll(async () => (await fakeState(page)).defaultPaths.at(-1)).toBe(BACKUP);
 
-	await data.getByRole('button', { name: 'Clear data…' }).click();
-	const ask = page.getByRole('dialog', { name: 'Clear data?' });
-	await expect(ask).toHaveText(/Deletes all notes on this device\. Other devices keep theirs, and so does the backup file\./);
+	await data.getByRole('button', { name: 'Delete…' }).click();
+	const ask = page.getByRole('dialog', { name: 'Delete this profile?' });
+	await expect(ask).toHaveText(/Deletes it on this device and on every device it syncs with, and starts an empty one\. Its backup file stays\./);
 	await ask.getByRole('button', { name: 'Cancel' }).click();
 	await expect(notes(page)).toHaveCount(3);
 
 	await data.getByRole('button', { name: 'Turn off' }).click();
 	await expect(data.getByRole('button', { name: 'Choose…' })).toBeVisible();
 	await expect(page.getByText('Backup: off')).toBeVisible();
-	await data.getByRole('button', { name: 'Clear data…' }).click();
+	await data.getByRole('button', { name: 'Delete…' }).click();
 	await expect(ask).not.toContainText('backup file');
-	await ask.getByRole('button', { name: 'Clear data', exact: true }).click();
-	await expect(settings).toBeHidden();
+	await ask.getByRole('button', { name: 'Delete', exact: true }).click();
 	await expect(notes(page)).toHaveCount(0);
 	expect(await notesIn(page, BACKUP)).toBe(3);
 });

@@ -1,9 +1,9 @@
 <!--
-	Settings → Data, the same in every app: the data set's name (shown when another device's data
-	set isn't related to this one), Import, Export and Clear data… (asked first; not while
-	the app syncs by its own switch, which would bring the data back), and in the desktop app the backup file and where the
-	app keeps its data. Undoing an import is UndoImportNotice's
-	banner, not a button here.
+	Settings → Data, the same in every app: the profiles (several data sets, one shown: switch,
+	rename the shown one, make one, delete one everywhere, merge one into another), Import, Export,
+	Clear data… only for data that can't be read (asked first), and in the desktop app the backup
+	file and where the app keeps its data. Undoing an import is UndoImportNotice's banner, not a
+	button here.
 
 	The app does the file actions (`onimport`, `onexport`: they must start right in the click, as
 	browsers allow a file chooser or download only then) and the clearing (`onclear`).
@@ -46,6 +46,39 @@
 	// svelte-ignore state_referenced_locally
 	const location = workspace.isDesktop ? dataLocation().catch(() => null) : null;
 	let confirmingClear = $state(false);
+	/** The profile whose deletion is being asked */
+	let confirmingDelete = $state<{ pid: string; name: string | null } | null>(null);
+	/** The profile being merged into another (the other is chosen) */
+	let merging = $state<{ pid: string; name: string } | null>(null);
+	let newName = $state('');
+	let creating = $state(false);
+	/** A new profile is being made (a second Make would make another) */
+	let making = $state(false);
+	let profileFailure = $state<string | null>(null);
+	const profiles = $derived((void workspace.profilesRevision, workspace.profiles));
+	const nameOf = (p: { dataset: { name: string } | null }) => p.dataset?.name ?? 'Not named yet';
+
+	function profileAction(action: () => Promise<void>) {
+		profileFailure = null;
+		void attempt((text) => (profileFailure = text), action);
+	}
+
+	function createProfile(event: SubmitEvent) {
+		event.preventDefault();
+		const name = newName;
+		if (making) return;
+		making = true;
+		profileAction(async () => {
+			try {
+				const pid = await workspace.createProfile(name);
+				newName = '';
+				creating = false;
+				await workspace.switchProfile(pid);
+			} finally {
+				making = false;
+			}
+		});
+	}
 	/** Why choosing the backup file failed (shown here: a notice would be behind the dialog) */
 	let failure = $state<string | null>(null);
 
@@ -78,17 +111,48 @@
 
 <SettingsSection title="Data">
 	<form class="dataset" onsubmit={renameDataset}>
-		<label for="dataset-name">Data set</label>
+		<label for="dataset-name">Profile</label>
 		<input id="dataset-name" type="text" autocomplete="off" maxlength="64" placeholder="Not named yet" disabled={busy} bind:value={datasetName} />
 		<button type="submit" disabled={busy || datasetName.trim() === '' || datasetName.trim() === (workspace.dataset?.name ?? '')}>Rename</button>
 	</form>
 	{#if datasetFailure}<p class="error" role="alert">{datasetFailure}</p>{/if}
+	{#if profiles.length > 1}
+		<ul class="profiles" aria-label="Profiles">
+			{#each profiles as p (p.pid)}
+				<li>
+					<span class="name">{nameOf(p)}</span>
+					{#if p.current}
+						<span class="muted">{workspace.showFailed ? 'can’t be read' : 'shown'}</span>
+					{/if}
+					{#if !p.current || workspace.showFailed}
+						<!-- (also when the shown one can't be read: another one is the way out) -->
+						<button type="button" aria-label={`Show ${nameOf(p)}`} disabled={busy && !loadFailed} onclick={() => profileAction(() => workspace.switchProfile(p.pid))}>Show</button>
+					{/if}
+					<button type="button" aria-label={`Merge ${nameOf(p)} into…`} disabled={busy || workspace.showFailed} onclick={() => (merging = { pid: p.pid, name: nameOf(p) })}>Merge into…</button>
+					<button type="button" class="danger" aria-label={`Delete ${nameOf(p)}…`} disabled={busy && !loadFailed} onclick={() => (confirmingDelete = { pid: p.pid, name: p.dataset?.name ?? null })}>Delete…</button>
+				</li>
+			{/each}
+		</ul>
+	{/if}
+	{#if creating}
+		<form class="dataset" onsubmit={createProfile}>
+			<label for="new-profile">New profile</label>
+			<!-- svelte-ignore a11y_autofocus -->
+			<input id="new-profile" type="text" autocomplete="off" maxlength="64" placeholder="Name" autofocus bind:value={newName} />
+			<button type="submit" disabled={newName.trim() === '' || making}>Make</button>
+			<button type="button" onclick={() => (creating = false)}>Cancel</button>
+		</form>
+	{/if}
+	{#if profileFailure}<p class="error" role="alert">{profileFailure}</p>{/if}
 	<div class="button-row">
-		<button type="button" disabled={busy} title={shortcuts ? displayKeys('Mod+o') : undefined} onclick={onimport}>Import</button>
-		<button type="button" disabled={busy} title={shortcuts ? displayKeys('Mod+s') : undefined} onclick={onexport}>Export</button>
-		<button type="button" class="danger" disabled={(busy && !loadFailed) || syncing} onclick={() => (confirmingClear = true)}>Clear data…</button>
+		<button type="button" disabled={busy || workspace.showFailed} title={shortcuts ? displayKeys('Mod+o') : undefined} onclick={onimport}>Import</button>
+		<button type="button" disabled={busy || workspace.showFailed} title={shortcuts ? displayKeys('Mod+s') : undefined} onclick={onexport}>Export</button>
+		{#if !creating}<button type="button" disabled={busy && !loadFailed} onclick={() => (creating = true)}>New profile…</button>{/if}
+		{#if profiles.length === 1}<button type="button" class="danger" disabled={busy} onclick={() => (confirmingDelete = { pid: profiles[0]!.pid, name: profiles[0]!.dataset?.name ?? null })}>Delete…</button>{/if}
+		<!-- (only data that can't be read: anything else is a profile, deleted everywhere) -->
+		{#if loadFailed}<button type="button" class="danger" disabled={syncing} onclick={() => (confirmingClear = true)}>Clear data…</button>{/if}
 	</div>
-	{#if syncing}<p class="muted file">To clear the data, turn off sync first.</p>{/if}
+	{#if loadFailed && syncing}<p class="muted file">To clear the data, turn off sync first.</p>{/if}
 	{#if workspace.isDesktop}
 		<h4>Backup file</h4>
 		{#if workspace.backupPath}
@@ -134,7 +198,71 @@
 	</Modal>
 {/if}
 
+{#if confirmingDelete}
+	{@const target = confirmingDelete}
+	<Modal title={target.name === null ? 'Delete this profile?' : `Delete “${target.name}”?`} compact onclose={() => (confirmingDelete = null)}>
+		<p class="ask">
+			Deletes it on this device and on every device it syncs with{profiles.length === 1 ? ', and starts an empty one' : ''}{workspace.isDesktop && workspace.backupPath ? '. Its backup file stays' : ''}. Export first to keep a copy.
+		</p>
+		<div class="buttons">
+			<button type="button" onclick={() => (confirmingDelete = null)}>Cancel</button>
+			<button
+				type="button"
+				class="primary danger"
+				onclick={() => {
+					// (the value now: `target` follows `confirmingDelete`)
+					const pid = target.pid;
+					confirmingDelete = null;
+					profileAction(() => workspace.deleteProfile(pid));
+				}}>Delete</button
+			>
+		</div>
+	</Modal>
+{/if}
+
+{#if merging}
+	{@const source = merging}
+	<Modal title="Merge “{source.name}” into…" compact onclose={() => (merging = null)}>
+		<p class="ask">Its data is added to the profile you choose, then it’s deleted on every device. This can’t be undone.</p>
+		<div class="choices">
+			{#each profiles.filter((p) => p.pid !== source.pid) as p (p.pid)}
+				<button
+					type="button"
+					onclick={() => {
+						const [from, into] = [source.pid, p.pid];
+						merging = null;
+						profileAction(() => workspace.mergeProfile(from, into));
+					}}>{nameOf(p)}</button
+				>
+			{/each}
+		</div>
+		<div class="buttons"><button type="button" onclick={() => (merging = null)}>Cancel</button></div>
+	</Modal>
+{/if}
+
 <style>
+	.profiles {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: 0.35rem;
+	}
+	.profiles li {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	.profiles .name {
+		flex: 1;
+		min-width: 6rem;
+		overflow-wrap: anywhere;
+	}
+	.choices {
+		display: grid;
+		gap: 0.35rem;
+	}
 	.dataset {
 		display: flex;
 		align-items: center;

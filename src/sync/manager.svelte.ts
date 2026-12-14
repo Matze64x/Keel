@@ -6,8 +6,45 @@
  */
 import { log } from '../log';
 import { errorMessage } from '../ui/errors';
-import { checkNames, type SyncOptions } from './options';
-import { PeerSession, type Dataset, type DeviceInfo } from './protocol';
+import { checkNames, type SyncOptions, type SyncWorkspace } from './options';
+import { PeerSession, type Dataset, type DeviceInfo, type ProfilesInfo, type SyncMessage, type SyncStore } from './protocol';
+
+/** What sync needs of a workspace with profiles (keel/workspace's `Workspace` has it) */
+interface ProfilesWorkspace<D> {
+	readonly profiles: readonly { readonly pid: string; readonly dataset: Dataset | null; readonly current?: boolean }[];
+	readonly deletedProfiles: readonly { readonly id: string; readonly at: number }[];
+	onProfilesChange(listener: () => void): () => void;
+	profileOf(datasetId: string): string | null;
+	ensureProfile(dataset: Dataset): Promise<string | null>;
+	profileDeleted(datasetId: string, at: number): Promise<void>;
+	profileStore(pid: string): Promise<SyncStore<D> & { onChange(listener: (peer: string | null) => void): () => void }>;
+	profileState(pid: string): Promise<{ dataset: Dataset | null; empty: boolean }>;
+}
+
+/** The workspace's profiles, if it has them (an app's keel/workspace does; a test's store may not) */
+function profilesOf<D>(workspace: SyncWorkspace<D>): ProfilesWorkspace<D> | null {
+	return typeof (workspace as Partial<ProfilesWorkspace<D>>).profileStore === 'function' ? (workspace as unknown as ProfilesWorkspace<D>) : null;
+}
+
+/** This device's profiles as it tells them (one with data but no data set yet gets one, named after the device) */
+async function profilesInfo<D>(workspace: ProfilesWorkspace<D>, deviceName: string): Promise<ProfilesInfo> {
+	const list: { dataset: Dataset; empty: boolean }[] = [];
+	for (const p of workspace.profiles) {
+		let state = await workspace.profileState(p.pid).catch(() => null);
+		if (!state) continue;
+		if (!state.dataset && !p.dataset) {
+			if (state.empty) continue;
+			const store = await workspace.profileStore(p.pid).catch(() => null);
+			const dataset = await store?.ensureDataset?.(deviceName).catch(() => null);
+			if (!dataset) continue;
+			state = { ...state, dataset };
+		}
+		// (one just made: its data set may not be saved in its own keys yet; the index has it)
+		const dataset = state.dataset ?? p.dataset;
+		if (dataset) list.push({ dataset, empty: state.empty });
+	}
+	return { list, deleted: workspace.deletedProfiles.map((d) => ({ id: d.id, at: d.at })) };
+}
 
 /** An open, authenticated connection to another device, carrying text messages in order */
 export interface SyncConnection {
@@ -126,16 +163,38 @@ export class SyncManager<D extends object, S> {
 		const logFailure = (message: string) => {
 			if (this.problems[connection.peerId] !== message) log.warn('sync', `Syncing with ${attached.state.peer?.name ?? connection.peerId} failed: ${message}`);
 		};
-		const newSession = (again = false): PeerSession<D, S> =>
+		const profiled = profilesOf(workspace);
+		/** Both sides have profiles: each syncs in its own session (by data set id) */
+		let profilesActive = false;
+		const profileSessions = new Map<string, { session: PeerSession<D, S>; helloSeen: boolean; stop: () => void }>();
+		/** A profile's messages that came before its session (it's being made here) */
+		const waiting = new Map<string, SyncMessage[]>();
+		/** The profiles the other side told it has */
+		const theirIds = new Set<string>();
+		/** Telling and taking profiles, one at a time */
+		let profilesQueue: Promise<unknown> = Promise.resolve();
+		const sendProfile = (id: string) => (message: SyncMessage) => connection.send(JSON.stringify({ type: 'profile', id, message }));
+		const newSession = (again = false, profile: { id: string; store: SyncStore<D> } | null = null): PeerSession<D, S> =>
 			new PeerSession({
 				self,
 				again,
 				merger: isMerger(self, connection.peerId, peerIsPhone),
-				store: workspace,
+				store: profile?.store ?? workspace,
 				format,
 				appName: names.appName,
 				peerId: connection.peerId,
-				send: (message) => connection.send(JSON.stringify(message)),
+				send: profile ? sendProfile(profile.id) : (message) => connection.send(JSON.stringify(message)),
+				...(profiled && !profile
+					? {
+							profiles: () => profilesInfo(profiled, self.name),
+							strictDatasets: true,
+							onProfiles: (theirs: ProfilesInfo) => {
+								profilesActive = true;
+								takeProfiles(theirs);
+								return true;
+							},
+						}
+					: {}),
 				allowCombine: () => this.#combining.has(connection.peerId),
 				onUnrelated: (theirs, mine) => {
 					const name = attached.state.peer?.name ?? attached.session.peer?.name ?? connection.peerId;
@@ -160,9 +219,132 @@ export class SyncManager<D extends object, S> {
 					logFailure(error.message);
 					this.#update(attached, { error: error.message });
 					this.#problem(connection.peerId, error.message);
-					connection.close();
+					// (one profile's failure stops that profile only; it starts again with the next connection)
+					if (profile) closeProfile(profile.id);
+					else connection.close();
 				},
 			});
+		/** A profile's own session on this connection (made once both sides have it) */
+		/** Profiles whose session is being made (their messages wait) */
+		const creating = new Set<string>();
+		let ended = false;
+		/** Counts the conversation's starts: work queued for an older one is dropped */
+		let generation = 0;
+		const profileSession = async (id: string, pid: string, again = false): Promise<void> => {
+			if ((profileSessions.has(id) && !again) || creating.has(id)) return;
+			const started = generation;
+			creating.add(id);
+			let store: Awaited<ReturnType<ProfilesWorkspace<D>['profileStore']>>;
+			try {
+				store = await profiled!.profileStore(pid);
+			} catch {
+				// (deleted meanwhile)
+				return;
+			} finally {
+				creating.delete(id);
+			}
+			if (ended || started !== generation) return;
+			const old = profileSessions.get(id);
+			old?.session.close();
+			old?.stop();
+			const session = newSession(again, { id, store });
+			const stopChange = store.onChange((cause) => {
+				if (cause !== connection.peerId) session.localChanged();
+			});
+			const stopDataset = store.onDatasetChange?.((cause) => {
+				if (cause !== connection.peerId) session.localChanged();
+			});
+			profileSessions.set(id, {
+				session,
+				helloSeen: false,
+				stop: () => {
+					stopChange();
+					stopDataset?.();
+				},
+			});
+			session.start();
+			for (const message of waiting.get(id)?.splice(0) ?? []) deliverProfile(id, message);
+			waiting.delete(id);
+		};
+		const closeProfile = (id: string): void => {
+			const entry = profileSessions.get(id);
+			entry?.session.close();
+			entry?.stop();
+			profileSessions.delete(id);
+			waiting.delete(id);
+		};
+		/** The other side's profiles (in its hello, or since): deleted ones go here too, new ones are made, each syncs */
+		const takeProfiles = (theirs: ProfilesInfo): void => {
+			const started = generation;
+			profilesQueue = profilesQueue
+				.then(async () => {
+					if (started !== generation) return;
+					for (const d of theirs.deleted.slice(0, 500)) {
+						if (typeof d?.id !== 'string' || typeof d.at !== 'number') continue;
+						closeProfile(d.id);
+						theirIds.delete(d.id);
+						await profiled!.profileDeleted(d.id, d.at);
+					}
+					for (const entry of theirs.list.slice(0, 100)) {
+						const dataset = entry?.dataset;
+						if (!dataset || typeof dataset.id !== 'string' || typeof dataset.name !== 'string' || typeof dataset.renamedAt !== 'number') continue;
+						theirIds.add(dataset.id);
+						let pid = profiled!.profileOf(dataset.id);
+						// (a blank one there, e.g. a new install's: nothing to make here for it)
+						if (pid === null && !(entry.empty && dataset.renamedAt === 0)) pid = await profiled!.ensureProfile(dataset);
+						if (pid !== null) await profileSession(dataset.id, pid);
+					}
+				})
+				.catch((e: unknown) => log.warn('sync', `Can’t take the profiles of ${attached.state.peer?.name ?? connection.peerId}: ${errorMessage(e)}`));
+		};
+		/** This side's profiles changed: told to the other side (it makes, deletes or renames them) */
+		const tellProfiles = (): void => {
+			if (!profilesActive || !profiled) return;
+			profilesQueue = profilesQueue
+				.then(async () => {
+					const info = await profilesInfo(profiled, self.name);
+					// (deleted here: its session ends; the other side deletes it as it hears)
+					for (const id of [...profileSessions.keys()]) if (profiled.deletedProfiles.some((d) => d.id === id)) closeProfile(id);
+					connection.send(JSON.stringify({ type: 'profiles', ...info }));
+				})
+				.catch(() => undefined);
+		};
+		const deliverProfile = (id: string, message: SyncMessage): void => {
+			const wait = () => {
+				const list = waiting.get(id) ?? [];
+				if (list.length < 100) list.push(message);
+				waiting.set(id, list);
+			};
+			const entry = profileSessions.get(id);
+			if (!entry || creating.has(id)) {
+				// (being made, made here meanwhile, or the other side's profile: once it's here too)
+				wait();
+				const pid = profiled?.profileOf(id) ?? null;
+				if (pid !== null && !entry) void profileSession(id, pid);
+				return;
+			}
+			if (message.type === 'hello') {
+				if (entry.helloSeen) {
+					if (message.again === true) return;
+					// (that profile's conversation started over: a new session answers)
+					const pid = profiled?.profileOf(id);
+					if (pid === null || pid === undefined) return;
+					wait();
+					void profileSession(id, pid, true);
+					return;
+				}
+				entry.helloSeen = true;
+			} else if (!entry.helloSeen) return;
+			entry.session.receive(message);
+		};
+		const stopProfilesChange = profiled?.onProfilesChange(tellProfiles) ?? (() => {});
+		// (the shown profile got its first data, or a data set: the other side, which skipped it while it was blank, is told)
+		const stopShownChange = profiled
+			? workspace.onChange((cause) => {
+					const shown = profiled.profiles.find((p) => p.current)?.dataset;
+					if (cause === null && shown && !theirIds.has(shown.id) && !profileSessions.has(shown.id)) tellProfiles();
+				})
+			: () => {};
 		const attached: Attached<D, S> = {
 			connection,
 			state: { peer: null, peerId: connection.peerId, error: null, lastSync: null },
@@ -188,6 +370,13 @@ export class SyncManager<D extends object, S> {
 					return;
 				}
 				const type = (message as { type?: unknown } | null)?.type;
+				// (a profile's own session's message, and the other side's profiles: once both have profiles)
+				if (type === 'profile' && profilesActive) {
+					const { id, message: inner } = message as { id?: unknown; message?: unknown };
+					if (typeof id === 'string' && inner && typeof inner === 'object') deliverProfile(id, inner as SyncMessage);
+					return;
+				}
+				if (type === 'profiles' && profilesActive) return takeProfiles(message as ProfilesInfo);
 				if (type === 'hello') {
 					if (helloSeen) {
 						// (the answer of a side that started over for this one: nothing to start over again;
@@ -197,6 +386,10 @@ export class SyncManager<D extends object, S> {
 						// handed it to the app, or back): a new session answers, the old one's rounds are void
 						log.info('sync', `${attached.session.peer?.name ?? connection.peerId} started syncing anew on this connection`);
 						attached.session.close();
+						// (the profiles' sessions start over with it: its hello tells them again)
+						for (const id of [...profileSessions.keys()]) closeProfile(id);
+						profilesActive = false;
+						generation++;
 						attached.session = newSession(true);
 						attached.session.start();
 					}
@@ -208,7 +401,11 @@ export class SyncManager<D extends object, S> {
 				attached.session.receive(message);
 			},
 			closed: () => {
+				ended = true;
 				attached.session.close();
+				for (const id of [...profileSessions.keys()]) closeProfile(id);
+				stopProfilesChange();
+				stopShownChange();
 				this.#attached.delete(attached);
 				this.#publish();
 			},

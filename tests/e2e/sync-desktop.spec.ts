@@ -495,11 +495,11 @@ test('a phone with another data set: nothing merged, Settings says so with both 
 	await settings.getByRole('button', { name: 'Settings', exact: true }).click();
 	await settings.getByRole('button', { name: 'Data', exact: true }).click();
 	const data = settings.getByRole('region', { name: 'Data', exact: true });
-	await expect(data.getByLabel('Data set')).toHaveValue('');
-	await data.getByLabel('Data set').fill('Personal');
+	await expect(data.getByLabel('Profile')).toHaveValue('');
+	await data.getByLabel('Profile').fill('Personal');
 	await data.getByRole('button', { name: 'Rename' }).click();
 	await expect(data.getByRole('button', { name: 'Rename' })).toBeDisabled();
-	await expect(data.getByLabel('Data set')).toHaveValue('Personal');
+	await expect(data.getByLabel('Profile')).toHaveValue('Personal');
 	await page.keyboard.press('Escape');
 
 	await page.evaluate((id) => (window as never as { fake: Fake }).fake.phones.push({ id, name: 'Her iPhone', pairedAt: 0 }), PHONE_ID);
@@ -768,9 +768,9 @@ test('Keel syncs for the app: its commands go to Keel, it takes over the connect
 	await settings.getByRole('button', { name: 'Data', exact: true }).click();
 	const data = settings.getByRole('region', { name: 'Data' });
 	await expect(data).not.toContainText('turn off sync first');
-	await data.getByRole('button', { name: 'Clear data…' }).click();
-	await expect(page.getByRole('dialog', { name: 'Clear data?' })).toContainText('Other devices keep theirs. Syncing then brings theirs here.');
-	await page.getByRole('dialog', { name: 'Clear data?' }).getByRole('button', { name: 'Cancel' }).click();
+	await data.getByRole('button', { name: 'Delete…' }).click();
+	await expect(page.getByRole('dialog', { name: 'Delete this profile?' })).toContainText('Deletes it on this device and on every device it syncs with, and starts an empty one.');
+	await page.getByRole('dialog', { name: 'Delete this profile?' }).getByRole('button', { name: 'Cancel' }).click();
 	await settings.getByRole('button', { name: 'Done' }).click();
 	// Keel quits: the app says so, and offers to sync by itself again
 	await emit(page, 'keel-local', { event: 'closed' });

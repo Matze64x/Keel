@@ -20,7 +20,8 @@ export interface DeviceInfo {
  */
 export type SyncMessage =
 	/** `again` (since 2026-12-13): the answer of a side that started over because the other did (it starts nothing over itself) */
-	| { readonly type: 'hello'; readonly protocol: number; readonly format: number | string; readonly device: DeviceInfo; readonly dataset?: Dataset; readonly again?: true }
+	/** `profiles` (since 2026-12-15): this side's profiles (`ProfilesInfo`); both sides sending it sync each profile in its own session (`profile`) */
+	| { readonly type: 'hello'; readonly protocol: number; readonly format: number | string; readonly device: DeviceInfo; readonly dataset?: Dataset; readonly again?: true; readonly profiles?: ProfilesInfo }
 	/** `combine`: the user chose to combine the two data sets (after `unrelated`) */
 	| { readonly type: 'state'; readonly base: string | null; readonly data: string | null; readonly dataset?: Dataset; readonly combine?: true }
 	| { readonly type: 'resend' }
@@ -29,7 +30,17 @@ export type SyncMessage =
 	/** Merger: not merged, the data sets aren't related (`dataset`: the merger's); a `state` with `combine` merges them */
 	| { readonly type: 'unrelated'; readonly dataset: Dataset }
 	| { readonly type: 'changed' }
-	| { readonly type: 'error'; readonly message: string };
+	| { readonly type: 'error'; readonly message: string }
+	/** One profile's message, in that profile's own session (by its data set id; since 2026-12-15) */
+	| { readonly type: 'profile'; readonly id: string; readonly message: SyncMessage }
+	/** This side's profiles changed (one made, deleted, renamed, or now with data) */
+	| ({ readonly type: 'profiles' } & ProfilesInfo);
+
+/** A device's profiles, as it tells them (each a data set; the deleted ones by id, never brought back) */
+export interface ProfilesInfo {
+	readonly list: readonly { readonly dataset: Dataset; readonly empty: boolean }[];
+	readonly deleted: readonly { readonly id: string; readonly at: number }[];
+}
 
 /**
  * The app's data as sync needs it (its `core`: format, merge, change summary). The data is

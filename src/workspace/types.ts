@@ -110,6 +110,11 @@ export interface WorkspaceOptions<D extends object, Plan extends { readonly next
 	 * app (`FileBackend`), else IndexedDB. Keel's desktop app passes a file store in another app's folder.
 	 */
 	readonly backend?: (keys: StoreKeys) => StorageBackend;
+	/**
+	 * Internal (keel/workspace): this workspace is one profile's inside the app's workspace (its keys
+	 * with `@<pid>`, no index of its own). Apps never pass it.
+	 */
+	readonly profile?: string;
 }
 
 export interface ImportSource<D> {

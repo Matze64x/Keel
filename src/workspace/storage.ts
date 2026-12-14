@@ -81,6 +81,43 @@ abstract class Storage {
 		this.backend = backend({ keys: [key, ...more.keys], prefixes: [basePrefix, ...more.prefixes] });
 	}
 
+	/** Every key and prefix of this storage's own (for deleting all of it: a deleted profile) */
+	protected abstract own(): { keys: readonly string[]; prefixes: readonly string[] };
+
+	/**
+	 * Deletes everything this storage holds (a deleted profile), if `revision` is still the stored
+	 * one (else `StaleWorkspaceError`). Tells other tabs.
+	 */
+	async destroy(revision: number): Promise<void> {
+		const { keys, prefixes } = this.own();
+		await this.backend.commit({ key: this.key, revision }, [...prefixes.map((p) => ({ deletePrefix: p })), ...keys.map((k) => ({ delete: k }))]);
+		this.#channel?.postMessage('saved');
+	}
+
+	/** Whether any device's base is stored (the data was synced before) */
+	async hasBases(): Promise<boolean> {
+		return ((await this.backend.read([], [this.#basePrefix])).ranges.get(this.#basePrefix) ?? []).length > 0;
+	}
+
+	/** Lets go of the BroadcastChannel (a profile no longer shown, or deleted) */
+	close(): void {
+		this.#channel?.close();
+	}
+
+	/** Another value through this storage's backend (the profile index, kept next to the first profile's keys) */
+	async readValue(key: string): Promise<unknown> {
+		return (await this.backend.read([key])).values.get(key);
+	}
+
+	/**
+	 * Writes another value whose `revision` must still be `revision` (missing: 0), else
+	 * `StaleWorkspaceError`. Tells other tabs (and the backend's other writers).
+	 */
+	async writeValue(key: string, revision: number, value: unknown): Promise<void> {
+		await this.backend.commit({ key, revision }, [{ put: key, value }]);
+		this.#channel?.postMessage('saved');
+	}
+
 	#baseKey(peer: string): string {
 		return `${this.#basePrefix}${peer}`;
 	}
@@ -133,6 +170,17 @@ abstract class Storage {
 
 /** Everything under one key: `{ current, beforeImport, revision }` */
 export class SingleStorage extends Storage {
+	readonly #basePrefix: string;
+
+	constructor(key: string, basePrefix: string, channel: string, backend?: (keys: StoreKeys) => StorageBackend) {
+		super(key, basePrefix, channel, backend);
+		this.#basePrefix = basePrefix;
+	}
+
+	protected own() {
+		return { keys: [this.key], prefixes: [this.#basePrefix] };
+	}
+
 	async load(): Promise<StoredWorkspace | undefined> {
 		return (await this.backend.read([this.key])).values.get(this.key) as StoredWorkspace | undefined;
 	}
@@ -198,6 +246,14 @@ export class RecordsStorage extends Storage {
 		});
 		this.#keys = keys;
 		this.#withRecords = withRecords;
+		this.#basePrefix = basePrefix;
+	}
+
+	readonly #basePrefix: string;
+
+	protected own() {
+		const k = this.#keys;
+		return { keys: [k.headKey, k.beforeImportKey, ...(k.legacyKey === undefined ? [] : [k.legacyKey])], prefixes: [k.recordPrefix, this.#basePrefix] };
 	}
 
 	#recordKey(id: string): string {

@@ -257,6 +257,8 @@ test('pairing with a PC by its code, then syncing both ways; after a restart it 
 		format: FORMAT_VERSION,
 		device: { id: device.id, name: device.name, kind: 'phone' },
 		dataset: { id: expect.stringMatching(/^[0-9a-f]{32}$/), name: device.name, renamedAt: 0 },
+		// (since 2026-12-15 the profiles: an additive field older PCs ignore)
+		profiles: { list: [{ dataset: { id: expect.stringMatching(/^[0-9a-f]{32}$/), name: device.name, renamedAt: 0 }, empty: false }], deleted: [] },
 	});
 
 	// both sides combined, and reported
@@ -554,7 +556,7 @@ test('Keel renames the phone and its data set and sets its Updates choice while 
 	await expect(settings.getByLabel('Name')).toHaveValue('Pocket');
 	await settings.getByRole('button', { name: 'Settings', exact: true }).click();
 	await settings.getByRole('button', { name: 'Data', exact: true }).click();
-	await expect(settings.getByLabel('Data set')).toHaveValue('Home');
+	await expect(settings.getByLabel('Profile')).toHaveValue('Home');
 });
 
 

@@ -45,9 +45,9 @@
  * `SYNC_PROTOCOL` with a plan for devices on the old one.
  */
 import type { Dataset, StoredBase, SyncStore } from '../workspace/data';
-import type { DeviceInfo, SyncFormat, SyncMessage, SyncReport } from './types';
+import type { DeviceInfo, ProfilesInfo, SyncFormat, SyncMessage, SyncReport } from './types';
 
-export type { Dataset, DeviceInfo, DeviceKind, SyncFormat, SyncMessage, SyncReport } from './types';
+export type { Dataset, DeviceInfo, DeviceKind, ProfilesInfo, SyncFormat, SyncMessage, SyncReport } from './types';
 export type { StoredBase, SyncStore };
 
 export const SYNC_PROTOCOL = 1;
@@ -147,6 +147,19 @@ export interface PeerSessionOptions<D extends object, S> {
 	readonly allowCombine?: () => boolean;
 	/** The data sets aren't related: nothing was merged (until `combine()`) */
 	readonly onUnrelated?: (theirs: Dataset, mine: Dataset) => void;
+	/** This side has profiles: told in `hello` (each profile then syncs in a session of its own) */
+	readonly profiles?: () => Promise<ProfilesInfo>;
+	/**
+	 * The other side told its profiles in `hello`: true if they're synced in their own sessions now
+	 * (this session then does no rounds; it stays for the conversation's start)
+	 */
+	readonly onProfiles?: (theirs: ProfilesInfo) => boolean;
+	/**
+	 * Data sets are related only by their id, or when one side has no data (not by a base kept for
+	 * the other device: with profiles, that base may be another profile's). For a device with
+	 * profiles talking to one on an older version, whose session follows whichever profile is shown.
+	 */
+	readonly strictDatasets?: boolean;
 }
 
 /**
@@ -179,6 +192,8 @@ export class PeerSession<D extends object, S> {
 	#unrelated = false;
 	/** Client: send `combine` with the next state */
 	#combine = false;
+	/** Both sides have profiles: each syncs in its own session, this one does no rounds */
+	#delegated = false;
 
 	constructor(options: PeerSessionOptions<D, S>) {
 		this.#options = options;
@@ -194,14 +209,24 @@ export class PeerSession<D extends object, S> {
 		if (this.#started) return;
 		this.#started = true;
 		const { self, format, store } = this.#options;
-		const hello = (dataset: Dataset | null) => {
+		const hello = (dataset: Dataset | null, profiles: ProfilesInfo | undefined) => {
 			// (closed meanwhile: the connection is another session's now)
 			if (this.#closed) return;
-			this.#options.send({ type: 'hello', protocol: SYNC_PROTOCOL, format: format.version, device: self, ...(dataset ? { dataset } : {}), ...(this.#options.again ? { again: true as const } : {}) });
+			this.#options.send({
+				type: 'hello',
+				protocol: SYNC_PROTOCOL,
+				format: format.version,
+				device: self,
+				...(dataset ? { dataset } : {}),
+				...(this.#options.again ? { again: true as const } : {}),
+				...(profiles ? { profiles } : {}),
+			});
 		};
 		// (a store without data sets: introduced at once, as always)
-		if (!store.ensureDataset) return hello(null);
-		this.#queue = this.#queue.then(async () => hello(await this.#readDataset())).catch((e: unknown) => this.#fail(e instanceof Error ? e : new Error(String(e))));
+		if (!store.ensureDataset && !this.#options.profiles) return hello(null, undefined);
+		this.#queue = this.#queue
+			.then(async () => hello(store.ensureDataset ? await this.#readDataset() : null, await this.#options.profiles?.()))
+			.catch((e: unknown) => this.#fail(e instanceof Error ? e : new Error(String(e))));
 	}
 
 	/** This side's data set now (made if there's none yet; a rename may have changed it) */
@@ -223,7 +248,7 @@ export class PeerSession<D extends object, S> {
 	 * (`allowCombine`, if given, is the lasting choice on either side; this only acts on it now.)
 	 */
 	combine(): void {
-		if (this.#failed || this.#closed || !this.#peer) return;
+		if (this.#failed || this.#closed || !this.#peer || this.#delegated) return;
 		if (this.#options.merger) {
 			this.#options.send({ type: 'changed' });
 			return;
@@ -246,7 +271,7 @@ export class PeerSession<D extends object, S> {
 
 	/** This device's data changed (an edit, or another device): pass it on. */
 	localChanged(): void {
-		if (this.#failed || this.#closed || !this.#peer) return;
+		if (this.#failed || this.#closed || !this.#peer || this.#delegated) return;
 		if (this.#options.merger) this.#options.send({ type: 'changed' });
 		// (unrelated data sets: no rounds until the user decides, or the data here was cleared: then
 		// they're related, the merger takes the other side's)
@@ -280,6 +305,8 @@ export class PeerSession<D extends object, S> {
 		if (message.type === 'error') throw new RemoteError(`The other device stopped syncing: ${message.message}`);
 		if (message.type === 'hello') return this.#hello(message);
 		if (!this.#peer) throw new SyncError('The other device did not introduce itself.');
+		// (the profiles' own sessions sync: a message here is a mistake, ignored)
+		if (this.#delegated) return;
 		const { merger } = this.#options;
 		switch (message.type) {
 			case 'state':
@@ -308,6 +335,11 @@ export class PeerSession<D extends object, S> {
 		if (message.format !== this.#options.format.version) throw new SyncError(`${message.device.name} uses another data format (${message.format}). Update both.`);
 		this.#peer = message.device;
 		this.#theirs = message.dataset ?? null;
+		// (both sides have profiles: each syncs in its own session from now on)
+		if (message.profiles && this.#options.onProfiles?.(message.profiles)) {
+			this.#delegated = true;
+			return;
+		}
 		// the client starts with a round, so both sides catch up right after connecting
 		if (!this.#options.merger) await this.#startRound();
 	}
@@ -330,6 +362,15 @@ export class PeerSession<D extends object, S> {
 		const peer = this.#peer!;
 		const dataset = await this.#readDataset();
 		const { working, base, stored } = await this.#options.store.transact(peer.id, (working, base, stored) => ({ working, base, value: { working, base, stored } }));
+		// (profiles here, an older device there: another profile shown now isn't the data set it has)
+		const theirs = this.#theirs;
+		if (this.#options.strictDatasets && theirs && dataset && theirs.id !== dataset.id && !this.#combining() && !(this.#options.store.isEmpty?.(working) ?? false)) {
+			this.#inRound = false;
+			this.#again = false;
+			this.#unrelated = true;
+			this.#options.onUnrelated?.(theirs, dataset);
+			return;
+		}
 		this.#sent = working;
 		this.#sentBase = base?.hash ?? null;
 		this.#sentDataset = stored?.id ?? null;
@@ -392,7 +433,7 @@ export class PeerSession<D extends object, S> {
 		this.#inRound = false;
 		this.#sent = null;
 		this.#combine = false;
-		if (report !== 'outdated' && report.dataset) this.#mine = report.dataset;
+		if (report !== 'outdated' && report.dataset) this.#mine = this.#theirs = report.dataset;
 		// (a new round names the base there is now: the merger then merges without deleting anything)
 		if (report === 'outdated') return this.#startRound();
 		this.#options.onSynced?.({ peer, changes: report.changes, conflicts: report.conflicts });
@@ -423,8 +464,9 @@ export class PeerSession<D extends object, S> {
 				const isEmpty = (x: D) => store.isEmpty?.(x) ?? false;
 				const related =
 					mine.id === theirsDataset.id ||
-					// (they synced before: from before data sets, or one side lost its base)
-					stored !== null ||
+					// (they synced before: from before data sets, or one side lost its base; with profiles that
+					// base may be another profile's)
+					(stored !== null && !this.#options.strictDatasets) ||
 					isEmpty(working) ||
 					isEmpty(theirs) ||
 					combine ||

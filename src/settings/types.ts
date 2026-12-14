@@ -8,6 +8,16 @@ export interface DataWorkspace {
 	/** Which data set this is (null: none yet; it's made when the data first syncs) */
 	readonly dataset: { readonly name: string } | null;
 	renameDataset(name: string): Promise<void>;
+	/** The profiles (several data sets, one shown; keel/workspace) */
+	readonly profiles: readonly { readonly pid: string; readonly dataset: { readonly name: string } | null; readonly current: boolean }[];
+	/** Counts changes of the profiles (reactive) */
+	readonly profilesRevision: number;
+	/** Showing the chosen profile failed (its data can't be read) */
+	readonly showFailed: boolean;
+	switchProfile(pid: string): Promise<void>;
+	createProfile(name: string): Promise<string>;
+	deleteProfile(pid: string): Promise<void>;
+	mergeProfile(from: string, into: string): Promise<void>;
 }
 
 /** A change in Settings → Days: one of the two */
