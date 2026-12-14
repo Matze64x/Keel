@@ -1170,7 +1170,8 @@ fn change_prefs(app: &AppHandle, change: impl FnOnce(&mut Prefs)) -> Result<(), 
 
 /// Started hidden, in the background (at login, or by an app Keel syncs for)
 fn started_in_background() -> bool {
-    std::env::args().any(|a| a == keel::desktop::BACKGROUND_ARG)
+    // (also restarted into an update in the background, whose arguments don't say so)
+    keel::desktop::started_hidden()
 }
 
 /// The tray icon, while Keel runs in the background

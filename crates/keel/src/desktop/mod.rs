@@ -41,8 +41,12 @@ pub const BACKGROUND_ARG: &str = "--background";
 /// [`BACKGROUND_ARG`] (this process was started hidden, and a restart passes its arguments on): the
 /// new version shows its window. Holds when it was written (seconds); an old one is ignored.
 const SHOW_FILE: &str = "keel-show-at-start";
-/// How long [`SHOW_FILE`] holds: the restart right after the install, not a start days later
+/// How long [`SHOW_FILE`] (and [`HIDE_FILE`]) holds: the restart right after the install, not a start days later
 const SHOW_FOR_SECS: u64 = 10 * 60;
+/// In the data folder: the app restarts into an update in the background, through Tauri's restart
+/// (which goes through the app's exit, `RunEvent::Exit` included, but passes on only the arguments it
+/// was started with): the new version starts hidden. Holds when it was written (seconds).
+const HIDE_FILE: &str = "keel-hide-at-start";
 
 fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
@@ -58,6 +62,31 @@ pub fn show_at_next_start(dir: &std::path::Path) {
 /// Forgets [`show_at_next_start`] (the restart didn't happen)
 pub fn forget_show_at_next_start(dir: &std::path::Path) {
     let _ = std::fs::remove_file(dir.join(SHOW_FILE));
+}
+
+/// This process was started hidden, in the background: with [`BACKGROUND_ARG`], or by a restart
+/// into an update in the background ([`hide_at_next_start`]); set by [`setup`]
+static STARTED_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether this process was started hidden, in the background (with [`BACKGROUND_ARG`], or by a
+/// restart into an update in the background, whose arguments don't say so)
+pub fn started_hidden() -> bool {
+    STARTED_HIDDEN.load(std::sync::atomic::Ordering::Relaxed) || std::env::args().any(|a| a == BACKGROUND_ARG)
+}
+
+/// The next start (a restart into an update, in a moment) is hidden, in the background
+pub fn hide_at_next_start(dir: &std::path::Path) {
+    if let Err(e) = write_atomic(&dir.join(HIDE_FILE), now_secs().to_string().as_bytes()) {
+        log::warn!("can't write {HIDE_FILE}: {e}");
+    }
+}
+
+/// Whether this start is hidden although started without [`BACKGROUND_ARG`] ([`hide_at_next_start`],
+/// recently); forgets it either way
+fn take_hide_at_start(dir: &std::path::Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(dir.join(HIDE_FILE)) else { return false };
+    let _ = std::fs::remove_file(dir.join(HIDE_FILE));
+    text.trim().parse::<u64>().is_ok_and(|at| now_secs().saturating_sub(at) <= SHOW_FOR_SECS)
 }
 
 /// Whether this start shows the window although started hidden ([`show_at_next_start`], recently);
@@ -133,6 +162,10 @@ pub fn setup(app: &mut App<Wry>, config: &crate::Config) -> Result<(), Box<dyn s
     let data_dir = data_dir::resolve(config.desktop.portable_dir, app.path().app_data_dir().ok());
     let webview_dir = data_dir.as_ref().and_then(DataDir::webview);
     let shown_after_restart = data_dir.as_ref().is_some_and(|dir| take_show_at_start(&dir.path));
+    let hidden_after_restart = data_dir.as_ref().is_some_and(|dir| take_hide_at_start(&dir.path));
+    if hidden_after_restart {
+        STARTED_HIDDEN.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     // (before the window exists, so its first commands find it)
     if let Some(dir) = data_dir {
         // (held while the app runs: Keel's desktop app changes its files only while it's closed)
@@ -155,7 +188,7 @@ pub fn setup(app: &mut App<Wry>, config: &crate::Config) -> Result<(), Box<dyn s
     }
     // (started hidden, in the background: never shown, not even for a moment; unless it restarted
     // into an update while shown)
-    if std::env::args().any(|a| a == BACKGROUND_ARG) && !shown_after_restart {
+    if (std::env::args().any(|a| a == BACKGROUND_ARG) || hidden_after_restart) && !shown_after_restart {
         window = window.visible(false);
     }
     window.build()?;
@@ -185,5 +218,17 @@ mod tests {
         show_at_next_start(dir.path());
         forget_show_at_next_start(dir.path());
         assert!(!take_show_at_start(dir.path()));
+    }
+
+    #[test]
+    fn a_restart_in_the_background_starts_hidden_once_and_only_soon_after() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!take_hide_at_start(dir.path()));
+        hide_at_next_start(dir.path());
+        assert!(take_hide_at_start(dir.path()));
+        assert!(!take_hide_at_start(dir.path()));
+        std::fs::write(dir.path().join(HIDE_FILE), (now_secs() - SHOW_FOR_SECS - 1).to_string()).unwrap();
+        assert!(!take_hide_at_start(dir.path()));
+        assert!(!dir.path().join(HIDE_FILE).exists());
     }
 }

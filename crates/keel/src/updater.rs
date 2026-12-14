@@ -570,9 +570,20 @@ fn with_background_arg<R: Runtime>(app: &AppHandle<R>, update: &Update) -> Resul
     updater.restore_update(update.raw_json.clone()).map_err(fail)?.ok_or_else(|| "Can’t install the update: it’s no longer newer.".into())
 }
 
-/// Restarts into the new version hidden, in the background (as `AppHandle::restart` does, with the
-/// background argument added; on the main thread, where that cleans up before exiting)
+/// Restarts into the new version hidden, in the background: through Tauri's restart, which goes
+/// through the app's exit (`RunEvent::Exit` included: e.g. an install at exit) but passes on only the
+/// arguments this process was started with; the new version reads that it starts hidden from the
+/// data folder ([`crate::desktop::hide_at_next_start`]). Without a data folder: the background
+/// argument added, as `AppHandle::restart` does (that skips `RunEvent::Exit`).
 fn restart_hidden<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(dir) = app.try_state::<DataDir>() {
+        // (unless its arguments say so: they're passed on)
+        if !started_hidden(app) {
+            crate::desktop::hide_at_next_start(&dir.path);
+        }
+        app.request_restart();
+        return;
+    }
     let mut env = app.env();
     if !started_hidden(app) {
         env.args_os.push(crate::desktop::BACKGROUND_ARG.into());
