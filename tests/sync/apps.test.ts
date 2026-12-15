@@ -221,6 +221,41 @@ it('refuses empty names (a key shared with other apps)', () => {
 	expect(() => new PhoneSync({ workspace: new MemoryWorkspace(), format: itemsFormat(3), names: { ...APP_NAMES.Discipline, codePrefix: ' ' }, report: () => {} })).toThrow('codePrefix');
 });
 
+it('the paired PCs are tried at once, the one used last first: one that’s off doesn’t hold up the others', async () => {
+	const laptop = { ...storedPairing, ip: '192.168.1.21', pcId: '00000000000000bb', name: 'Laptop', token: 'cd'.repeat(32) };
+	const desk = { ...storedPairing, addresses: [{ address: '192.168.1.20:47680', lastUsed: NOW - 1000, lastSeen: NOW - 1000 }] };
+	pc.idFor = (answer) => (answer.includes(' 192.168.1.21 ') ? '00000000000000bb' : PC_ID);
+	// the laptop is off: listed first, but Desk was used last
+	pc.unreachableIps.add('192.168.1.21');
+	await set(APP_NAMES.Discipline.storageKey, { device: { id: PHONE_ID, name: 'My iPhone' }, pairings: [laptop, desk] });
+	const { phone } = await phoneOf('Discipline');
+	phone.setEnabled(true);
+	await vi.waitFor(() => expect(phone.status).toBe('connected'));
+	expect(phone.connectedTo).toBe(PC_ID);
+	expect(pc.connections.map((c) => c.answer?.includes(' 192.168.1.20 '))).toEqual([true]);
+	// neither used before, the first one off: the next one starts a moment later, not after its timeout
+	phone.setEnabled(false);
+	await set(APP_NAMES.Discipline.storageKey, { device: { id: PHONE_ID, name: 'My iPhone' }, pairings: [laptop, storedPairing] });
+	const again = await phoneOf('Discipline');
+	const started = performance.now();
+	again.phone.setEnabled(true);
+	await vi.waitFor(() => expect(again.phone.status).toBe('connected'), { timeout: 5000 });
+	expect(again.phone.connectedTo).toBe(PC_ID);
+	expect(performance.now() - started).toBeLessThan(5000);
+});
+
+it('two PCs that both answer: one is kept, the other’s connection is closed', async () => {
+	const laptop = { ...storedPairing, ip: '192.168.1.21', pcId: '00000000000000bb', name: 'Laptop', token: 'cd'.repeat(32) };
+	pc.idFor = (answer) => (answer.includes(' 192.168.1.21 ') ? '00000000000000bb' : PC_ID);
+	await set(APP_NAMES.Discipline.storageKey, { device: { id: PHONE_ID, name: 'My iPhone' }, pairings: [laptop, storedPairing] });
+	const { phone } = await phoneOf('Discipline');
+	phone.setEnabled(true);
+	await vi.waitFor(() => expect(phone.status).toBe('connected'));
+	await new Promise((r) => setTimeout(r, 2000));
+	expect(phone.connectedTo).toBe('00000000000000bb');
+	expect(pc.connections.filter((c) => c.connectionState !== 'closed')).toHaveLength(1);
+});
+
 it("a PC that can't be reached: the message names the app", async () => {
 	pc.unreachable = true;
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

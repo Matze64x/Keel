@@ -93,6 +93,8 @@ export type SyncStartup = 'on' | 'off' | 'last';
  * Short: a try on the local network costs next to nothing, and the PC (or the phone's Wi-Fi after
  * waking up) is often ready a moment later; longer pauses kept the phone waiting up to 30 s. */
 const RETRY_MS = [2_000, 5_000, 10_000];
+/** The PCs tried at once start this far apart (the one used last first) */
+const STAGGER_MS = 1_500;
 /** The pause before reconnecting after a connection that worked ended */
 const RECONNECT_MS = 1_000;
 /** After the app was in the background this long, its connection may be dead: reconnect */
@@ -353,71 +355,142 @@ export class PhoneSync<D extends object, S> {
 		}
 	}
 
+	/**
+	 * Connects to one of the paired PCs (the phone syncs with one; the PCs sync among themselves).
+	 * The PCs it has a token for are tried all at once, the one used last first and each other one
+	 * `STAGGER_MS` later (an unreachable PC takes `connectToPc`'s whole timeout: tried one after the
+	 * other, a PC that's off held up the others): the first that accepts is kept, the other attempts
+	 * stop. PCs it must ask (no token) come after, one at a time (each may show a code there).
+	 */
 	async #connectAny(): Promise<void> {
 		this.status = 'connecting';
-		for (const pairing of this.pairings) {
+		// (refused: not again until "Ask again"; not answered: not again for a while)
+		const eligible = this.pairings.filter((p) => !p.refused && (p.token || Date.now() - (this.#unanswered.get(p.pcId) ?? -Infinity) >= ASK_AGAIN_MS));
+		const lastUsed = (p: Pairing) => Math.max(0, ...addressesOf(p).map((a) => a.lastUsed));
+		const known = eligible.filter((p) => p.token).sort((x, y) => lastUsed(y) - lastUsed(x));
+		if (known.length > 0 && (await this.#race(known))) return;
+		for (const pairing of eligible.filter((p) => !p.token)) {
 			if (!this.#running || !this.enabled || this.#link) return;
-			// (refused: not again until "Ask again"; not answered: not again for a while)
-			if (pairing.refused || (!pairing.token && Date.now() - (this.#unanswered.get(pairing.pcId) ?? -Infinity) < ASK_AGAIN_MS)) continue;
-			let link: PcLink | null = null;
-			const started = Date.now();
-			const failed = this.#failures.get(pairing.pcId);
-			// (quiet while it fails as before)
-			if (failed === undefined) {
-				log.info('sync', `Connecting to ${describePc(pairing)}`);
-				this.#attemptLogged = true;
-			}
-			try {
-				const asks = !pairing.token;
-				const first = pairing.token ? authMessage(this.device!.id, pairing.token, this.device!.name) : askMessage(this.device!.id, this.device!.name);
-				const onCode = (code: string) => {
-					log.info('sync', `Asking ${describePc(pairing)} to sync`);
-					this.asking = { pcId: pairing.pcId, pcName: pairing.name, code };
-				};
-				const candidates = dialOrder(addressesOf(pairing));
-				try {
-					link = await connectToPc(pairing, first, this.names, this.#attempts.signal, asks ? { pcId: pairing.pcId, onCode } : undefined, candidates);
-				} finally {
-					// (no answer, or it can't answer: not asked again for a while)
-					if (asks && !link) this.#unanswered.set(pairing.pcId, Date.now());
-					if (this.asking?.pcId === pairing.pcId) this.asking = null;
-				}
-				if (link.reply.id !== pairing.pcId) throw new LinkError('A different PC answered.');
-				if (asks) {
-					const token = link.reply.token;
-					if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) throw new LinkError('The PC answered strangely.');
-					await this.#update(pairing.pcId, { token });
-					this.#unanswered.delete(pairing.pcId);
-					log.info('sync', `${describePc(pairing)} accepted this device`);
-				}
-				// (not again while each connection ends before it synced, as the last one did)
-				if (!failed?.startsWith('unsynced:')) log.info('sync', `Connected to ${describePc(pairing)} in ${Date.now() - started} ms`);
-				// (stopped, or paired meanwhile)
-				if (!this.#running || this.#link) return link.close();
-				// (a browser that doesn't say which address it took: with one, it's that)
-				const used = link.address ?? (candidates.length === 1 ? candidates[0]!.address : null);
-				// (from the pairing as it is now: the user may have changed its addresses meanwhile)
-				const current = this.pairings.find((p) => p.pcId === pairing.pcId) ?? pairing;
-				await this.#replace({ ...learned(current, used, link.reply.addresses, link.reply.reach), name: link.reply.name });
-				this.#attach(link, pairing.pcId, used);
-				return;
-			} catch (e) {
-				link?.close();
-				if (e instanceof RefusedError) {
-					await this.#update(pairing.pcId, { refused: true });
-					this.problem = e.refusal === 'removed' ? `${pairing.name} removed this device.` : `${pairing.name} refused to sync with this device.`;
-					log.info('sync', `${describePc(pairing)} ${e.refusal === 'removed' ? 'removed this device earlier' : 'refused this device'}: not asked again until "Ask again"`);
-					continue;
-				}
-				if (!this.enabled) {
-					log.info('sync', `Stopped connecting to ${describePc(pairing)} (sync turned off)`);
-					return;
-				}
-				this.problem = errorMessage(e);
-				this.#logFailure(pairing.pcId, `connect:${this.problem}`, `Can’t connect to ${describePc(pairing)} after ${Date.now() - started} ms: ${this.problem}`);
-			}
+			const connected = await this.#tryOne(pairing, this.#attempts.signal);
+			if (connected) return this.#finish(connected);
 		}
-		if (this.enabled) this.status = 'unreachable';
+		if (this.enabled && !this.#link) this.status = 'unreachable';
+	}
+
+	/** Tries the PCs at once (see `#connectAny`); whether one was connected */
+	async #race(pairings: readonly Pairing[]): Promise<boolean> {
+		const outer = this.#attempts.signal;
+		const controllers = pairings.map(() => new AbortController());
+		const stopAll = () => controllers.forEach((c) => c.abort());
+		outer.addEventListener('abort', stopAll, { once: true });
+		let won = false;
+		/** Waits `ms`, or less if `signal` stops it */
+		const wait = (ms: number, signal: AbortSignal) =>
+			new Promise<void>((resolve) => {
+				const timer = setTimeout(resolve, ms);
+				signal.addEventListener('abort', () => (clearTimeout(timer), resolve()), { once: true });
+			});
+		try {
+			await Promise.all(
+				pairings.map(async (pairing, i) => {
+					if (i > 0) await wait(i * STAGGER_MS, controllers[i]!.signal);
+					if (won || controllers[i]!.signal.aborted || !this.#running || !this.enabled || this.#link) return;
+					const connected = await this.#tryOne(pairing, controllers[i]!.signal);
+					if (!connected) return;
+					if (won || this.#link) return connected.link.close();
+					won = true;
+					// (the others stop; this one's controller stays: aborting it would close its link)
+					controllers.forEach((c, j) => j !== i && c.abort());
+					await this.#finish(connected);
+				}),
+			);
+		} finally {
+			// (sync turned off later closes the kept link itself: `setEnabled`, `stop`)
+			outer.removeEventListener('abort', stopAll);
+		}
+		return won;
+	}
+
+	/**
+	 * One attempt at a PC: its link once it accepted this device (a token it gave is saved), or null
+	 * (why is logged, and shown as the problem; nothing when `signal` stopped it)
+	 */
+	async #tryOne(pairing: Pairing, signal: AbortSignal): Promise<{ pairing: Pairing; link: PcLink; used: string | null; started: number; failed: string | undefined } | null> {
+		let link: PcLink | null = null;
+		const started = Date.now();
+		const failed = this.#failures.get(pairing.pcId);
+		// (quiet while it fails as before)
+		if (failed === undefined) {
+			log.info('sync', `Connecting to ${describePc(pairing)}`);
+			this.#attemptLogged = true;
+		}
+		try {
+			const asks = !pairing.token;
+			const first = pairing.token ? authMessage(this.device!.id, pairing.token, this.device!.name) : askMessage(this.device!.id, this.device!.name);
+			const onCode = (code: string) => {
+				log.info('sync', `Asking ${describePc(pairing)} to sync`);
+				this.asking = { pcId: pairing.pcId, pcName: pairing.name, code };
+			};
+			const candidates = dialOrder(addressesOf(pairing));
+			try {
+				link = await connectToPc(pairing, first, this.names, signal, asks ? { pcId: pairing.pcId, onCode } : undefined, candidates);
+			} finally {
+				// (no answer, or it can't answer: not asked again for a while)
+				if (asks && !link && !signal.aborted) this.#unanswered.set(pairing.pcId, Date.now());
+				if (this.asking?.pcId === pairing.pcId) this.asking = null;
+			}
+			if (link.reply.id !== pairing.pcId) throw new LinkError('A different PC answered.');
+			if (asks) {
+				const token = link.reply.token;
+				if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) throw new LinkError('The PC answered strangely.');
+				await this.#update(pairing.pcId, { token });
+				this.#unanswered.delete(pairing.pcId);
+				log.info('sync', `${describePc(pairing)} accepted this device`);
+			}
+			// (a browser that doesn't say which address it took: with one, it's that)
+			const used = link.address ?? (candidates.length === 1 ? candidates[0]!.address : null);
+			return { pairing, link, used, started, failed };
+		} catch (e) {
+			link?.close();
+			// (another PC answered first, or sync was turned off)
+			if (signal.aborted) {
+				log.info('sync', `Stopped connecting to ${describePc(pairing)} (${this.enabled ? 'another PC answered first' : 'sync turned off'})`);
+				return null;
+			}
+			if (e instanceof RefusedError) {
+				await this.#update(pairing.pcId, { refused: true });
+				this.problem = e.refusal === 'removed' ? `${pairing.name} removed this device.` : `${pairing.name} refused to sync with this device.`;
+				log.info('sync', `${describePc(pairing)} ${e.refusal === 'removed' ? 'removed this device earlier' : 'refused this device'}: not asked again until "Ask again"`);
+				return null;
+			}
+			if (!this.enabled) {
+				log.info('sync', `Stopped connecting to ${describePc(pairing)} (sync turned off)`);
+				return null;
+			}
+			this.problem = errorMessage(e);
+			this.#logFailure(pairing.pcId, `connect:${this.problem}`, `Can’t connect to ${describePc(pairing)} after ${Date.now() - started} ms: ${this.problem}`);
+			return null;
+		}
+	}
+
+	/** Keeps the link of a PC that accepted this device: what it told is saved, and the sync starts */
+	async #finish({ pairing, link, used, started, failed }: { pairing: Pairing; link: PcLink; used: string | null; started: number; failed: string | undefined }): Promise<void> {
+		// (not again while each connection ends before it synced, as the last one did)
+		if (!failed?.startsWith('unsynced:')) log.info('sync', `Connected to ${describePc(pairing)} in ${Date.now() - started} ms`);
+		// (stopped, or paired meanwhile)
+		if (!this.#running || this.#link) return link.close();
+		try {
+			// (from the pairing as it is now: the user may have changed its addresses meanwhile)
+			const current = this.pairings.find((p) => p.pcId === pairing.pcId) ?? pairing;
+			await this.#replace({ ...learned(current, used, link.reply.addresses, link.reply.reach), name: link.reply.name });
+		} catch (e) {
+			// (e.g. the browser storage was lost in the background: the next round tries again)
+			link.close();
+			this.problem = errorMessage(e);
+			this.#logFailure(pairing.pcId, `save:${this.problem}`, `Connected to ${describePc(pairing)}, but can’t save what it told: ${this.problem}`);
+			return;
+		}
+		this.#attach(link, pairing.pcId, used);
 	}
 
 	#attach(link: PcLink, pcId: string, address: string | null): void {

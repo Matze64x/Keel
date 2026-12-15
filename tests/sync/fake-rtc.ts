@@ -13,6 +13,10 @@ export class FakePc {
 	reply: (first: Record<string, unknown>) => Record<string, unknown> | null = (first) => ({ t: 'ok', id: '00000000000000aa', name: 'Desk', ...(first['t'] === 'pair' ? { token: 'ab'.repeat(32) } : {}) });
 	/** Fail connecting (the PC can't be reached) */
 	unreachable = false;
+	/** Addresses (IPs) that can't be reached: a connection offered only those never opens */
+	readonly unreachableIps = new Set<string>();
+	/** The PC that answers a connection offered these addresses (its answer's candidates): its id in the reply (default: `reply`'s) */
+	idFor: ((answer: string) => string | null) | null = null;
 
 	install(): void {
 		const pc = this;
@@ -83,6 +87,8 @@ export class FakePeerConnection {
 	async setRemoteDescription(description: RTCSessionDescriptionInit): Promise<void> {
 		this.answer = description.sdp ?? null;
 		if (this.pc.unreachable) return;
+		const ips = [...(this.answer ?? '').matchAll(/^a=candidate:\S+ \d+ udp \d+ (\S+) /gm)].map((m) => m[1]!);
+		if (ips.length > 0 && ips.every((ip) => this.pc.unreachableIps.has(ip))) return;
 		setTimeout(() => {
 			if (!this.channel || this.channel.readyState !== 'connecting') return;
 			this.channel.readyState = 'open';
@@ -96,8 +102,10 @@ export class FakePeerConnection {
 		if (message === null) return;
 		this.messages.push(message);
 		if (this.#authenticated) return;
-		const reply = this.pc.reply(JSON.parse(message) as Record<string, unknown>);
-		if (!reply) return;
+		const answered = this.pc.reply(JSON.parse(message) as Record<string, unknown>);
+		if (!answered) return;
+		const id = this.pc.idFor?.(this.answer ?? '');
+		const reply = id ? { ...answered, id } : answered;
 		this.#authenticated = reply['t'] === 'ok';
 		setTimeout(() => this.deliver(JSON.stringify(reply)), 0);
 	}
