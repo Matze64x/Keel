@@ -22,6 +22,7 @@ function setup() {
 			calls.push(`${command} ${args['identifier'] as string}${args['command'] ? ` ${args['command'] as string}` : ''}${args['text'] ? ` ${args['text'] as string}` : ''}`);
 			if (command === 'keel_net_start') return { deviceId: '00000000000000aa', name: 'Desk' } as T;
 			if (command === 'keel_nets') return { 'a.app': attached } as T;
+			if (command === 'keel_net_call' && args['command'] === 'sync_pairing_start') return { svg: '<svg></svg>', payload: 'x', seconds: 300 } as T;
 			return undefined as T;
 		},
 		listen: async <T,>(event: string, h: (e: { payload: T }) => void) => {
@@ -61,6 +62,25 @@ describe('Keel syncing for the apps', () => {
 		expect(t.standIn.at(-1)).toBe('stop a.app flush');
 		expect(t.calls.at(-1)).toBe('keel_net_stop a.app');
 		expect(nets.nets).toEqual({});
+	});
+
+	it('Keel shows the app’s pairing code for a phone; a phone that scanned it pairs, and the code goes', async () => {
+		const t = setup();
+		const nets = new NetHub(t.standIns, t.backend);
+		await nets.start();
+		await nets.sync([app('a.app', true)], true);
+		let paired = '';
+		nets.onpaired = (id) => (paired = id);
+		await nets.startPairing('a.app');
+		expect(t.calls.at(-1)).toBe('keel_net_call a.app sync_pairing_start');
+		expect(nets.pairing['a.app']?.svg).toBe('<svg></svg>');
+		t.emit('keel-net', { identifier: 'a.app', name: 'sync-paired', payload: { phoneId: 'p1', phoneName: 'iPhone' } });
+		expect(nets.pairing).toEqual({});
+		expect(paired).toBe('a.app');
+		await nets.startPairing('a.app');
+		await nets.stopPairing('a.app');
+		expect(t.calls.at(-1)).toBe('keel_net_call a.app sync_pairing_stop');
+		expect(nets.pairing).toEqual({});
 	});
 
 	it('after Keel updated the closed app: a new stand-in, and the connections closed (they connect to it again); nothing while the app runs', async () => {

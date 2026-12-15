@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
 	import { errorMessage } from 'keel/ui';
-	import { addPcPairing, backupFileName, cantRename, cantSet, removePairing, renameDataset, renameOne, setBackup, setUpdates, type Context } from './actions';
+	import { addPcPairing, backupFileName, cantRename, cantSet, changeProfiles, removePairing, renameDataset, renameOne, setBackup, setUpdates, type Context } from './actions';
 	import { chooseBackupFile } from './dialogs';
 	import { changeableNow, pairedName, pairingCandidates, seenText, type Copy, type Grid } from './model';
 
@@ -73,6 +73,27 @@
 		}
 	}
 
+	/** Profiles are changed here through Keel's stand-in of the app (this PC's or the other PC's Keel) */
+	const managesProfiles = $derived(
+		copy.profiles !== null &&
+			((copy.place.at === 'here' && copy.keelSyncs === true && (ctx.standIns?.running(copy.identifier) ?? false)) || (copy.place.at === 'peer' && copy.place.app.changesProfiles === true)),
+	);
+	/** The profile whose merge into another waits for a confirmation */
+	let merging = $state<{ id: string; into: string } | null>(null);
+	/** A phone pairs with this PC's copy through the code Keel shows (Keel syncs for the app here) */
+	const canPairPhone = $derived(copy.place.at === 'here' && copy.keelSyncs === true && ctx.nets?.nets[copy.identifier]?.attached === false);
+	const pairingCode = $derived(copy.place.at === 'here' ? (ctx.nets?.pairing[copy.identifier] ?? null) : null);
+	/** The profile being renamed, and its new name */
+	let renaming = $state<{ id: string; name: string } | null>(null);
+	let newProfile = $state('');
+	/** The profile whose deletion waits for a second click */
+	let deleting = $state<string | null>(null);
+
+	function deleteProfile(id: string) {
+		deleting = null;
+		void act(() => changeProfiles(ctx, copy, { op: 'delete', id }));
+	}
+
 	function remove(kind: 'pc' | 'phone', id: string) {
 		const key = `${kind}/${id}`;
 		if (confirming !== key) return void (confirming = key);
@@ -112,17 +133,101 @@
 		</p>
 	{/if}
 
-	<form
-		class="field"
-		onsubmit={(e) => {
-			e.preventDefault();
-			void act(() => renameDataset(ctx, copy, datasetName));
-		}}
-	>
-		<label for="dataset-{copy.key}">{(copy.profiles?.length ?? 0) > 1 ? 'Shown profile' : 'Profile'}</label>
-		<input id="dataset-{copy.key}" bind:value={datasetName} maxlength="64" placeholder={copy.dataset ? '' : 'Not known yet'} disabled={renameLocked || !copy.dataset} />
-		<button type="submit" disabled={renameLocked || !copy.dataset || datasetName.trim() === '' || datasetName.trim() === copy.dataset?.name}>Rename</button>
-	</form>
+	{#if !managesProfiles}
+		<form
+			class="field"
+			onsubmit={(e) => {
+				e.preventDefault();
+				void act(() => renameDataset(ctx, copy, datasetName));
+			}}
+		>
+			<label for="dataset-{copy.key}">{(copy.profiles?.length ?? 0) > 1 ? 'Shown profile' : 'Profile'}</label>
+			<input id="dataset-{copy.key}" bind:value={datasetName} maxlength="64" placeholder={copy.dataset ? '' : 'Not known yet'} disabled={renameLocked || !copy.dataset} />
+			<button type="submit" disabled={renameLocked || !copy.dataset || datasetName.trim() === '' || datasetName.trim() === copy.dataset?.name}>Rename</button>
+		</form>
+	{/if}
+
+	{#if managesProfiles}
+		<div class="field profiles" role="group" aria-label="Profiles">
+			<span class="label">Profiles</span>
+			<ul class="list">
+				{#each copy.profiles ?? [] as profile (profile.id)}
+					<li class="profile">
+						{#if renaming?.id === profile.id}
+							<form
+								class="row"
+								onsubmit={(e) => {
+									e.preventDefault();
+									const name = renaming!.name.trim();
+									void act(async () => {
+										await changeProfiles(ctx, copy, { op: 'rename', id: profile.id, name });
+										renaming = null;
+									});
+								}}
+							>
+								<input aria-label="New name of {profile.name}" bind:value={renaming.name} maxlength="64" />
+								<button type="submit" disabled={busy || renaming.name.trim() === '' || renaming.name.trim() === profile.name}>Rename</button>
+								<button type="button" onclick={() => (renaming = null)}>Cancel</button>
+							</form>
+						{:else if merging?.id === profile.id}
+							{@const into = merging.into}
+							<span class="name">Merge “{profile.name}” into “{copy.profiles?.find((p) => p.id === into)?.name ?? '?'}”? “{profile.name}” goes everywhere.</span>
+							<span class="actions">
+								<button
+									type="button"
+									disabled={busy}
+									onclick={() => {
+										merging = null;
+										void act(() => changeProfiles(ctx, copy, { op: 'merge', id: profile.id, into }));
+									}}>Merge</button
+								>
+								<button type="button" onclick={() => (merging = null)}>Cancel</button>
+							</span>
+						{:else if deleting === profile.id}
+							<span class="name">Delete “{profile.name}” everywhere?</span>
+							<span class="actions">
+								<button type="button" class="danger" disabled={busy} onclick={() => deleteProfile(profile.id)}>Delete</button>
+								<button type="button" onclick={() => (deleting = null)}>Cancel</button>
+							</span>
+						{:else}
+							<span class="name">{profile.name}</span>
+							<select
+								aria-label="Change {profile.name}"
+								disabled={busy}
+								value=""
+								onchange={(e) => {
+									const choice = e.currentTarget.value;
+									e.currentTarget.value = '';
+									if (choice === 'rename') renaming = { id: profile.id, name: profile.name };
+									else if (choice === 'delete') deleting = profile.id;
+									else if (choice.startsWith('into:')) merging = { id: profile.id, into: choice.slice(5) };
+								}}
+							>
+								<option value="">Change…</option>
+								<option value="rename">Rename</option>
+								{#each (copy.profiles ?? []).filter((p) => p.id !== profile.id) as other (other.id)}<option value="into:{other.id}">Merge into “{other.name}”</option>{/each}
+								<option value="delete">Delete everywhere…</option>
+							</select>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+			<form
+				class="row"
+				onsubmit={(e) => {
+					e.preventDefault();
+					const name = newProfile.trim();
+					void act(async () => {
+						await changeProfiles(ctx, copy, { op: 'create', name });
+						newProfile = '';
+					});
+				}}
+			>
+				<input aria-label="New profile’s name" placeholder="New profile" bind:value={newProfile} maxlength="64" />
+				<button type="submit" disabled={busy || newProfile.trim() === ''}>Make</button>
+			</form>
+		</div>
+	{/if}
 
 	<div class="field">
 		{#if copy.keelSyncs !== undefined && ctx.nets}
@@ -223,6 +328,16 @@
 	{/if}
 	{#if copy.kind === 'pc'}
 		<h4>Phones</h4>
+		{#if pairingCode}
+			<div class="pairing" role="group" aria-label="Pairing code">
+				<!-- (Keel's own SVG of the QR code, made from the app's pairing payload) -->
+				<div class="qr">{@html pairingCode.svg}</div>
+				<p class="small">Scan this in {appName} on the phone.</p>
+				<button type="button" onclick={() => void ctx.nets?.stopPairing(copy.identifier)}>Cancel</button>
+			</div>
+		{:else if canPairPhone}
+			<button type="button" disabled={busy} onclick={() => void act(() => ctx.nets!.startPairing(copy.identifier))}>Pair a phone</button>
+		{/if}
 		{#if copy.phones.length === 0}
 			<p class="muted small">None.</p>
 		{:else}
@@ -325,6 +440,49 @@
 		flex: 1;
 		min-width: 0;
 		overflow-wrap: anywhere;
+	}
+	.profiles,
+	.profiles ul,
+	.profiles form {
+		width: 100%;
+		min-width: 0;
+	}
+	.profile {
+		display: grid;
+		gap: 0.2rem;
+		justify-items: start;
+	}
+	.profile .actions {
+		display: flex;
+		gap: 0.3rem;
+		flex-wrap: wrap;
+	}
+	.profile select {
+		width: 100%;
+		min-width: 0;
+	}
+	.profiles .row {
+		flex-wrap: nowrap;
+	}
+	.profiles .row input {
+		width: auto;
+		flex: 1;
+		min-width: 0;
+	}
+	.pairing {
+		display: grid;
+		gap: 0.3rem;
+		justify-items: start;
+	}
+	.qr {
+		background: #fff;
+		padding: 0.4rem;
+		border-radius: 0.3rem;
+		line-height: 0;
+	}
+	.qr :global(svg) {
+		width: 12rem;
+		height: auto;
 	}
 	.muted {
 		color: var(--muted);

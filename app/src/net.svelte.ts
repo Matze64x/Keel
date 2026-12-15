@@ -27,6 +27,7 @@ import { log } from 'keel/log';
 import { errorMessage } from 'keel/ui';
 import { readProfiles, type Dataset, type InstalledApp, type KeelSettingsView } from './apps';
 import { readAppVersion, type AppVersion } from './phones.svelte';
+import { readProfileChange, type ProfileChange } from './stand-ins.svelte';
 
 const VERSION = 1;
 /** How long an answer may take (changing an app's file takes a moment) */
@@ -93,6 +94,8 @@ export interface PeerApp {
 	readonly givesPhones?: boolean;
 	/** The newer version its Keel found for it (since 2026-12-15; null: none, or not known) */
 	readonly newVersion?: string | null;
+	/** Its Keel changes its profiles now (`t: 'profiles'`; since 2026-12-15, missing: an older Keel) */
+	readonly changesProfiles?: boolean;
 }
 
 /** A phone connected to a Keel, as it tells the others */
@@ -144,6 +147,7 @@ type Message =
 	| { t: 'unlink'; v: number; req: string; identifier: string; pcId: string }
 	| { t: 'link-phone'; v: number; req: string; identifier: string; phone: OtherPhone }
 	| { t: 'unlink-phone'; v: number; req: string; identifier: string; phoneId: string }
+	| { t: 'profiles'; v: number; req: string; identifier: string; change: ProfileChange }
 	| { t: 'done'; v: number; req: string; ok: boolean; error?: string };
 
 export interface PcPairing {
@@ -181,6 +185,7 @@ function normalized(app: Partial<PeerApp>): PeerApp {
 		settings: app.settings,
 		givesPhones: Array.isArray(app.phones),
 		newVersion: typeof app.newVersion === 'string' ? app.newVersion.slice(0, 64) : null,
+		changesProfiles: app.changesProfiles === true,
 	};
 }
 
@@ -215,6 +220,10 @@ const NOTHING_SHARED: SharedState = { devices: () => null, sessions: () => [], r
 
 export class KeelNet {
 	info = $state.raw<NetInfo | null>(null);
+	/** Whether Keel can change one of this PC's apps' profiles now (its stand-in runs) */
+	profilesChangeable: (identifier: string) => boolean = () => false;
+	/** Changes one of this PC's apps' profiles (another Keel asked: through the app's stand-in) */
+	changeProfiles: (identifier: string, change: ProfileChange) => Promise<void> = () => Promise.reject(new Error('Keel doesn’t sync for this app on that PC.'));
 	/** The newer version Keel found for one of this PC's apps (told to the other Keels) */
 	newVersionOf: (app: InstalledApp) => string | null = () => null;
 	/** Paired Keels */
@@ -414,7 +423,7 @@ export class KeelNet {
 	}
 
 	#inventory(): Message {
-		return { t: 'inventory', v: VERSION, name: this.info?.name ?? 'PC', ip: ipOf(this.info?.address ?? null), apps: this.#apps().map((a) => ({ ...peerApp(a), newVersion: this.newVersionOf(a) })), sessions: this.#shared.sessions() };
+		return { t: 'inventory', v: VERSION, name: this.info?.name ?? 'PC', ip: ipOf(this.info?.address ?? null), apps: this.#apps().map((a) => ({ ...peerApp(a), newVersion: this.newVersionOf(a), changesProfiles: this.profilesChangeable(a.identifier) })), sessions: this.#shared.sessions() };
 	}
 
 	/** Tells the connected Keels about Keel's device list (after it changed here) */
@@ -464,13 +473,14 @@ export class KeelNet {
 			case 'unlink-phone':
 			case 'edit':
 			case 'rename-keel':
+			case 'profiles':
 				void this.#change(c, m);
 				return;
 		}
 	}
 
 	/** Another Keel's request to change one of this PC's apps */
-	async #change(c: { peerId: string; send: (m: Message) => void }, m: Message & { t: 'link' | 'unlink' | 'link-phone' | 'unlink-phone' | 'edit' | 'rename-keel' }): Promise<void> {
+	async #change(c: { peerId: string; send: (m: Message) => void }, m: Message & { t: 'link' | 'unlink' | 'link-phone' | 'unlink-phone' | 'edit' | 'rename-keel' | 'profiles' }): Promise<void> {
 		const from = this.peers[c.peerId]?.name ?? c.peerId;
 		const what =
 			m.t === 'link'
@@ -483,7 +493,9 @@ export class KeelNet {
 							? `unpair ${m.identifier} from the phone ${m.phoneId}`
 							: m.t === 'edit'
 								? `change ${m.name ? `this PC’s name to “${m.name}”` : m.dataset ? `the data set’s name to “${m.dataset.name}”` : m.updates ? `Updates to ${m.updates}` : `the backup to ${m.backup?.path ?? 'off'}`} in ${m.identifier}`
-								: `rename this PC “${m.name}”`;
+								: m.t === 'profiles'
+									? `change the profiles of ${m.identifier} (${m.change?.op})`
+									: `rename this PC “${m.name}”`;
 		try {
 			if (m.t === 'link') await this.#invoke('keel_link_pc', { identifier: m.identifier, pc: m.pc });
 			else if (m.t === 'unlink') await this.#invoke('keel_forget', { identifier: m.identifier, kind: 'pc', id: m.pcId });
@@ -500,6 +512,10 @@ export class KeelNet {
 						backupOff: m.backup !== undefined && m.backup.path === null,
 					});
 				}
+			} else if (m.t === 'profiles') {
+				const change = readProfileChange(m.change);
+				if (!change) throw new Error('That change isn’t valid.');
+				await this.changeProfiles(m.identifier, change);
 			} else await this.rename(m.name);
 			log.info('keel', `At the request of Keel on ${from}: ${what}`);
 			c.send({ t: 'done', v: VERSION, req: m.req, ok: true });
@@ -522,7 +538,8 @@ export class KeelNet {
 			| { t: 'link-phone'; identifier: string; phone: OtherPhone }
 			| { t: 'unlink-phone'; identifier: string; phoneId: string }
 			| { t: 'edit'; identifier: string; name?: string; dataset?: Dataset; updates?: 'auto' | 'ask'; backup?: { path: string | null } }
-			| { t: 'rename-keel'; name: string },
+			| { t: 'rename-keel'; name: string }
+			| { t: 'profiles'; identifier: string; change: ProfileChange },
 	): Promise<void> {
 		const c = [...this.#connections.values()].find((x) => x.peerId === peerId);
 		if (!c) throw new Error('That PC isn’t connected any more.');

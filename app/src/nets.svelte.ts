@@ -39,6 +39,30 @@ export class NetHub {
 	backupPathOf: (identifier: string) => string | null = () => null;
 	/** Keel's sessions with the phones (their settings, changed from the grid), while an app is closed */
 	phones: Pick<PhoneHub, 'external' | 'dropApp'> | null = null;
+	/** By identifier: the pairing code Keel shows for a phone to scan (its QR code's SVG, and until when it works) */
+	pairing = $state.raw<Readonly<Record<string, { readonly svg: string; readonly until: number }>>>({});
+	/** A phone paired with an app through the code Keel showed */
+	onpaired: ((identifier: string) => void) | null = null;
+
+	/** Shows a code a phone scans to pair with the app (Keel syncs for it): it works once, for a few minutes */
+	async startPairing(identifier: string): Promise<void> {
+		const code = await this.#backend.invoke<{ svg: string; seconds: number }>('keel_net_call', { identifier, command: 'sync_pairing_start', args: {} });
+		const shown = { svg: code.svg, until: Date.now() + code.seconds * 1000 };
+		this.pairing = { ...this.pairing, [identifier]: shown };
+		// (expired: not shown any more)
+		setTimeout(() => {
+			if (this.pairing[identifier] !== shown) return;
+			const { [identifier]: _, ...rest } = this.pairing;
+			this.pairing = rest;
+		}, code.seconds * 1000);
+	}
+
+	async stopPairing(identifier: string): Promise<void> {
+		const { [identifier]: _, ...rest } = this.pairing;
+		this.pairing = rest;
+		await this.#backend.invoke('keel_net_call', { identifier, command: 'sync_pairing_stop', args: {} }).catch(() => undefined);
+	}
+
 	/** Frees an app's ports before Keel syncs for it (the old way of answering phones in its place) */
 	release: (identifier: string) => Promise<void> = async () => {};
 	/** Connect is on (Keel syncs for the apps only then) */
@@ -146,6 +170,7 @@ export class NetHub {
 	}
 
 	async #stop(identifier: string): Promise<void> {
+		this.#dropPairing(identifier);
 		const { [identifier]: _, ...rest } = this.nets;
 		this.nets = rest;
 		this.phones?.dropApp(identifier);
@@ -192,6 +217,10 @@ export class NetHub {
 			// (a phone's answer to Keel's own message isn't the sync's)
 			if (!m.text.startsWith('{"type":"keel-done"')) this.#standIns.message(identifier, m.conn, m.text, kind);
 			if (kind === 'phone') this.#phone(identifier, 'message', m.conn, { text: m.text });
+		} else if (name === 'sync-paired') {
+			// (a phone scanned the code Keel showed, or a phone's request was accepted: the code goes)
+			if (this.pairing[identifier]) void this.stopPairing(identifier);
+			this.onpaired?.(identifier);
 		} else if (name === 'sync-pc-refused') {
 			const r = payload as { peerId: string; reason: string };
 			void this.#standIns.refused(identifier, r.peerId, r.reason);
@@ -205,7 +234,15 @@ export class NetHub {
 	}
 
 	/** The app opened and runs the sync now: Keel's stand-in lets go (the connections stay) */
+	/** The code Keel showed for the app isn't shown any more (the app's window runs its sync, or Keel stopped syncing it) */
+	#dropPairing(identifier: string): void {
+		if (!this.pairing[identifier]) return;
+		const { [identifier]: _, ...rest } = this.pairing;
+		this.pairing = rest;
+	}
+
 	async #attached(identifier: string): Promise<void> {
+		this.#dropPairing(identifier);
 		if (this.nets[identifier]) this.nets = { ...this.nets, [identifier]: { attached: true } };
 		log.info('keel', `${this.#apps.get(identifier)?.name ?? identifier} runs its sync through Keel`);
 		this.phones?.dropApp(identifier);

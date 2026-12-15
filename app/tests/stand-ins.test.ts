@@ -130,7 +130,7 @@ describe('Keel syncing a closed app’s data in its place', () => {
 
 		const standIns = new StandIns(b, async () => demoModule);
 		await standIns.start(app());
-		expect(standIns.states[APP]).toEqual({ problem: null, lastSync: null });
+		expect(standIns.states[APP]).toEqual({ problem: null, lastSync: null, running: true });
 		const phone = phoneStore({ title: '', notes: [note('ph', 'from the phone')] });
 		const session = new PeerSession({
 			self: PHONE,
@@ -188,6 +188,39 @@ describe('Keel syncing a closed app’s data in its place', () => {
 		// (shown anew only when a mirror changed: the data set's for each name, and the profiles' list
 		// for each name too, the new stand-in's first one included)
 		expect(shown).toBe(5);
+	});
+
+	it('Keel changes the app’s profiles through its stand-in (by data set id): make, rename, merge, delete', async () => {
+		const b = backend();
+		const standIns = new StandIns(b, async () => demoModule);
+		await expect(standIns.changeProfiles(APP, { op: 'create', name: 'Mine' })).rejects.toThrow('Keel doesn’t sync');
+		const standIn = await standIns.start(app());
+		const w = standIn!.workspace;
+		await standIns.changeProfiles(APP, { op: 'create', name: 'Mine' });
+		await standIns.changeProfiles(APP, { op: 'create', name: 'Work' });
+		await settle();
+		const ids = () => b.mirror.profiles?.map((p) => p.id) ?? [];
+		expect(b.mirror.profiles?.map((p) => p.name)).toEqual(['Mine', 'Work']);
+		const [mine, work] = ids();
+		// (the shown one: its new name stays, also in the profile index once another one is shown)
+		await standIns.changeProfiles(APP, { op: 'rename', id: mine!, name: 'Home' });
+		await settle();
+		await w.switchProfile(w.profileOf(work!)!);
+		await settle();
+		expect(b.mirror.profiles?.map((p) => p.name)).toEqual(['Home', 'Work']);
+		await w.switchProfile(w.profileOf(mine!)!);
+		await standIns.changeProfiles(APP, { op: 'rename', id: work!, name: 'Job' });
+		await settle();
+		expect(b.mirror.profiles?.map((p) => p.name)).toEqual(['Home', 'Job']);
+		await w.edit('Add', (d) => d);
+		await standIns.changeProfiles(APP, { op: 'merge', id: work!, into: mine! });
+		await settle();
+		expect(b.mirror.profiles?.map((p) => p.name)).toEqual(['Home']);
+		expect(w.deletedProfiles.map((d) => d.id)).toEqual([work]);
+		await expect(standIns.changeProfiles(APP, { op: 'delete', id: work! })).rejects.toThrow('doesn’t exist');
+		await standIns.changeProfiles(APP, { op: 'delete', id: mine! });
+		await settle();
+		expect(w.hasProfile).toBe(false);
 	});
 
 	it('syncs another PC of the app the same way (Keel merges: its id is the lower one)', async () => {

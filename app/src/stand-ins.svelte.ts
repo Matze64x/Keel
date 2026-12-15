@@ -39,6 +39,8 @@ export interface StandInState {
 	readonly problem: string | null;
 	/** When a round with a device last finished here (ms since 1970) */
 	readonly lastSync: number | null;
+	/** It runs (Keel can change the app's profiles) */
+	readonly running?: boolean;
 }
 
 interface Handlers {
@@ -99,6 +101,25 @@ export interface StandInApp {
 	backupPath(): string | null;
 	/** Where its messages go (default: Keel answering in its place while it's closed, `keel_phone_*`/`keel_pc_*`) */
 	readonly transport?: StandInTransport;
+}
+
+/** A change of an app's profiles from Keel (by data set id) */
+export type ProfileChange =
+	| { readonly op: 'create'; readonly name: string }
+	| { readonly op: 'rename'; readonly id: string; readonly name: string }
+	| { readonly op: 'delete'; readonly id: string }
+	| { readonly op: 'merge'; readonly id: string; readonly into: string };
+
+/** A profile change as another Keel sent it (null: not one) */
+export function readProfileChange(value: unknown): ProfileChange | null {
+	const c = value as Record<string, unknown> | null;
+	const text = (v: unknown, max: number) => typeof v === 'string' && v.trim() !== '' && v.length <= max;
+	if (!c) return null;
+	if (c['op'] === 'create' && text(c['name'], 64)) return { op: 'create', name: c['name'] as string };
+	if (c['op'] === 'rename' && text(c['id'], 64) && text(c['name'], 64)) return { op: 'rename', id: c['id'] as string, name: c['name'] as string };
+	if (c['op'] === 'delete' && text(c['id'], 64)) return { op: 'delete', id: c['id'] as string };
+	if (c['op'] === 'merge' && text(c['id'], 64) && text(c['into'], 64)) return { op: 'merge', id: c['id'] as string, into: c['into'] as string };
+	return null;
 }
 
 export class StandIns {
@@ -244,13 +265,14 @@ export class StandIns {
 					untrack(() => void this.#tell(identifier, state));
 				});
 			});
+			this.#set(identifier, { running: true });
 			return { transport, module, moduleText: text, workspace, manager, connections: new Map(), mirror, stopMirroring, stopWatching, stopTelling };
 		} catch (e) {
 			// (stopped meanwhile, e.g. the app started: not a problem to show)
 			if (!current()) return null;
 			const problem = errorMessage(e);
 			if (this.states[identifier]?.problem !== problem) log.warn('keel', `Can’t sync ${app.name}’s data in its place: ${problem}`);
-			this.#set(identifier, { problem, lastSync: null });
+			this.#set(identifier, { problem, lastSync: null, running: false });
 			// (the app's window, if it's Keel's client, says so)
 			void this.#send(identifier, 'keel-standin-problem', problem);
 			// (its connections are closed; the next `start` tries again)
@@ -293,9 +315,37 @@ export class StandIns {
 		(await this.#apps.get(identifier)?.ready)?.manager.act(action);
 	}
 
+	/**
+	 * Changes the app's profiles through its stand-in (they go to every device with the sync), by data
+	 * set id. Throws why not (no stand-in: Keel doesn't sync for the app on this PC).
+	 */
+	async changeProfiles(identifier: string, change: ProfileChange): Promise<void> {
+		const standIn = await this.#apps.get(identifier)?.ready;
+		if (!standIn) throw new Error('Keel doesn’t sync for this app on this PC.');
+		const w = standIn.workspace;
+		const pidOf = (id: string) => {
+			const pid = w.profileOf(id);
+			if (pid === null) throw new Error('That profile doesn’t exist any more.');
+			return pid;
+		};
+		if (change.op === 'create') await w.createProfile(change.name);
+		else if (change.op === 'rename') {
+			// (the shown one through the workspace that shows it, so the profile index gets the new name at once)
+			const pid = pidOf(change.id);
+			await (w.profiles.find((p) => p.current)?.pid === pid ? w : await w.profileStore(pid)).renameDataset(change.name);
+		}
+		else if (change.op === 'delete') await w.deleteProfile(pidOf(change.id));
+		else await w.mergeProfile(pidOf(change.id), pidOf(change.into));
+	}
+
 	/** Another PC refused this one (the networking says so): shown as the device's problem */
 	async refused(identifier: string, peerId: string, reason: string): Promise<void> {
 		(await this.#apps.get(identifier)?.ready)?.manager.setProblem(peerId, reason);
+	}
+
+	/** Whether the app's stand-in runs now (Keel can change its profiles) */
+	running(identifier: string): boolean {
+		return this.states[identifier]?.running === true;
 	}
 
 	/** Whether the app has a stand-in (running, or starting) */

@@ -35,6 +35,24 @@ describe('Keel ↔ Keel', () => {
 		laptop.net.sendInventory();
 		await settle();
 		expect(desk.net.peers['laptop']?.apps[0]?.newVersion).toBe('2026-12-15 bbbbbbb');
+		// (and whether its Keel changes the app's profiles now: its stand-in runs)
+		expect(desk.net.peers['laptop']?.apps[0]?.changesProfiles).toBe(false);
+		laptop.net.profilesChangeable = () => true;
+		laptop.net.sendInventory();
+		await settle();
+		expect(desk.net.peers['laptop']?.apps[0]?.changesProfiles).toBe(true);
+	});
+
+	it('a profile change goes to the other PC’s Keel, which applies it there (its refusal comes back)', async () => {
+		const { desk, laptop } = await twoPcs();
+		const got: unknown[] = [];
+		laptop.net.changeProfiles = async (identifier, change) => void got.push([identifier, change]);
+		await desk.net.request('laptop', { t: 'profiles', identifier: 'matze64x.discipline', change: { op: 'rename', id: 'ds1', name: 'Home' } });
+		expect(got).toEqual([['matze64x.discipline', { op: 'rename', id: 'ds1', name: 'Home' }]]);
+		laptop.net.changeProfiles = () => Promise.reject(new Error('Keel doesn’t sync for this app on that PC.'));
+		await expect(desk.net.request('laptop', { t: 'profiles', identifier: 'matze64x.discipline', change: { op: 'delete', id: 'ds1' } })).rejects.toThrow('doesn’t sync');
+		// (not a valid change: refused)
+		await expect(desk.net.request('laptop', { t: 'profiles', identifier: 'matze64x.discipline', change: { op: 'delete', id: '' } as never })).rejects.toThrow('isn’t valid');
 	});
 
 	it('pairing an app: both copies know each other (with their keys and addresses)', async () => {

@@ -7,7 +7,7 @@
 import type { Links } from './links.svelte';
 import type { NetHub } from './nets.svelte';
 import type { AppUpdates } from './app-updates.svelte';
-import type { StandIns } from './stand-ins.svelte';
+import type { ProfileChange, StandIns } from './stand-ins.svelte';
 import type { Dataset } from './apps';
 import { changeableNow, type Copy } from './model';
 import { ipOf, NoAnswerError, type KeelNet, type OtherPc } from './net.svelte';
@@ -287,4 +287,21 @@ export async function backUpAllTo(ctx: Context, copies: readonly { copy: Copy; a
 		}
 	}
 	return skipped;
+}
+
+/**
+ * Changes the app's profiles (they go to every device with the sync): through its stand-in on
+ * this PC, or the other PC's Keel for a copy there. Only where Keel syncs for the app.
+ */
+export async function changeProfiles(ctx: Context, copy: Copy, change: ProfileChange): Promise<void> {
+	const place = copy.place;
+	if (place.at === 'here') {
+		if (!ctx.standIns) throw new Error('Keel doesn’t sync for this app on this PC.');
+		await ctx.standIns.changeProfiles(copy.identifier, change);
+	} else if (place.at === 'peer') {
+		if (place.app.changesProfiles !== true) throw new Error(`Update Keel on ${place.peer.name} first, and let it sync this app.`);
+		await ctx.net.request(place.peer.id, { t: 'profiles', identifier: copy.identifier, change });
+	} else {
+		throw new Error('Change the profiles through a PC’s copy.');
+	}
 }
