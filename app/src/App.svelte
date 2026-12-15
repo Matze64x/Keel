@@ -15,6 +15,8 @@
 	import { AppUpdates, CHECK_EVERY_MS } from './app-updates.svelte';
 	import { knownApps, listApps, type InstalledApp, type KnownApp } from './apps';
 	import Grid from './Grid.svelte';
+	import Icon from './Icon.svelte';
+	import logo from '../src-tauri/icons/128x128.png';
 	import { buildGrid } from './model';
 	import { ipOf, KeelNet, type PeerSession } from './net.svelte';
 	import OtherPcs from './OtherPcs.svelte';
@@ -334,6 +336,15 @@
 		[...Object.entries(hub.problems), ...Object.entries(standIns.states).flatMap(([id, s]) => (s.problem ? [[id, s.problem] as const] : []))].map(([id, p]) => `${known.find((k) => k.identifier === id)?.name ?? id}: ${p}`),
 	);
 	const peersConnected = $derived(net.connected.length);
+	/** Everything Keel can't do now, by app or Keel's own; the notice lists them on request */
+	const allProblems = $derived([...(switchFailure ? [switchFailure] : []), ...problems, ...(store.problem ? [store.problem] : [])]);
+	let problemsOpen = $state(false);
+	/** The header's pill: how connected Keel is */
+	const connection = $derived(
+		!net.enabled
+			? { text: 'Not connected', tone: 'off' }
+			: { text: peersConnected ? `Connected · ${peersConnected} PC${peersConnected === 1 ? '' : 's'}` : 'Connected', tone: 'ok' },
+	);
 </script>
 
 <!-- (an app may have been opened or closed meanwhile) -->
@@ -341,7 +352,14 @@
 <svelte:document onvisibilitychange={() => !document.hidden && void load()} />
 
 <div class="page">
-	<AppHeader title="Keel" onsettings={() => (settingsOpen = true)}>
+	<AppHeader onsettings={() => (settingsOpen = true)}>
+		{#snippet title()}
+			<div class="brand">
+				<img class="logo" src={logo} alt="" />
+				<h1>Keel</h1>
+				<span class="pill tone-{connection.tone}"><span class="dot" aria-hidden="true"></span>{connection.text}</span>
+			</div>
+		{/snippet}
 		{#snippet tools()}
 			<StatusSwitch
 				label="Connect"
@@ -361,29 +379,44 @@
 		{/snippet}
 	</AppHeader>
 
-	<div class="bar" role="status">
+	<div class="notices">
 		{#if updates.available && !updates.manual && settings.updates === 'ask'}
-			<span>Version {updates.newVersion} available.</span>
-			<button type="button" disabled={updates.busy} onclick={() => void updates.apply()}>{updates.updating ? 'Updating…' : 'Update'}</button>
+			<div class="notice tone-info" role="status">
+				<div class="grow"><b>Keel {updates.newVersion} is out.</b></div>
+				<button type="button" class="small primary" disabled={updates.busy} onclick={() => void updates.apply()}>{updates.updating ? 'Updating…' : 'Update'}</button>
+			</div>
 		{/if}
-		{#if switchFailure}
-			<span class="error">{switchFailure}</span>
-		{:else if !net.enabled}
-			<span class="muted">Not connected: everything is shown as Keel saw it last. Turn on Connect to change your devices (on your own network only).</span>
-		{:else}
-			<span class="muted"
-				>{peersConnected ? `Connected with ${peersConnected} other PC${peersConnected === 1 ? '' : 's'}. ` : ''}{serving.length
-					? `Phones connect to Keel for ${serving.join(', ')}.`
-					: 'Phones connect to Keel for apps that are closed here or that Keel syncs for.'}</span
-			>
+		{#if !net.enabled && !switchFailure}
+			<div class="notice tone-off" role="status">
+				<div class="grow muted">Not connected: everything shows as Keel saw it last. Turn on Connect to change your devices (on your own network only).</div>
+			</div>
+		{:else if net.enabled && !switchFailure}
+			<p class="serving muted">{serving.length ? `Phones connect to Keel for ${serving.join(', ')}.` : 'Phones connect to Keel for apps that are closed here or that Keel syncs for.'}</p>
 		{/if}
-		{#each problems as problem (problem)}<span class="error">{problem}</span>{/each}
-		{#if store.problem}<span class="error">{store.problem}</span>{/if}
+		{#if allProblems.length === 1}
+			<div class="notice tone-warn" role="alert">
+				<Icon name="warning" />
+				<div class="grow">{allProblems[0]}</div>
+			</div>
+		{:else if allProblems.length > 1}
+			<div class="notice tone-warn" role="alert">
+				<Icon name="warning" />
+				<div class="grow">
+					<b>{allProblems.length} things need a look.</b>
+					{#if problemsOpen}
+						<ul>
+							{#each allProblems as problem (problem)}<li>{problem}</li>{/each}
+						</ul>
+					{/if}
+				</div>
+				<button type="button" class="small" aria-expanded={problemsOpen} onclick={() => (problemsOpen = !problemsOpen)}>{problemsOpen ? 'Hide' : 'Show'}</button>
+			</div>
+		{/if}
 	</div>
 
 	<main>
 		{#if loadError}
-			<p class="error" role="alert">{loadError}</p>
+			<p class="error pad" role="alert">{loadError}</p>
 		{:else if apps === null || known.length === 0}
 			<p class="muted pad">Loading…</p>
 		{:else}
@@ -401,10 +434,10 @@
 {#if settingsOpen}
 	<Modal title="Settings" onclose={() => (settingsOpen = false)}>
 		<div class="settings">
-			<ThemeSetting bind:value={settings.theme} />
-			<Background />
-			<ReachSection />
-			<AppSection {updates} />
+			<section class="card pad-card" aria-labelledby="appearance-heading"><h3 id="appearance-heading">Appearance</h3><ThemeSetting bind:value={settings.theme} /></section>
+			<div class="card pad-card"><Background /></div>
+			<div class="card pad-card"><ReachSection /></div>
+			<section class="card pad-card" aria-labelledby="app-heading"><h3 id="app-heading">Keel</h3><AppSection {updates} /></section>
 		</div>
 	</Modal>
 {/if}
@@ -413,26 +446,86 @@
 	.page {
 		display: grid;
 		grid-template-rows: auto auto 1fr;
+		/* (the board scrolls sideways in its own box: it never widens the window's page) */
+		grid-template-columns: minmax(0, 1fr);
 		height: 100vh;
 		overflow: hidden;
 	}
 	main {
 		min-height: 0;
 	}
-	.bar {
+	.brand {
 		display: flex;
-		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.4rem 1rem;
-		padding: 0.4rem 0.75rem;
+		gap: 0.6rem;
+		min-width: 0;
+	}
+	.brand h1 {
+		margin: 0;
+		font-size: 1.15rem;
+	}
+	.logo {
+		width: 1.6rem;
+		height: 1.6rem;
+		border-radius: 7px;
+	}
+	.notices {
+		display: grid;
+		gap: 0.5rem;
+		padding: 0 1.5rem;
+	}
+	.notices {
+		padding-top: 1rem;
+	}
+	.notice {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.75rem;
+		padding: 0.6rem 0.9rem;
+		background: var(--surface);
+		border: 1px solid var(--border);
+		border-left: 3px solid var(--tone);
+		border-radius: 10px;
+		box-shadow: var(--shadow);
 		font-size: 0.9rem;
+	}
+	.notice > :global(.icon) {
+		color: var(--tone);
+		margin-top: 0.1rem;
+	}
+	.notice .grow {
+		flex: 1;
+		min-width: 0;
+		align-self: center;
+	}
+	.serving {
+		font-size: 0.85rem;
+	}
+	.notice ul {
+		margin: 0.3rem 0 0;
+		padding-left: 1.1rem;
+		color: var(--muted);
 	}
 	.settings {
 		display: grid;
-		gap: 1rem;
+		gap: 0.75rem;
+	}
+	.pad-card {
+		padding: 0.9rem 1rem;
+		display: grid;
+		gap: 0.5rem;
+	}
+	.pad-card > h3 {
+		margin: 0;
+		padding: 0;
+		font-size: 1rem;
+		font-weight: 600;
+		letter-spacing: normal;
+		text-transform: none;
+		color: var(--text);
 	}
 	.pad {
-		padding: 1rem;
+		padding: 1rem 1.5rem;
 	}
 	p {
 		margin: 0;

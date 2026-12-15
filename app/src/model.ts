@@ -351,6 +351,33 @@ export function seenText(ms: number, now = Date.now()): string {
 	return `Seen ${new Date(ms).toLocaleDateString()}`;
 }
 
+/** How a cell's status looks: ok (in sync or reachable), warn (to look at), info (open), off (away) */
+export type Tone = 'ok' | 'warn' | 'info' | 'off';
+
+/** A cell's status in a word or two, and one line under it */
+export function cellStatus(copy: Copy): { readonly text: string; readonly tone: Tone; readonly detail: string } {
+	const counts = `${copy.pcs === null ? '?' : copy.pcs.length} PC${copy.pcs?.length === 1 ? '' : 's'}${copy.kind === 'pc' ? ` · ${copy.phones.length} phone${copy.phones.length === 1 ? '' : 's'}` : ''}`;
+	const facts = `${profileText(copy)} · ${counts}`;
+	const away = copy.place.at === 'away';
+	const detail = away ? (copy.place.seenAt ? seenText(copy.place.seenAt) : 'Not seen yet') : facts;
+	if (copy.newer) return { text: 'Update available', tone: 'warn', detail };
+	switch (copy.place.at) {
+		case 'here':
+			if (copy.place.app.state === 'running') return { text: 'Open', tone: 'info', detail };
+			if (copy.locked) return { text: 'Can’t be changed', tone: 'warn', detail };
+			return { text: copy.keelSyncs ? 'Synced by Keel' : 'Closed', tone: 'ok', detail };
+		case 'peer':
+			if (copy.locked) return { text: 'Open there', tone: 'info', detail };
+			return { text: copy.keelSyncs ? 'Synced by Keel' : 'Connected', tone: 'ok', detail };
+		case 'phone':
+			return { text: 'Connected', tone: 'ok', detail };
+		case 'peer-phone':
+			return { text: `Via ${copy.place.peer.name}`, tone: 'ok', detail };
+		case 'away':
+			return { text: 'Away', tone: 'off', detail };
+	}
+}
+
 /** Where a copy is, in a few words */
 export function placeText(copy: Copy): string {
 	switch (copy.place.at) {

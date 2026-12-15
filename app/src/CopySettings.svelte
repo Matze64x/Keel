@@ -1,6 +1,7 @@
 <!--
-	One app copy's settings (a cell opened in the grid): its data set, its PCs and phones, and
-	"Add a PC pairing". Shown always; changeable only while the copy is (Copy.locked says why not).
+	One app copy's settings, in the side panel (a cell opened on the board), as cards: why it can't be
+	changed now (if so), its profiles, Sync (Let Keel sync, its PCs and phones, pairing), Updates,
+	Backup. Shown always; changeable only while the copy is (Copy.locked says why not).
 -->
 <script lang="ts">
 	import { errorMessage } from 'keel/ui';
@@ -112,392 +113,416 @@
 	}
 </script>
 
-<div class="settings">
-	{#if copy.locked}<p class="where">{copy.locked}</p>{:else if cantRename(copy)}<p class="where">{cantRename(copy)}</p>{/if}
+{#if copy.locked || cantRename(copy) || (setWhy && setWhy !== copy.locked)}
+	<div class="notice" role="note">
+		<span class="mark" aria-hidden="true">!</span>
+		<div>
+			{#if copy.locked}<p>{copy.locked}</p>{:else if cantRename(copy)}<p>{cantRename(copy)}</p>{/if}
+			{#if setWhy && setWhy !== copy.locked}<p>{setWhy}</p>{/if}
+		</div>
+	</div>
+{/if}
 
-	{#if deviceName === null}
+{#if deviceName === null}
+	<div class="card">
+		<h3>Name</h3>
 		<form
-			class="field"
+			class="card-row"
 			onsubmit={(e) => {
 				e.preventDefault();
 				void act(() => renameOne(ctx, copy, copyName.trim()));
 			}}
 		>
-			<label for="name-{copy.key}">Name</label>
-			<input id="name-{copy.key}" bind:value={copyName} maxlength="64" disabled={renameLocked} />
+			<input class="grow" aria-label="Name" bind:value={copyName} maxlength="64" disabled={renameLocked} />
 			<button type="submit" disabled={renameLocked || copyName.trim() === '' || copyName.trim() === copy.name}>Rename</button>
 		</form>
-	{:else if copy.name !== deviceName}
-		<p class="muted small">
-			Called “{copy.name}” here{pending ? `: renamed “${pending}” when it can be` : ''}.
-		</p>
-	{/if}
+	</div>
+{:else if copy.name !== deviceName}
+	<p class="aside">Called “{copy.name}” in {appName}{pending ? `: renamed “${pending}” when it can be` : ''}.</p>
+{/if}
 
-	{#if !managesProfiles}
+<div class="card">
+	<h3>{managesProfiles || (copy.profiles?.length ?? 0) > 1 ? 'Profiles' : 'Profile'}</h3>
+	{#if managesProfiles}
+		<ul class="rows" aria-label="Profiles">
+			{#each copy.profiles ?? [] as profile (profile.id)}
+				<li class="card-row">
+					{#if renaming?.id === profile.id}
+						<form
+							class="inline"
+							onsubmit={(e) => {
+								e.preventDefault();
+								const name = renaming!.name.trim();
+								void act(async () => {
+									await changeProfiles(ctx, copy, { op: 'rename', id: profile.id, name });
+									renaming = null;
+								});
+							}}
+						>
+							<input class="grow" aria-label="New name of {profile.name}" bind:value={renaming.name} maxlength="64" />
+							<button type="submit" class="small" disabled={busy || renaming.name.trim() === '' || renaming.name.trim() === profile.name}>Rename</button>
+							<button type="button" class="small" onclick={() => (renaming = null)}>Cancel</button>
+						</form>
+					{:else if merging?.id === profile.id}
+						{@const into = merging.into}
+						<div class="grow">
+							<div class="label">Merge “{profile.name}” into “{copy.profiles?.find((p) => p.id === into)?.name ?? '?'}”?</div>
+							<div class="sub">“{profile.name}” goes on every device.</div>
+						</div>
+						<button
+							type="button"
+							class="small primary"
+							disabled={busy}
+							onclick={() => {
+								merging = null;
+								void act(() => changeProfiles(ctx, copy, { op: 'merge', id: profile.id, into }));
+							}}>Merge</button
+						>
+						<button type="button" class="small" onclick={() => (merging = null)}>Cancel</button>
+					{:else if deleting === profile.id}
+						<div class="grow">
+							<div class="label">Delete “{profile.name}” everywhere?</div>
+						</div>
+						<button type="button" class="small danger confirm" disabled={busy} onclick={() => deleteProfile(profile.id)}>Delete</button>
+						<button type="button" class="small" onclick={() => (deleting = null)}>Cancel</button>
+					{:else}
+						<div class="grow">
+							<div class="label">{profile.name}</div>
+							{#if profile.id === copy.dataset?.id && (copy.profiles?.length ?? 0) > 1}<div class="sub">Shown in {appName}</div>{/if}
+						</div>
+						<select
+							class="more"
+							aria-label="Change {profile.name}"
+							disabled={busy}
+							value=""
+							onchange={(e) => {
+								const choice = e.currentTarget.value;
+								e.currentTarget.value = '';
+								if (choice === 'rename') renaming = { id: profile.id, name: profile.name };
+								else if (choice === 'delete') deleting = profile.id;
+								else if (choice.startsWith('into:')) merging = { id: profile.id, into: choice.slice(5) };
+							}}
+						>
+							<option value="">Change…</option>
+							<option value="rename">Rename</option>
+							{#each (copy.profiles ?? []).filter((p) => p.id !== profile.id) as other (other.id)}<option value="into:{other.id}">Merge into “{other.name}”</option>{/each}
+							<option value="delete">Delete everywhere…</option>
+						</select>
+					{/if}
+				</li>
+			{/each}
+		</ul>
 		<form
-			class="field"
+			class="card-row"
+			onsubmit={(e) => {
+				e.preventDefault();
+				const name = newProfile.trim();
+				void act(async () => {
+					await changeProfiles(ctx, copy, { op: 'create', name });
+					newProfile = '';
+				});
+			}}
+		>
+			<input class="grow" aria-label="New profile’s name" placeholder="New profile" bind:value={newProfile} maxlength="64" />
+			<button type="submit" disabled={busy || newProfile.trim() === ''}>Make</button>
+		</form>
+	{:else}
+		<form
+			class="card-row"
 			onsubmit={(e) => {
 				e.preventDefault();
 				void act(() => renameDataset(ctx, copy, datasetName));
 			}}
 		>
-			<label for="dataset-{copy.key}">{(copy.profiles?.length ?? 0) > 1 ? 'Shown profile' : 'Profile'}</label>
-			<input id="dataset-{copy.key}" bind:value={datasetName} maxlength="64" placeholder={copy.dataset ? '' : 'Not known yet'} disabled={renameLocked || !copy.dataset} />
+			<input class="grow" aria-label={(copy.profiles?.length ?? 0) > 1 ? 'Shown profile' : 'Profile'} bind:value={datasetName} maxlength="64" placeholder={copy.dataset ? '' : 'Not known yet'} disabled={renameLocked || !copy.dataset} />
 			<button type="submit" disabled={renameLocked || !copy.dataset || datasetName.trim() === '' || datasetName.trim() === copy.dataset?.name}>Rename</button>
 		</form>
+		{#if (copy.profiles?.length ?? 0) > 1}<p class="card-note">The one shown in {appName}. Also: {copy.profiles!.filter((p) => p.id !== copy.dataset?.id).map((p) => p.name).join(', ')}.</p>{/if}
 	{/if}
+</div>
 
-	{#if managesProfiles}
-		<div class="field profiles" role="group" aria-label="Profiles">
-			<span class="label">Profiles</span>
-			<ul class="list">
-				{#each copy.profiles ?? [] as profile (profile.id)}
-					<li class="profile">
-						{#if renaming?.id === profile.id}
-							<form
-								class="row"
-								onsubmit={(e) => {
-									e.preventDefault();
-									const name = renaming!.name.trim();
-									void act(async () => {
-										await changeProfiles(ctx, copy, { op: 'rename', id: profile.id, name });
-										renaming = null;
-									});
-								}}
-							>
-								<input aria-label="New name of {profile.name}" bind:value={renaming.name} maxlength="64" />
-								<button type="submit" disabled={busy || renaming.name.trim() === '' || renaming.name.trim() === profile.name}>Rename</button>
-								<button type="button" onclick={() => (renaming = null)}>Cancel</button>
-							</form>
-						{:else if merging?.id === profile.id}
-							{@const into = merging.into}
-							<span class="name">Merge “{profile.name}” into “{copy.profiles?.find((p) => p.id === into)?.name ?? '?'}”? “{profile.name}” goes everywhere.</span>
-							<span class="actions">
-								<button
-									type="button"
-									disabled={busy}
-									onclick={() => {
-										merging = null;
-										void act(() => changeProfiles(ctx, copy, { op: 'merge', id: profile.id, into }));
-									}}>Merge</button
-								>
-								<button type="button" onclick={() => (merging = null)}>Cancel</button>
-							</span>
-						{:else if deleting === profile.id}
-							<span class="name">Delete “{profile.name}” everywhere?</span>
-							<span class="actions">
-								<button type="button" class="danger" disabled={busy} onclick={() => deleteProfile(profile.id)}>Delete</button>
-								<button type="button" onclick={() => (deleting = null)}>Cancel</button>
-							</span>
-						{:else}
-							<span class="name">{profile.name}</span>
-							<select
-								aria-label="Change {profile.name}"
-								disabled={busy}
-								value=""
-								onchange={(e) => {
-									const choice = e.currentTarget.value;
-									e.currentTarget.value = '';
-									if (choice === 'rename') renaming = { id: profile.id, name: profile.name };
-									else if (choice === 'delete') deleting = profile.id;
-									else if (choice.startsWith('into:')) merging = { id: profile.id, into: choice.slice(5) };
-								}}
-							>
-								<option value="">Change…</option>
-								<option value="rename">Rename</option>
-								{#each (copy.profiles ?? []).filter((p) => p.id !== profile.id) as other (other.id)}<option value="into:{other.id}">Merge into “{other.name}”</option>{/each}
-								<option value="delete">Delete everywhere…</option>
-							</select>
-						{/if}
-					</li>
-				{/each}
-			</ul>
-			<form
-				class="row"
-				onsubmit={(e) => {
-					e.preventDefault();
-					const name = newProfile.trim();
+<div class="card">
+	<h3>Sync</h3>
+	{#if copy.keelSyncs !== undefined && ctx.nets}
+		<label class="card-row" title="Keel syncs {appName} on this PC, also while it’s closed (while Connect is on)">
+			<div class="grow">
+				<div class="label">Let Keel sync</div>
+				<div class="sub">Keeps {appName}’s data in sync while it’s closed.</div>
+			</div>
+			<input
+				type="checkbox"
+				role="switch"
+				checked={copy.keelSyncs}
+				disabled={busy}
+				onchange={(e) => {
+					const on = e.currentTarget.checked;
 					void act(async () => {
-						await changeProfiles(ctx, copy, { op: 'create', name });
-						newProfile = '';
+						await ctx.nets!.setKeelSyncs(copy.identifier, on);
+						await ctx.reload();
 					});
 				}}
-			>
-				<input aria-label="New profile’s name" placeholder="New profile" bind:value={newProfile} maxlength="64" />
-				<button type="submit" disabled={busy || newProfile.trim() === ''}>Make</button>
-			</form>
-		</div>
+			/>
+		</label>
 	{/if}
-
-	<div class="field">
-		{#if copy.keelSyncs !== undefined && ctx.nets}
-			<label class="keel-syncs" title="Keel syncs {appName} on this PC, also while it’s closed (while Connect is on)">
-				<input
-					type="checkbox"
-					checked={copy.keelSyncs}
-					disabled={busy}
-					onchange={(e) => {
-						const on = e.currentTarget.checked;
-						void act(async () => {
-							await ctx.nets!.setKeelSyncs(copy.identifier, on);
-							await ctx.reload();
-						});
-					}}
-				/>
-				Let Keel sync
-			</label>
-		{/if}
-		<label for="updates-{copy.key}">Updates</label>
-		<select
-			id="updates-{copy.key}"
-			value={copy.updates ?? ''}
-			disabled={setLocked || copy.updates === null}
-			onchange={(e) => {
-				const select = e.currentTarget;
-				const value = select.value as 'auto' | 'ask';
-				// (a refused change shows the choice there is again)
-				void act(() => setUpdates(ctx, copy, appName, value)).then(() => (select.value = copy.updates ?? ''));
-			}}
-		>
-			{#if copy.updates === null}<option value="">Not known</option>{/if}
-			<option value="auto">Automatic</option>
-			<option value="ask">Manual</option>
-		</select>
-	</div>
-
-	{#if installedHere?.update}
-		<div class="field">
-			<span class="label">Version</span>
-			<div class="row">
-				<span title={installedHere.update.problem ?? undefined}>{installedHere.update.version || 'Not known'}</span>
-				{#if foundUpdate}
-					<button
-						type="button"
-						disabled={updating || installedHere.state !== 'closed'}
-						title={installedHere.state !== 'closed' ? `Close ${appName} to update it.` : undefined}
-						onclick={() => void act(() => ctx.appUpdates!.install(installedHere))}>{updating ? 'Updating…' : `Update to ${foundUpdate.display ?? foundUpdate.version}`}</button
-					>
-				{/if}
-			</div>
-		</div>
-	{:else if installedHere}
-		<div class="field">
-			<span class="label">Version</span>
-			<span>Start {appName} once so Keel can update it.</span>
-		</div>
-	{/if}
-
-	{#if copy.kind === 'pc'}
-		<div class="field">
-			<span class="label">Backup</span>
-			{#if copy.backup === null}
-				<p class="muted small">Not known.</p>
-			{:else if copy.backup.path === null}
-				<p class="muted small">Off.</p>
-			{:else}
-				<p class="path small">{copy.backup.path}</p>
-				<p class="muted small">{copy.backup.writtenAt ? `Last written ${seenText(copy.backup.writtenAt).replace(/^Seen /, '').toLowerCase()}` : 'Not written yet.'}</p>
-			{/if}
-			{#if copy.place.at === 'peer' && copy.backup !== null}
-				<input aria-label="Backup file on {copy.place.peer.name}" bind:value={typedPath} placeholder="Path on {copy.place.peer.name}" disabled={setLocked} />
-			{/if}
-			<div class="row">
-				<button type="button" disabled={setLocked || copy.backup === null || (copy.place.at === 'peer' && !typedPath.trim())} onclick={() => void act(changeBackup)}
-					>{copy.place.at === 'peer' ? 'Set' : copy.backup?.path ? 'Change…' : 'Choose…'}</button
-				>
-				{#if copy.backup?.path}<button type="button" disabled={setLocked} onclick={() => void act(() => setBackup(ctx, copy, appName, null))}>Turn off</button>{/if}
-			</div>
-		</div>
-	{/if}
-	{#if setWhy && setWhy !== copy.locked}<p class="where">{setWhy}</p>{/if}
-
-	<h4>PCs</h4>
+	<div class="group-label">PCs</div>
 	{#if copy.pcs === null}
-		<p class="muted small">Not known yet.</p>
+		<p class="card-note">Not known yet.</p>
 	{:else if copy.pcs.length === 0}
-		<p class="muted small">None.</p>
+		<p class="card-note">None yet.</p>
 	{:else}
-		<ul aria-label="PCs">
+		<ul class="rows" aria-label="PCs">
 			{#each copy.pcs as pc (pc.id)}
-				<li>
-					<span class="name">{pairedName(grid, copy.identifier, pc)}</span>
-					<button type="button" class="small" class:danger={confirming === `pc/${pc.id}`} disabled={locked} onclick={() => remove('pc', pc.id)}>{confirming === `pc/${pc.id}` ? 'Remove for good' : 'Remove'}</button>
+				<li class="card-row">
+					<span class="grow label">{pairedName(grid, copy.identifier, pc)}</span>
+					<button type="button" class="small danger" class:confirm={confirming === `pc/${pc.id}`} disabled={locked} onclick={() => remove('pc', pc.id)}>{confirming === `pc/${pc.id}` ? 'Remove for good' : 'Remove'}</button>
 				</li>
 			{/each}
 		</ul>
 	{/if}
+	<div class="card-row">
+		<select class="grow" aria-label="PC to pair with" bind:value={target} disabled={locked || candidates.length === 0}>
+			<option value="">{candidates.length ? 'Pair with a PC…' : 'No PC to pair with now'}</option>
+			{#each candidates as c (c.key)}
+				<option value={c.key}>{pairedName(grid, c.identifier, { id: c.copyId, name: c.name })}{changeableNow(c) ? '' : ' (asks there)'}</option>
+			{/each}
+		</select>
+		<button type="button" disabled={locked || !target} onclick={add}>Pair</button>
+	</div>
+	{#if !locked && candidates.length === 0}<p class="card-note">A PC can be paired once Keel has seen it (open Keel there once).</p>{/if}
 	{#if copy.kind === 'pc'}
-		<h4>Phones</h4>
-		{#if pairingCode}
-			<div class="pairing" role="group" aria-label="Pairing code">
-				<!-- (Keel's own SVG of the QR code, made from the app's pairing payload) -->
-				<div class="qr">{@html pairingCode.svg}</div>
-				<p class="small">Scan this in {appName} on the phone.</p>
-				<button type="button" onclick={() => void ctx.nets?.stopPairing(copy.identifier)}>Cancel</button>
-			</div>
-		{:else if canPairPhone}
-			<button type="button" disabled={busy} onclick={() => void act(() => ctx.nets!.startPairing(copy.identifier))}>Pair a phone</button>
-		{/if}
-		{#if copy.phones.length === 0}
-			<p class="muted small">None.</p>
-		{:else}
-			<ul aria-label="Phones">
+		<div class="group-label">Phones</div>
+		{#if copy.phones.length === 0 && !pairingCode}<p class="card-note">None yet.</p>{/if}
+		{#if copy.phones.length > 0}
+			<ul class="rows" aria-label="Phones">
 				{#each copy.phones as phone (phone.id)}
-					<li>
-						<span class="name">{pairedName(grid, copy.identifier, phone)}</span>
-						<button type="button" class="small" class:danger={confirming === `phone/${phone.id}`} disabled={locked} onclick={() => remove('phone', phone.id)}
+					<li class="card-row">
+						<span class="grow label">{pairedName(grid, copy.identifier, phone)}</span>
+						<button type="button" class="small danger" class:confirm={confirming === `phone/${phone.id}`} disabled={locked} onclick={() => remove('phone', phone.id)}
 							>{confirming === `phone/${phone.id}` ? 'Remove for good' : 'Remove'}</button
 						>
 					</li>
 				{/each}
 			</ul>
 		{/if}
+		{#if pairingCode}
+			<div class="pairing" role="group" aria-label="Pairing code">
+				<!-- (Keel's own SVG of the QR code, made from the app's pairing payload) -->
+				<div class="qr">{@html pairingCode.svg}</div>
+				<p class="sub">Scan this in {appName} on the phone.</p>
+				<button type="button" class="small" onclick={() => void ctx.nets?.stopPairing(copy.identifier)}>Cancel</button>
+			</div>
+		{:else if canPairPhone}
+			<div class="card-row"><button type="button" class="link" disabled={busy} onclick={() => void act(() => ctx.nets!.startPairing(copy.identifier))}>+ Pair a phone</button></div>
+		{/if}
 	{/if}
-
-	<div class="field">
-		<select aria-label="PC to pair with" bind:value={target} disabled={locked || candidates.length === 0}>
-			<option value="">{candidates.length ? 'Choose a PC…' : 'No PC to pair with now'}</option>
-			{#each candidates as c (c.key)}
-				<option value={c.key}>{pairedName(grid, c.identifier, { id: c.copyId, name: c.name })}{changeableNow(c) ? '' : ' (asks there)'}</option>
-			{/each}
-		</select>
-		<button type="button" disabled={locked || !target} onclick={add}>Add a PC pairing</button>
-	</div>
-	{#if !locked && candidates.length === 0}
-		<p class="muted small">A PC can be added once Keel has seen it (open Keel there once).</p>
-	{/if}
-
-	{#if busy}<p class="muted small" role="status">Changing…</p>{/if}
-	{#if note}<p class="note small" role="status">{note}</p>{/if}
-	{#if failure}<p class="error small" role="alert">{failure}</p>{/if}
 </div>
 
+<div class="card">
+	<h3>Updates</h3>
+	<div class="card-row">
+		<div class="grow">
+			{#if installedHere?.update}
+				<div class="label" title={installedHere.update.problem ?? undefined}>{installedHere.update.version || 'Version not known'}</div>
+				{#if foundUpdate || copy.newer}<div class="sub">{foundUpdate ? `${foundUpdate.display ?? foundUpdate.version} is out` : 'An update is out'}</div>{/if}
+			{:else if installedHere}
+				<div class="sub">Start {appName} once so Keel can update it.</div>
+			{:else if copy.newer}
+				<div class="label">Update available</div>
+				{#if copy.newer.to}<div class="sub">{copy.newer.to}</div>{/if}
+			{:else if copy.version}
+				<div class="label">{copy.version}</div>
+			{:else}
+				<div class="sub">How it updates</div>
+			{/if}
+		</div>
+		{#if copy.updates === null}<span class="unknown">Not known</span>{/if}
+		<div class="segmented" role="group" aria-label="Updates" hidden={copy.updates === null}>
+			{#each [['auto', 'Automatic'], ['ask', 'Manual']] as const as [value, label] (value)}
+				<button
+					type="button"
+					aria-pressed={copy.updates === value}
+					class:on={copy.updates === value}
+					disabled={setLocked || copy.updates === null}
+					onclick={() => copy.updates !== value && void act(() => setUpdates(ctx, copy, appName, value))}>{label}</button
+				>
+			{/each}
+		</div>
+	</div>
+	{#if foundUpdate && installedHere}
+		<div class="card-row">
+			<span class="grow sub">{installedHere.state !== 'closed' ? `Close ${appName} to update it.` : ''}</span>
+			<button type="button" class="primary" disabled={updating || installedHere.state !== 'closed'} onclick={() => void act(() => ctx.appUpdates!.install(installedHere))}
+				>{updating ? 'Updating…' : `Update to ${foundUpdate.display ?? foundUpdate.version}`}</button
+			>
+		</div>
+	{/if}
+</div>
+
+{#if copy.kind === 'pc'}
+	<div class="card">
+		<h3>Backup</h3>
+		<div class="card-row">
+			<div class="grow">
+				{#if copy.backup === null}
+					<div class="sub">Not known.</div>
+				{:else if copy.backup.path === null}
+					<div class="label">Off</div>
+				{:else}
+					<div class="mono path" title={copy.backup.path}>{copy.backup.path}</div>
+					<div class="sub">{copy.backup.writtenAt ? `Last written ${seenText(copy.backup.writtenAt).replace(/^Seen /, '').toLowerCase()}` : 'Not written yet.'}</div>
+				{/if}
+			</div>
+			{#if copy.place.at !== 'peer'}
+				<button type="button" class="small" disabled={setLocked || copy.backup === null} onclick={() => void act(changeBackup)}>{copy.backup?.path ? 'Change…' : 'Choose…'}</button>
+			{/if}
+			{#if copy.backup?.path}<button type="button" class="small" disabled={setLocked} onclick={() => void act(() => setBackup(ctx, copy, appName, null))}>Turn off</button>{/if}
+		</div>
+		{#if copy.place.at === 'peer' && copy.backup !== null}
+			<div class="card-row">
+				<input class="grow" aria-label="Backup file on {copy.place.peer.name}" bind:value={typedPath} placeholder="Path on {copy.place.peer.name}" disabled={setLocked} />
+				<button type="button" disabled={setLocked || !typedPath.trim()} onclick={() => void act(changeBackup)}>Set</button>
+			</div>
+		{/if}
+	</div>
+{/if}
+
+{#if busy}<p class="aside" role="status">Changing…</p>{/if}
+{#if note}<p class="aside note" role="status">{note}</p>{/if}
+{#if failure}<p class="aside error" role="alert">{failure}</p>{/if}
+
 <style>
-	.settings {
-		display: grid;
-		gap: 0.45rem;
-		padding-top: 0.5rem;
-		border-top: 1px solid var(--border);
-		margin-top: 0.4rem;
-	}
 	p {
 		margin: 0;
 	}
-	h4 {
-		margin: 0.3rem 0 0;
-		font-size: 0.9rem;
+	.notice {
+		display: flex;
+		gap: 0.7rem;
+		align-items: flex-start;
+		padding: 0.7rem 0.9rem;
+		border-radius: var(--radius);
+		background: color-mix(in srgb, var(--warning) 10%, var(--surface));
+		border: 1px solid color-mix(in srgb, var(--warning) 30%, var(--border));
+		font-size: 0.875rem;
 	}
-	.where {
-		font-size: 0.85rem;
-		color: var(--warning);
-	}
-	.field {
+	.notice .mark {
+		flex: none;
+		width: 1.2rem;
+		height: 1.2rem;
+		border-radius: 50%;
 		display: grid;
-		gap: 0.3rem;
-		justify-items: start;
+		place-items: center;
+		background: var(--warning);
+		color: var(--surface);
+		font-weight: 700;
+		font-size: 0.8rem;
 	}
-	.row {
-		display: flex;
-		gap: 0.4rem;
-		flex-wrap: wrap;
-	}
-	.path {
-		overflow-wrap: anywhere;
-		font-family: var(--mono, monospace);
-	}
-	.field .label,
-	.field label {
-		font-size: 0.85rem;
-		font-weight: 600;
-	}
-	.field input,
-	.field select {
-		min-width: 0;
-		width: 100%;
-		box-sizing: border-box;
-	}
-	.field .keel-syncs {
-		display: flex;
-		align-items: center;
-		gap: 0.4rem;
-	}
-	.field .keel-syncs input {
-		width: auto;
-	}
-	ul {
-		list-style: none;
-		margin: 0;
-		padding: 0;
+	.notice div {
 		display: grid;
 		gap: 0.25rem;
 	}
-	li {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
+	.aside {
+		font-size: 0.85rem;
+		color: var(--muted);
+		padding: 0 0.25rem;
 	}
-	.name {
+	.group-label {
+		padding: 0.6rem 1rem 0.1rem;
+		font-size: 0.8rem;
+		font-weight: 600;
+		color: var(--muted);
+		border-top: 1px solid var(--hairline);
+	}
+	h3 + .group-label {
+		border-top: none;
+	}
+	.rows {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.rows .card-row:first-child {
+		border-top: none;
+	}
+	.group-label + .rows .card-row:first-child,
+	.group-label + .card-row {
+		border-top: none;
+	}
+	.inline {
+		display: flex;
+		gap: 0.4rem;
 		flex: 1;
 		min-width: 0;
-		overflow-wrap: anywhere;
 	}
-	.profiles,
-	.profiles ul,
-	.profiles form {
-		width: 100%;
+	.card-row input,
+	.card-row select {
 		min-width: 0;
 	}
-	.profile {
-		display: grid;
-		gap: 0.2rem;
-		justify-items: start;
-	}
-	.profile .actions {
-		display: flex;
-		gap: 0.3rem;
-		flex-wrap: wrap;
-	}
-	.profile select {
-		width: 100%;
-		min-width: 0;
-	}
-	.profiles .row {
-		flex-wrap: nowrap;
-	}
-	.profiles .row input {
+	select.more {
 		width: auto;
-		flex: 1;
-		min-width: 0;
+		font-size: 0.85rem;
+		padding: 0.2rem 0.4rem;
+		min-height: 1.9rem;
+	}
+	.segmented {
+		display: inline-flex;
+		align-items: center;
+		background: var(--hairline);
+		border-radius: 8px;
+		padding: 2px;
+		flex: none;
+	}
+	.segmented button {
+		border: none;
+		box-shadow: none;
+		background: transparent;
+		min-height: 1.8rem;
+		padding: 0.1rem 0.7rem;
+		font-size: 0.85rem;
+		border-radius: 6px;
+	}
+	.segmented button.on {
+		background: var(--surface);
+		box-shadow: var(--shadow);
+		font-weight: 600;
+	}
+	.segmented[hidden] {
+		display: none;
+	}
+	.unknown {
+		font-size: 0.85rem;
+		color: var(--muted);
+	}
+	.path {
+		color: var(--muted);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.pairing {
 		display: grid;
-		gap: 0.3rem;
+		gap: 0.4rem;
 		justify-items: start;
+		padding: 0.6rem 1rem 0.9rem;
+	}
+	.pairing .sub {
+		font-size: 0.85rem;
+		color: var(--muted);
 	}
 	.qr {
 		background: #fff;
-		padding: 0.4rem;
-		border-radius: 0.3rem;
+		padding: 0.5rem;
+		border-radius: 8px;
+		border: 1px solid var(--border);
 		line-height: 0;
 	}
 	.qr :global(svg) {
 		width: 12rem;
 		height: auto;
 	}
-	.muted {
-		color: var(--muted);
-	}
-	.small {
-		font-size: 0.85rem;
-	}
 	.error {
 		color: var(--negative);
 	}
 	.note {
 		color: var(--warning);
-	}
-	button.danger {
-		border-color: var(--negative);
-		color: var(--negative);
 	}
 </style>

@@ -1,21 +1,23 @@
 <!--
-	The devices × apps grid: a column per app (scrolls sideways), a row per device (sorted by name)
-	with one shared scroll; opening a device opens its settings in every column, each row as high as
-	its tallest cell. Below: per app, the copies not on a device yet (opened one by one, with
-	"Assign to…").
+	The devices × apps board: a column per app (scrolls sideways), a row per device, each cell a
+	copy's status in a word and one line under it. A cell opens the copy's settings in a side panel,
+	a device its own (name, backup of all apps, removal); an empty cell of a PC Keel can install on
+	offers Install. Below: the copies not on a device yet, each opened the same way (with "Assign to").
 -->
 <script lang="ts">
 	import { errorMessage } from 'keel/ui';
 	import { backUpAllTo, installApp, renameDevice, type Context } from './actions';
 	import { chooseFolder, joinPath } from './dialogs';
 	import CopySettings from './CopySettings.svelte';
-	import { placeText, profileText, type Copy, type Grid, type Row } from './model';
+	import Icon from './Icon.svelte';
+	import { cellStatus, type Copy, type Grid, type Row } from './model';
+	import Panel from './Panel.svelte';
 	import type { PhysicalDevice } from './store.svelte';
 
 	let { grid, ctx, thisPcId }: { grid: Grid; ctx: Context; thisPcId: string | null } = $props();
 
-	/** Opened devices (by id) and unassigned copies (by key) */
-	let open = $state<Record<string, boolean>>({});
+	/** What the side panel shows: a copy (by key) or a device (by id) */
+	let selected = $state<{ kind: 'copy'; key: string } | { kind: 'device'; id: string } | null>(null);
 	let failures = $state<Record<string, string>>({});
 	/** The apps being installed, by `<device>/<identifier>` */
 	let installing = $state<Record<string, boolean>>({});
@@ -41,7 +43,6 @@
 	let assignTo = $state<Record<string, string>>({});
 	let newName = $state<Record<string, string>>({});
 
-	const toggle = (id: string) => (open = { ...open, [id]: !open[id] });
 	const fail = (id: string, e: unknown) => (failures = { ...failures, [id]: errorMessage(e) });
 	const clear = (id: string) => {
 		const { [id]: _, ...rest } = failures;
@@ -100,254 +101,359 @@
 	const pendingFor = (key: string) => ctx.store.pending(key)?.name ?? null;
 	const devicesOf = (kind: Copy['kind']) => grid.rows.map((r) => r.device).filter((d) => d.kind === kind);
 	const anyUnassigned = $derived(Object.values(grid.unassigned).some((l) => l.length > 0));
+	/** The copy or device the panel shows, as the grid has it now (gone: the panel closes) */
+	const shownCopy = $derived.by(() => {
+		const s = selected;
+		if (s?.kind !== 'copy') return null;
+		for (const row of grid.rows) for (const copy of Object.values(row.cells)) if (copy.key === s.key) return { copy, row };
+		for (const list of Object.values(grid.unassigned)) for (const copy of list) if (copy.key === s.key) return { copy, row: null };
+		return null;
+	});
+	const shownRow = $derived.by(() => {
+		const s = selected;
+		return s?.kind === 'device' ? (grid.rows.find((r) => r.device.id === s.id) ?? null) : null;
+	});
+	const close = () => (selected = null);
+	// (what the panel showed left the board: closed, so it doesn't open again by itself when it comes back)
+	$effect(() => {
+		if (selected && !shownCopy && !shownRow) selected = null;
+	});
 </script>
 
-{#snippet summary(copy: Copy, deviceName: string | null)}
-	<span class="place" class:live={copy.locked === ''}>{#if copy.locked === ''}<span class="dot" aria-hidden="true">●</span> {/if}{placeText(copy)}</span>
-	{#if deviceName !== null && copy.name !== deviceName}<span class="alias">“{copy.name}”</span>{/if}
-	<span class="facts"
-		>{profileText(copy)} · {copy.pcs === null ? '?' : copy.pcs.length} PC{copy.pcs?.length === 1 ? '' : 's'}{copy.kind === 'pc'
-			? ` · ${copy.phones.length} phone${copy.phones.length === 1 ? '' : 's'}`
-			: ''}</span
-	>
-	{#if copy.newer}<span class="newer" title={copy.newer.to ? `Version ${copy.newer.to}` : undefined}>Update available</span>{/if}
+{#snippet status(copy: Copy)}
+	{@const st = cellStatus(copy)}
+	<span class="line1 tone-{st.tone}"><span class="dot" aria-hidden="true"></span>{st.text}</span>
+	<span class="line2">{st.detail}</span>
 {/snippet}
 
-<div class="grid" style:--apps={grid.columns.length} role="grid" aria-label="Devices and apps">
-	<div class="corner head" role="columnheader">Device</div>
-	{#each grid.columns as column (column.identifier)}
-		<div class="head" role="columnheader">{column.name}</div>
-	{/each}
+{#snippet deviceBadge(kind: 'pc' | 'phone', here: boolean)}
+	<span class="badge" class:here><Icon name={kind} /></span>
+{/snippet}
 
-	{#each grid.rows as row (row.device.id)}
-		{@const opened = !!open[row.device.id]}
-		{@const copies = Object.values(row.cells)}
-		<div class="device" class:opened role="rowheader">
-			<button type="button" class="toggle" aria-expanded={opened} onclick={() => toggle(row.device.id)}>
-				<span class="chevron" aria-hidden="true">{opened ? '▾' : '▸'}</span>
-				<span class="dname">{row.device.name}</span>
-			</button>
-			<span class="status" class:live={row.live}>{row.device.kind === 'phone' ? 'Phone · ' : ''}{row.status}</span>
-			{#if opened}
+<div class="scroller">
+	<div class="board card" style:--apps={grid.columns.length} role="grid" aria-label="Devices and apps">
+		<div class="head corner" role="columnheader">Device</div>
+		{#each grid.columns as column (column.identifier)}
+			<div class="head" role="columnheader">{column.name}</div>
+		{/each}
+
+		{#each grid.rows as row (row.device.id)}
+			<div class="device" role="rowheader">
+				<button type="button" class="device-button" aria-haspopup="dialog" onclick={() => (selected = { kind: 'device', id: row.device.id })}>
+					{@render deviceBadge(row.device.kind, !!row.here)}
+					<span class="names">
+						<span class="dname">{row.device.name}</span>
+						<span class="status" class:live={row.live}>{row.device.kind === 'phone' && !row.live ? `Phone · ${row.status}` : row.status}</span>
+					</span>
+				</button>
+			</div>
+			{#each grid.columns as column (column.identifier)}
+				{@const copy = row.cells[column.identifier]}
+				<div class="cell" role="gridcell">
+					{#if copy}
+						<button
+							type="button"
+							class="summary"
+							class:selected={selected?.kind === 'copy' && selected.key === copy.key}
+							aria-haspopup="dialog"
+							aria-label="{column.name} on {row.device.name}: {cellStatus(copy).text}, {cellStatus(copy).detail}"
+							onclick={() => (selected = { kind: 'copy', key: copy.key })}>{@render status(copy)}</button
+						>
+					{:else if row.device.kind === 'pc' && row.installs && (row.here || row.live) && !row.present?.includes(column.identifier)}
+						{@const key = `${row.device.id}/${column.identifier}`}
+						<button type="button" class="install" aria-label={installing[key] ? `Installing ${column.name} on ${row.device.name}` : `Install ${column.name} on ${row.device.name}`} disabled={installing[key]} onclick={() => void install(row, column.identifier)}
+							>{#if installing[key]}Installing…{:else}<Icon name="plus" /> Install{/if}</button
+						>
+						{#if failures[key]}<p class="error small" role="alert">{failures[key]}</p>{/if}
+					{:else}
+						<span class="none" aria-hidden="true">—</span>
+					{/if}
+				</div>
+			{/each}
+		{/each}
+	</div>
+
+	{#if anyUnassigned}
+		<section class="loose" aria-labelledby="loose-heading">
+			<h2 id="loose-heading">Not on a device yet</h2>
+			<p class="muted small">An app on a phone doesn’t know which phone it’s on: put each on its device.</p>
+			<div class="chips">
+				{#each grid.columns as column (column.identifier)}
+					{#each grid.unassigned[column.identifier] ?? [] as copy (copy.key)}
+						<button type="button" class="chip card" aria-haspopup="dialog" onclick={() => (selected = { kind: 'copy', key: copy.key })}>
+							{@render deviceBadge(copy.kind, false)}
+							<span class="names">
+								<span class="dname">{column.name} on “{copy.name}”</span>
+								<span class="status">{cellStatus(copy).text} · {cellStatus(copy).detail}</span>
+							</span>
+						</button>
+					{/each}
+				{/each}
+			</div>
+		</section>
+	{/if}
+</div>
+
+{#if shownCopy}
+	{@const { copy, row } = shownCopy}
+	{@const st = cellStatus(copy)}
+	{#key copy.key}
+		<Panel title={columnName(copy.identifier)} subtitle={row ? `${row.device.name}${row.here ? ' · This PC' : ''}` : `“${copy.name}” · not on a device`} onclose={close}>
+			{#snippet badges()}
+				<span class="pill tone-{st.tone}"><span class="dot" aria-hidden="true"></span>{st.text}</span>
+				{#if copy.kind === 'phone'}<span class="pill">Phone</span>{/if}
+			{/snippet}
+			{#if !row}
+				<div class="card">
+					<h3>Device</h3>
+					<div class="card-row">
+						<select class="grow" aria-label="Assign {copy.name} to" value={assignTo[copy.key] ?? ''} onchange={(e) => (assignTo = { ...assignTo, [copy.key]: e.currentTarget.value })}>
+							<option value="">Put on a device…</option>
+							{#each devicesOf(copy.kind) as d (d.id)}<option value={d.id}>{d.name}</option>{/each}
+							<option value="new">New device…</option>
+						</select>
+						<button type="button" class="primary" disabled={!assignTo[copy.key]} onclick={() => assign(copy)}>Assign</button>
+					</div>
+					{#if assignTo[copy.key] === 'new'}
+						<div class="card-row">
+							<input class="grow" aria-label="New device’s name" value={newName[copy.key] ?? copy.name} maxlength="64" oninput={(e) => (newName = { ...newName, [copy.key]: e.currentTarget.value })} />
+						</div>
+					{/if}
+					{#if failures[copy.key]}<p class="card-note error" role="alert">{failures[copy.key]}</p>{/if}
+				</div>
+			{/if}
+			<CopySettings {copy} {grid} {ctx} deviceName={row ? row.device.name : null} pending={pendingFor(copy.key)} appName={columnName(copy.identifier)} />
+		</Panel>
+	{/key}
+{:else if shownRow}
+	{@const row = shownRow}
+	{@const copies = Object.values(row.cells)}
+	{#key row.device.id}
+		<Panel title={row.device.name} subtitle={row.device.kind === 'phone' ? 'Phone' : row.here ? 'This PC' : 'PC'} onclose={close}>
+			{#snippet badges()}
+				{#if !row.here}<span class="pill tone-{row.live ? 'ok' : 'off'}"><span class="dot" aria-hidden="true"></span>{row.status}</span>{/if}
+			{/snippet}
+			<div class="card">
+				<h3>Name</h3>
 				<form
-					class="rename"
+					class="card-row"
 					onsubmit={(e) => {
 						e.preventDefault();
 						void rename(row.device, copies);
 					}}
 				>
-					<input aria-label="Device name" value={names[row.device.id] ?? row.device.name} maxlength="64" oninput={(e) => (names = { ...names, [row.device.id]: e.currentTarget.value })} />
+					<input class="grow" aria-label="Device name" value={names[row.device.id] ?? row.device.name} maxlength="64" oninput={(e) => (names = { ...names, [row.device.id]: e.currentTarget.value })} />
 					<button type="submit">Rename</button>
 				</form>
-				{#if row.device.id === thisPcId}
-					<button type="button" onclick={() => void backUpAll(row.cells)}>Back up all to a folder…</button>
-					{#if failures['backup-all']}<p class="note small" role="status">{failures['backup-all']}</p>{/if}
-				{/if}
-				{#if row.device.kind === 'phone'}
-					<button type="button" class:danger={confirming === row.device.id} onclick={() => removeDevice(row.device)}>{confirming === row.device.id ? 'Remove for good' : 'Remove device'}</button>
-					<p class="muted small">Its apps go back to “Not on a device”.</p>
-				{/if}
-				{#if failures[row.device.id]}<p class="note small" role="status">{failures[row.device.id]}</p>{/if}
-			{/if}
-		</div>
-		{#each grid.columns as column (column.identifier)}
-			{@const copy = row.cells[column.identifier]}
-			<div class="cell" class:empty={!copy} class:opened role="gridcell">
-				{#if copy}
-					<button type="button" class="summary" aria-expanded={opened} onclick={() => toggle(row.device.id)}>{@render summary(copy, row.device.name)}</button>
-					{#if opened}<CopySettings {copy} {grid} {ctx} deviceName={row.device.name} pending={pendingFor(copy.key)} appName={column.name} />{/if}
-				{:else if row.device.kind === 'pc' && row.installs && (row.here || row.live) && !row.present?.includes(column.identifier)}
-					{@const key = `${row.device.id}/${column.identifier}`}
-					<button type="button" class="install" disabled={installing[key]} onclick={() => void install(row, column.identifier)}>{installing[key] ? 'Installing…' : 'Install'}</button>
-					{#if failures[key]}<p class="error small" role="alert">{failures[key]}</p>{/if}
-				{/if}
+				<p class="card-note">Renames it in every app on it (also with the same name: an app called otherwise takes it).</p>
+				{#if failures[row.device.id]}<p class="card-note note" role="status">{failures[row.device.id]}</p>{/if}
 			</div>
-		{/each}
-	{/each}
-
-	{#if anyUnassigned}
-		<div class="section" role="row">
-			<h3>Not on a device</h3>
-			<p class="muted small">Apps on a phone don’t know they’re on the same phone: assign each to its device.</p>
-		</div>
-		<div class="device spacer" role="rowheader"></div>
-		{#each grid.columns as column (column.identifier)}
-			<div class="stack" role="gridcell">
-				{#each grid.unassigned[column.identifier] ?? [] as copy (copy.key)}
-					{@const opened = !!open[copy.key]}
-					<div class="loose" class:opened>
-						<button type="button" class="summary" aria-expanded={opened} onclick={() => toggle(copy.key)}>
-							<span class="dname">{copy.name}</span>
-							<span class="kind">{copy.kind === 'phone' ? 'Phone' : 'PC'}</span>
-							{@render summary(copy, null)}
-						</button>
-						{#if opened}
-							<div class="assign">
-								<select aria-label="Assign {copy.name} to" value={assignTo[copy.key] ?? ''} onchange={(e) => (assignTo = { ...assignTo, [copy.key]: e.currentTarget.value })}>
-									<option value="">Assign to…</option>
-									{#each devicesOf(copy.kind) as d (d.id)}<option value={d.id}>{d.name}</option>{/each}
-									<option value="new">New device…</option>
-								</select>
-								{#if assignTo[copy.key] === 'new'}
-									<input aria-label="New device’s name" value={newName[copy.key] ?? copy.name} maxlength="64" oninput={(e) => (newName = { ...newName, [copy.key]: e.currentTarget.value })} />
-								{/if}
-								<button type="button" disabled={!assignTo[copy.key]} onclick={() => assign(copy)}>Assign</button>
-							</div>
-							{#if failures[copy.key]}<p class="error small" role="alert">{failures[copy.key]}</p>{/if}
-							<CopySettings {copy} {grid} {ctx} deviceName={null} pending={null} appName={column.name} />
-						{/if}
+			{#if row.device.id === thisPcId}
+				<div class="card">
+					<h3>Backup</h3>
+					<div class="card-row">
+						<div class="grow"><div class="label">All apps to one folder</div><div class="sub">Each app gets its own file there.</div></div>
+						<button type="button" onclick={() => void backUpAll(row.cells)}>Choose…</button>
 					</div>
-				{/each}
-			</div>
-		{/each}
-	{/if}
-</div>
+					{#if failures['backup-all']}<p class="card-note note" role="status">{failures['backup-all']}</p>{/if}
+				</div>
+			{/if}
+			{#if row.device.kind === 'phone'}
+				<div class="card">
+					<div class="card-row">
+						<div class="grow"><div class="label">Remove device</div><div class="sub">Its apps go back to “Not on a device yet”.</div></div>
+						<button type="button" class="danger" class:confirm={confirming === row.device.id} onclick={() => removeDevice(row.device)}>{confirming === row.device.id ? 'Remove for good' : 'Remove'}</button>
+					</div>
+				</div>
+			{/if}
+		</Panel>
+	{/key}
+{/if}
 
 <style>
-	.grid {
-		display: grid;
-		grid-template-columns: minmax(12rem, 15rem) repeat(var(--apps), minmax(15rem, 1fr));
-		align-content: start;
-		overflow: auto;
+	.scroller {
 		height: 100%;
-		border-top: 1px solid var(--border);
+		overflow: auto;
+		padding: 1rem 1.5rem 2rem;
+	}
+	.board {
+		display: grid;
+		grid-template-columns: minmax(12rem, 14rem) repeat(var(--apps), minmax(11rem, 1fr));
+		/* (as wide as the window, at least as the columns' smallest widths: then it scrolls sideways) */
+		width: max(100%, calc(14rem + var(--apps) * 11rem));
+		/* (clip, not hidden: the sticky header and device column keep working) */
+		overflow: clip;
 	}
 	.head {
 		position: sticky;
 		top: 0;
 		z-index: 2;
-		background: var(--bg);
-		font-weight: 600;
-		padding: 0.5rem 0.75rem;
+		padding: 0.7rem 0.9rem;
+		background: var(--surface-2);
 		border-bottom: 1px solid var(--border);
+		font-size: 0.75rem;
+		font-weight: 600;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		color: var(--muted);
 	}
 	.corner {
+		position: sticky;
 		left: 0;
 		z-index: 3;
-		color: var(--muted);
-		font-weight: 400;
+	}
+	.device,
+	.cell {
+		min-height: 4.5rem;
+		display: flex;
+		align-items: center;
+		border-bottom: 1px solid var(--hairline);
+		min-width: 0;
 	}
 	.device {
 		position: sticky;
 		left: 0;
 		z-index: 1;
-		background: var(--bg);
-		padding: 0.5rem 0.75rem;
-		border-bottom: 1px solid var(--border);
-		border-right: 1px solid var(--border);
-		display: grid;
-		gap: 0.35rem;
-		align-content: start;
-	}
-	.cell,
-	.stack {
-		padding: 0.5rem 0.75rem;
-		border-bottom: 1px solid var(--border);
-		min-width: 0;
-	}
-	.cell.opened,
-	.device.opened {
 		background: var(--surface);
+		padding: 0.4rem 0.5rem;
 	}
-	.cell.empty {
-		background: repeating-linear-gradient(135deg, transparent 0 8px, color-mix(in srgb, var(--border) 35%, transparent) 8px 9px);
+	.cell {
+		padding: 0.4rem 0.4rem;
+		flex-direction: column;
+		align-items: stretch;
+		justify-content: center;
+		gap: 0.2rem;
 	}
-	.toggle,
-	.summary {
+	.device-button,
+	.summary,
+	.chip {
 		all: unset;
-		cursor: pointer;
-		display: grid;
-		gap: 0.15rem;
-		width: 100%;
 		box-sizing: border-box;
+		cursor: pointer;
+		border: 1px solid transparent;
+		border-radius: 10px;
 	}
-	.toggle {
-		grid-template-columns: auto 1fr;
-		align-items: baseline;
-		gap: 0.4rem;
+	.device-button,
+	.chip {
+		display: flex;
+		align-items: center;
+		gap: 0.7rem;
+		width: 100%;
+		padding: 0.4rem 0.5rem;
 	}
-	.toggle:focus-visible,
-	.summary:focus-visible {
-		outline: 2px solid var(--accent);
-		outline-offset: 2px;
+	.summary {
+		display: grid;
+		gap: 0.1rem;
+		padding: 0.45rem 0.6rem;
 	}
-	.chevron {
+	.device-button:hover,
+	.summary:hover,
+	.chip:hover {
+		background: var(--surface-2);
+		border-color: var(--border);
+	}
+	.summary.selected {
+		border-color: var(--accent);
+		box-shadow: 0 0 0 3px var(--accent-soft);
+	}
+	.device-button:focus-visible,
+	.summary:focus-visible,
+	.chip:focus-visible {
+		outline: 2px solid var(--focus);
+		outline-offset: 1px;
+	}
+	.badge {
+		width: 2.1rem;
+		height: 2.1rem;
+		border-radius: 9px;
+		display: grid;
+		place-items: center;
+		flex: none;
+		background: var(--hairline);
 		color: var(--muted);
-		width: 0.8rem;
+	}
+	.badge.here {
+		background: var(--accent-soft);
+		color: var(--accent);
+	}
+	.names {
+		display: grid;
+		min-width: 0;
 	}
 	.dname {
 		font-weight: 600;
 		overflow-wrap: anywhere;
 	}
-	.status,
-	.place,
-	.facts,
-	.kind,
-	.alias {
-		font-size: 0.85rem;
+	.status {
+		font-size: 0.8rem;
 		color: var(--muted);
 	}
-	.status.live,
-	.place.live {
+	.status.live {
 		color: var(--positive);
 	}
-	.alias {
-		font-style: italic;
-	}
-	.newer {
-		font-size: 0.85rem;
-		color: var(--accent);
-	}
-	.dot {
-		font-size: 0.7em;
-		vertical-align: 0.1em;
-		margin-right: 0.3em;
-	}
-	.rename,
-	.assign {
-		display: grid;
+	.line1 {
+		display: flex;
+		align-items: center;
 		gap: 0.4rem;
-		justify-items: start;
+		font-weight: 600;
+		font-size: 0.9rem;
+		color: var(--tone);
 	}
-	.rename input,
-	.assign input,
-	.assign select {
-		min-width: 0;
-		width: 100%;
-		box-sizing: border-box;
+	.line1.tone-off {
+		color: var(--muted);
 	}
-	.device > button:not(.toggle) {
-		justify-self: start;
+	.line2 {
+		font-size: 0.8rem;
+		color: var(--muted);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
-	.section {
-		grid-column: 1 / -1;
-		position: sticky;
-		left: 0;
-		padding: 1.25rem 0.75rem 0.25rem;
-		max-width: 40rem;
+	.none {
+		color: var(--faint);
+		padding-left: 0.6rem;
 	}
-	.section h3 {
-		margin: 0;
-		font-size: 1rem;
-	}
-	.spacer {
-		border-bottom: none;
-	}
-	.stack {
-		display: grid;
-		gap: 0.5rem;
-		align-content: start;
-		border-bottom: none;
+	.install {
+		align-self: flex-start;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+		border: 1px dashed var(--border);
+		box-shadow: none;
+		background: transparent;
+		color: var(--accent);
+		font-size: 0.85rem;
+		font-weight: 600;
+		margin-left: 0.2rem;
 	}
 	.loose {
-		border: 1px solid var(--border);
-		border-radius: 0.4rem;
-		padding: 0.45rem 0.6rem;
-		display: grid;
-		gap: 0.4rem;
+		margin-top: 1.5rem;
 	}
-	.loose.opened {
+	.loose h2 {
+		margin: 0;
+		font-size: 0.75rem;
+		font-weight: 600;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		color: var(--muted);
+	}
+	.loose > p {
+		margin: 0.2rem 0 0.6rem;
+	}
+	.chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.75rem;
+	}
+	.chip {
+		width: auto;
 		background: var(--surface);
+		border-color: var(--border);
+		padding: 0.55rem 0.9rem 0.55rem 0.6rem;
+	}
+	.card-row select,
+	.card-row input {
+		min-width: 0;
 	}
 	p {
 		margin: 0;
@@ -363,9 +469,5 @@
 	}
 	.note {
 		color: var(--warning);
-	}
-	button.danger {
-		border-color: var(--negative);
-		color: var(--negative);
 	}
 </style>

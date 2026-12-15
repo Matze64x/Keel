@@ -37,9 +37,9 @@
 	<h3 id="background-heading">In the background</h3>
 	{#if view}
 		{#key view}
-			<label><input type="checkbox" checked={view.background} onchange={(e) => void set('keel_set_background', e.currentTarget.checked)} /> Keep running when the window is closed (in the tray)</label>
-			<label><input type="checkbox" checked={view.connect} onchange={(e) => void set('keel_set_connect_at_start', e.currentTarget.checked)} /> Connect when Keel starts</label>
-			<label><input type="checkbox" checked={view.autostart} onchange={(e) => void set('keel_set_autostart', e.currentTarget.checked)} /> Start with the PC (in the background, connected)</label>
+			<label class="toggle"><span>Keep running when the window is closed (in the tray)</span><input type="checkbox" role="switch" checked={view.background} onchange={(e) => void set('keel_set_background', e.currentTarget.checked)} /></label>
+			<label class="toggle"><span>Connect when Keel starts</span><input type="checkbox" role="switch" checked={view.connect} onchange={(e) => void set('keel_set_connect_at_start', e.currentTarget.checked)} /></label>
+			<label class="toggle"><span>Start with the PC (in the background, connected)</span><input type="checkbox" role="switch" checked={view.autostart} onchange={(e) => void set('keel_set_autostart', e.currentTarget.checked)} /></label>
 		{/key}
 		<p class="muted small">Keel syncs for the apps that let it only while it runs and Connect is on. Where no tray icon shows (e.g. GNOME without an AppIndicator extension), starting Keel again shows its window.</p>
 	{/if}
@@ -53,12 +53,17 @@
 	}
 	h3 {
 		margin: 0;
-		font-size: 1.1rem;
+		font-size: 1rem;
 	}
-	label {
+	.toggle {
 		display: flex;
-		gap: 0.5rem;
+		gap: 1rem;
 		align-items: center;
+		justify-content: space-between;
+		padding: 0.35rem 0;
+	}
+	.toggle + .toggle {
+		border-top: 1px solid var(--hairline, var(--border));
 	}
 	p {
 		margin: 0;

@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { addPcPairing, backUpAllTo, cantSet, removePairing, renameDataset, renameOne, setBackup, setUpdates, type Context } from '../src/actions';
-import { buildGrid, changeableNow, pairingCandidates, type Copy } from '../src/model';
+import { buildGrid, cellStatus, changeableNow, pairingCandidates, type Copy } from '../src/model';
 import { pairApp } from '../src/net.svelte';
 import { PhoneHub } from '../src/phones.svelte';
 import { DeviceStore } from '../src/store.svelte';
@@ -193,6 +193,10 @@ describe('phones connected to Keel', () => {
 		const away = copyOf(desk, hub, ctx, PHONE.id, '2026-12-15 bbbbbbb');
 		expect(away.place.at).toBe('away');
 		expect(away.newer).toEqual({ to: '2026-12-15 bbbbbbb' });
+		// (the grid's cell: the update first, then when it was seen)
+		expect(cellStatus(away)).toEqual({ text: 'Update available', tone: 'warn', detail: 'Seen today' });
+		expect(cellStatus(copyOf(desk, hub, ctx, PHONE.id))).toEqual({ text: 'Away', tone: 'off', detail: 'Seen today' });
+		expect(cellStatus(copyOf(desk, hub, ctx, desk.discipline.deviceId!))).toMatchObject({ text: 'Closed', tone: 'ok' });
 		expect(copyOf(desk, hub, ctx, PHONE.id, '2026-12-13 aaaaaaa').newer).toBeNull();
 		expect(copyOf(desk, hub, ctx, PHONE.id).newer).toBeNull();
 	});

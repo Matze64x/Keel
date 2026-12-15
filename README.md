@@ -789,15 +789,17 @@ wouldn't ask for its port back). `sync.json` keeps fields a version doesn't know
 ### Keel's desktop app (`app/`)
 
 Keel's own desktop app (Tauri, identifier `matze64x.keel`, program `keel`): every device with the
-user's apps and every app copy's settings in one grid (app/src/Grid.svelte). A column per app, a row
-per physical device (sorted by name; opening one opens its settings in every column), a cell per app
-copy (an app's identity on a device); below each column, the copies not on a device yet. The apps
+user's apps on one board (app/src/Grid.svelte). A column per app, a row per physical device (this
+PC first), a cell per app copy (an app's identity on a device: its status in a word and one line,
+model.ts `cellStatus`); a cell opens the copy's settings in a side panel (app/src/Panel.svelte,
+CopySettings.svelte), a device its own (name, backup of all apps, removal); below, the copies not on
+a device yet. The apps
 installed on this PC are found by their data folder (`<system data folder>/<identifier>`; portable
 copies aren't found); the apps' identifiers are in `keel::known::APPS`, Keel's own names in
 `keel::known::KEEL`.
 
 - **Devices** (app/src/store.svelte.ts, `devices.json` in Keel's data folder): a PC is its Keel
-  (its apps are put on it automatically); a phone is made by the user ("Assign to…" → "New
+  (its apps are put on it automatically); a phone is made by the user (an unassigned copy's panel: "Put on a device…" → "New
   device…"), since each app on a phone has its own id. The list, which copy is on which device and
   what Keel last saw of each copy are shared with the connected Keels and merged entry by entry
   (the newer wins; removals are marks, never deletions).
@@ -846,11 +848,11 @@ copies aren't found); the apps' identifiers are in `keel::known::APPS`, Keel's o
   it's connected to this Keel (keel/sync's `keel` message). Everything else is shown as Keel saw it
   last, read-only. The settings: the device's name (one per device: copies that can't be changed
   then get it the next time they can), the data set's name, the PCs and phones it's paired with
-  (Remove takes the pairing from both sides when both can be changed), "Add a PC pairing" (the
+  (Remove takes the pairing from both sides when both can be changed), "Pair with a PC…" (the
   side that's dialed accepts first; a phone gets the PC with a new token that PC accepts; a PC that
   can't be changed now is only handed over, as Keel last saw it, and asks with a code the first time), the
   Updates choice and a PC copy's backup file (its keel-settings.json, `KeelSettings`: the app takes
-  it at its next start; "Back up all to a folder…" on this PC's row gives each app
+  it at its next start; "All apps to one folder" in this PC's panel gives each app
   `<folder>/<app>-backup.json`).
   app/src/actions.ts.
 - Keel ↔ Keel messages: app/src/net.svelte.ts.
