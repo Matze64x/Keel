@@ -100,17 +100,43 @@ pub struct KeelSettingsView {
     keel_syncs: bool,
 }
 
+/// When the app's newest backup file was written (ms since 1970): the one at its backup path (its
+/// first profile's) or another profile's next to it, which carries that profile's name
+/// (`<name> (<profile>).<ext>`, keel/workspace `profileBackupPath`)
+fn backup_written(path: &std::path::Path) -> Option<u64> {
+    let modified = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let file = path.file_name()?.to_string_lossy().into_owned();
+    let (stem, ext) = match file.rfind('.') {
+        Some(dot) => (file[..dot].to_string(), file[dot..].to_string()),
+        None => (file.clone(), String::new()),
+    };
+    let prefix = format!("{stem} (");
+    let suffix = format!("){ext}");
+    let profiles = path
+        .parent()
+        .and_then(|dir| std::fs::read_dir(dir).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.len() > prefix.len() + suffix.len() && name.starts_with(&prefix) && name.ends_with(&suffix)
+        })
+        .filter_map(|e| modified(&e.path()));
+    modified(path)
+        .into_iter()
+        .chain(profiles)
+        .max()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+}
+
 fn settings_view(dir: &std::path::Path) -> Option<KeelSettingsView> {
     let map = keel::desktop::settings::read(dir).ok()??;
     let backup_path = map.get("backupPath").and_then(|v| v.as_str()).filter(|p| !p.is_empty()).map(str::to_string);
     // (a file that was there before it was chosen, e.g. an old export, isn't the app's backup yet)
     let set_at = map.get("backupSetAt").and_then(|v| v.as_u64()).unwrap_or(0);
-    let backup_written_at = backup_path
-        .as_ref()
-        .and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_millis() as u64)
-        .filter(|at| *at >= set_at);
+    let backup_written_at = backup_path.as_deref().and_then(|p| backup_written(std::path::Path::new(p))).filter(|at| *at >= set_at);
     let keel_syncs = map.get("keelSyncs").and_then(serde_json::Value::as_bool).unwrap_or(false);
     Some(KeelSettingsView { updates: map.get("updates").and_then(|v| v.as_str()).map(str::to_string), backup_path, backup_written_at, keel_syncs })
 }
@@ -1453,6 +1479,27 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backup_written_takes_the_newest_profile_file() {
+        let dir = std::env::temp_dir().join(format!("keel-backup-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let base = dir.join("Discipline.json");
+        let at = |p: &std::path::Path, secs: u64| {
+            std::fs::write(p, "{}").unwrap();
+            std::fs::File::options().write(true).open(p).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs)).unwrap();
+        };
+        assert_eq!(backup_written(&base), None);
+        at(&base, 1_000);
+        at(&dir.join("Discipline (Work).json"), 3_000);
+        at(&dir.join("Discipline (x).txt"), 9_000);
+        at(&dir.join("Other (Work).json"), 9_000);
+        assert_eq!(backup_written(&base), Some(3_000_000));
+        // (only a profile's file there: the first profile's was never written)
+        std::fs::remove_file(&base).unwrap();
+        assert_eq!(backup_written(&base), Some(3_000_000));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn keel_config_is_unchanged() {

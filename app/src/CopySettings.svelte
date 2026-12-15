@@ -296,7 +296,7 @@
 				<p class="muted small">Off.</p>
 			{:else}
 				<p class="path small">{copy.backup.path}</p>
-				<p class="muted small">{copy.backup.writtenAt ? `Last written ${seenText(copy.backup.writtenAt).replace(/^Seen /, '').toLowerCase()}` : 'Written at the app’s next start.'}</p>
+				<p class="muted small">{copy.backup.writtenAt ? `Last written ${seenText(copy.backup.writtenAt).replace(/^Seen /, '').toLowerCase()}` : 'Not written yet.'}</p>
 			{/if}
 			{#if copy.place.at === 'peer' && copy.backup !== null}
 				<input aria-label="Backup file on {copy.place.peer.name}" bind:value={typedPath} placeholder="Path on {copy.place.peer.name}" disabled={setLocked} />
