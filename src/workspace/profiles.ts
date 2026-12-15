@@ -110,11 +110,25 @@ export function indexKey<D>(storage: WorkspaceStorage<D>): string {
 	return `${storage.layout === 'single' ? storage.key : storage.headKey}@profiles`;
 }
 
-/** A profile's backup file: the first profile's is the user's; another's has its name added */
-export function profileBackupPath(path: string, pid: ProfileId, name: string): string {
-	if (pid === '') return path;
-	const safe = name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || pid;
+/** How many characters of a profile's data set id its backup file's name carries */
+const BACKUP_ID_LENGTH = 12;
+
+/**
+ * A profile's backup file: next to the backup path, with the start of its data set id (the same on
+ * every device; e.g. `notes-backup (3f2a9c1b5e07).json`), so renaming the profile keeps its file and
+ * two profiles of one name never share one. A profile without a data set (never synced or named): the
+ * backup path itself. (Until 2026-12-15 the first profile wrote the backup path and another one a
+ * file with its name; those files stay as they are.)
+ */
+export function profileBackupPath(path: string, datasetId: string | null): string {
+	if (!datasetId) return path;
+	const id = datasetId.slice(0, BACKUP_ID_LENGTH);
 	const dot = path.lastIndexOf('.');
 	const slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
-	return dot > slash ? `${path.slice(0, dot)} (${safe})${path.slice(dot)}` : `${path} (${safe})`;
+	return dot > slash ? `${path.slice(0, dot)} (${id})${path.slice(dot)}` : `${path} (${id})`;
+}
+
+/** The start of the data set id a profile's backup file's name carries (null: none, another file) */
+export function backupFileProfile(fileName: string): string | null {
+	return new RegExp(`\\(([0-9a-f]{${BACKUP_ID_LENGTH}})\\)(\\.[^.]*)?$`).exec(fileName)?.[1] ?? null;
 }

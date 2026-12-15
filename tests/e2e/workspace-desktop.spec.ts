@@ -21,6 +21,8 @@ const CONTENT = `{
 }
 `;
 const BACKUP = '/home/user/Backups/notes-backup.json';
+/** The profile's backup file the app writes for BACKUP: its data set id's start added (keel/workspace `profileBackupPath`) */
+const PROFILE_BACKUP = /^\/home\/user\/Backups\/notes-backup \([0-9a-f]{12}\)\.json$/;
 
 interface Fake {
 	disk: Record<string, string>;
@@ -172,7 +174,11 @@ async function onFake(page: Page, change: string, arg: unknown = null) {
 const fakeState = (page: Page) => page.evaluate(() => JSON.parse(JSON.stringify((window as unknown as { fake: Fake }).fake)) as Fake);
 /** How many notes a file on the fake disk has (null: no such file) */
 const notesIn = async (page: Page, path: string) => {
-	const text = (await fakeState(page)).disk[path];
+	const { disk, writes } = await fakeState(page);
+	// (BACKUP: the profile's own file next to it, the one written last: cleared data has no data set
+	// until it syncs or is named, and is backed up to BACKUP itself)
+	const file = path === BACKUP ? writes.findLast((p) => p === BACKUP || PROFILE_BACKUP.test(p)) : path;
+	const text = file === undefined ? undefined : disk[file];
 	return text === undefined ? null : (JSON.parse(text) as { notes: unknown[] }).notes.length;
 };
 
@@ -189,7 +195,7 @@ async function importFile(page: Page) {
 async function chooseBackup(page: Page) {
 	await onFake(page, 'fake.dialogPath = arg', BACKUP);
 	await page.getByRole('button', { name: 'Choose backup…' }).click();
-	await expect(page.getByText(`Backup: ${BACKUP}`)).toBeVisible();
+	await expect(page.getByText(new RegExp(`^Backup: ${PROFILE_BACKUP.source.slice(1)}`))).toBeVisible();
 }
 
 /** A change: adds a note */
@@ -301,6 +307,7 @@ for (const layout of ['single', 'records'] as const) {
 			await expect.poll(() => notesIn(page, BACKUP)).toBe(3);
 			await page.getByRole('button', { name: 'Clear data' }).click();
 			await expect(notes(page)).toHaveCount(0);
+			const before = (await fakeState(page)).writes.filter((p) => PROFILE_BACKUP.test(p));
 			// not even after a while, or after a restart
 			await page.waitForTimeout(1500);
 			await page.reload();
@@ -310,6 +317,9 @@ for (const layout of ['single', 'records'] as const) {
 			// the next change is backed up as usual
 			await add(page, 'Starting over');
 			await expect.poll(() => notesIn(page, BACKUP), { timeout: 5000 }).toBe(1);
+			// (no data set now: the old data's file stays, as a way back)
+			expect((await fakeState(page)).writes.at(-1)).toBe(BACKUP);
+			for (const p of before) expect(await notesIn(page, p)).toBe(3);
 
 			await page.getByRole('button', { name: 'Turn off backup' }).click();
 			await expect(page.getByText('Backup: off')).toBeVisible();
@@ -365,7 +375,7 @@ test('Settings → Data: the backup file is chosen, changed and turned off there
 
 	await onFake(page, 'fake.dialogPath = arg', BACKUP);
 	await data.getByRole('button', { name: 'Choose…' }).click();
-	await expect(data.locator('code.path')).toHaveText(BACKUP);
+	await expect(data.locator('code.path')).toHaveText(PROFILE_BACKUP);
 	await expect.poll(() => notesIn(page, BACKUP)).toBe(3);
 	// changing it suggests the current one
 	await onFake(page, 'fake.dialogPath = null');

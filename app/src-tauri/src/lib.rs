@@ -100,9 +100,9 @@ pub struct KeelSettingsView {
     keel_syncs: bool,
 }
 
-/// When the app's newest backup file was written (ms since 1970): the one at its backup path (its
-/// first profile's) or another profile's next to it, which carries that profile's name
-/// (`<name> (<profile>).<ext>`, keel/workspace `profileBackupPath`)
+/// When the app's newest backup file was written (ms since 1970): the one at its backup path (a
+/// profile without a data set) or a profile's next to it, which carries the start of its data set id
+/// (`<name> (<id>).<ext>`, keel/workspace `profileBackupPath`; until 2026-12-15 the profile's name)
 fn backup_written(path: &std::path::Path) -> Option<u64> {
     let modified = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     let file = path.file_name()?.to_string_lossy().into_owned();

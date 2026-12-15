@@ -5,8 +5,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import { addNote } from '../../demo/src/notes';
-import { profileBackupPath, profileKey, profilePrefix, readIndex } from '../../src/workspace/profiles';
-import { dump, seed, started, until, workspace, type App } from './helpers';
+import { backupFileProfile, profileBackupPath, profileKey, profilePrefix, readIndex } from '../../src/workspace/profiles';
+import type { NotesData } from '../../demo/src/notes';
+import { dump, seed, started, text, until, workspace, type App } from './helpers';
 
 const texts = (w: { data: { notes: readonly { text: string }[] } }) => w.data.notes.map((n) => n.text);
 
@@ -17,9 +18,16 @@ describe('profile keys', () => {
 		expect(profilePrefix('cogito-game-v2:', 'ab12cd34')).toBe('cogito-game-v2@ab12cd34:');
 		expect(profilePrefix('cogito-game-v2:', 'ab12cd34').startsWith('cogito-game-v2:')).toBe(false);
 		expect(() => profilePrefix('no-colon', 'ab12cd34')).toThrow(/ending in ':'/);
-		expect(profileBackupPath('/b/notes-backup.json', '', 'Mine')).toBe('/b/notes-backup.json');
-		expect(profileBackupPath('/b/notes-backup.json', 'ab12cd34', 'Ours')).toBe('/b/notes-backup (Ours).json');
-		expect(profileBackupPath('C:\\b.c\\backup', 'ab12cd34', 'A/B')).toBe('C:\\b.c\\backup (A B)');
+		const id = '3f2a9c1b5e07d4e8a9b0c1d2e3f40516';
+		expect(profileBackupPath('/b/notes-backup.json', null)).toBe('/b/notes-backup.json');
+		expect(profileBackupPath('/b/notes-backup.json', id)).toBe('/b/notes-backup (3f2a9c1b5e07).json');
+		expect(profileBackupPath('C:\\b.c\\backup', id)).toBe('C:\\b.c\\backup (3f2a9c1b5e07)');
+		expect(backupFileProfile('notes-backup (3f2a9c1b5e07).json')).toBe('3f2a9c1b5e07');
+		expect(backupFileProfile('backup (3f2a9c1b5e07)')).toBe('3f2a9c1b5e07');
+		// (an export, a date, an older profile file with a name)
+		expect(backupFileProfile('notes.json')).toBeNull();
+		expect(backupFileProfile('notes (20261215).json')).toBeNull();
+		expect(backupFileProfile('notes-backup (Ours).json')).toBeNull();
 		expect(readIndex({ v: 2 })).toBeNull();
 		expect(readIndex({ v: 1, current: 'zz', profiles: [{ pid: '' }, { pid: 'ab12cd34' }, { pid: 'bad' }], deleted: [{ id: 'x', at: 1 }, { id: 3 }] })).toEqual({
 			v: 1,
@@ -27,6 +35,56 @@ describe('profile keys', () => {
 			profiles: [{ pid: '' }, { pid: 'ab12cd34' }],
 			deleted: [{ id: 'x', at: 1 }],
 		});
+	});
+});
+
+describe('importing a profile’s backup file', () => {
+	const file = (w: { data: NotesData }) => text(w.data);
+	it('goes into the profile its name points to, shown then; one not here goes into a new profile; any other file into the one shown', async () => {
+		const w = workspace('Discipline');
+		await w.load();
+		await w.edit('Add', (d, now) => addNote(d, 'mine', now));
+		const mine = await w.ensureDataset('Mine');
+		const ours = await w.createProfile('Ours');
+		await w.switchProfile(ours);
+		await w.edit('Add', (d, now) => addNote(d, 'ours', now));
+		const oursId = w.dataset!.id;
+		const backup = file(w);
+		await w.switchProfile('');
+
+		// (Ours's backup, while Mine is shown)
+		const into = await w.planImportFile(`notes-backup (${oursId.slice(0, 12)}).json`, backup);
+		expect(into.profile).toEqual({ pid: ours, name: 'Ours' });
+		if (!into.ok) throw new Error('not planned');
+		await w.applyImport(into);
+		expect(w.profiles.find((p) => p.current)?.pid).toBe(ours);
+		expect(texts(w)).toEqual(['ours']);
+
+		// (Mine's own, while Mine is shown: as planImport)
+		await w.switchProfile('');
+		const own = await w.planImportFile(`notes-backup (${mine.id.slice(0, 12)}).json`, backup);
+		expect(own.profile).toBeUndefined();
+
+		// (a profile that isn't here: a new one, which shows the file's data)
+		const gone = await w.planImportFile('notes-backup (aaaaaaaaaaaa).json', backup);
+		expect(gone.profile).toEqual({ pid: null, name: 'Imported' });
+		if (!gone.ok) throw new Error('not planned');
+		await w.applyImport(gone);
+		expect(w.profiles).toHaveLength(3);
+		expect(w.dataset?.name).toBe('Imported');
+		expect(texts(w)).toEqual(['ours']);
+		await w.undoImport();
+		expect(texts(w)).toEqual([]);
+
+		// (an export: the one shown)
+		expect((await w.planImportFile('notes.json', backup)).profile).toBeUndefined();
+
+		// (a profile's own file chosen as the backup file: its id isn't kept in the setting)
+		const own12 = w.dataset!.id.slice(0, 12);
+		await w.setBackupPath(`/b/notes-backup (${own12}).json`);
+		expect(w.backupPath).toBe(`/b/notes-backup (${own12}).json`);
+		await w.setBackupPath('/b/notes-backup (Ours).json');
+		expect(w.backupPath).toBe(`/b/notes-backup (Ours) (${own12}).json`);
 	});
 });
 

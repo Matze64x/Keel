@@ -121,6 +121,14 @@ export interface ImportSource<D> {
 	readonly fileName: string;
 	/** The data the plan was made from; applying is refused if the data changed since */
 	readonly from: D;
+	/** Another profile it goes into than the one shown (a profile's backup file; missing: the one shown) */
+	readonly profile?: ImportProfile;
+}
+
+/** The profile an import goes into (`pid` null: a new one, named `name`; else the profile `name` names now) */
+export interface ImportProfile {
+	readonly pid: string | null;
+	readonly name: string;
 }
 
 export type ImportCandidate<D, Plan> =

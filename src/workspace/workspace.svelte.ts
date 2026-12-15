@@ -19,9 +19,9 @@ import { requestPersistentStorage, saveFile } from '../desktop/files';
 import { fileNameOf, isDesktop, onWindowClose, readFile, writeFile } from '../desktop/tauri';
 import { errorMessage } from '../ui/errors';
 import { desktopBackend, IndexedDbBackend, UnreadableDataError, type StorageBackend, type StoreKeys } from './backend';
-import { indexKey, MAX_DELETED, newProfileId, profileBackupPath, profileKey, profilePrefix, profileStorage, readIndex, type DeletedProfile, type Profile, type ProfileId, type ProfileIndex } from './profiles';
+import { backupFileProfile, indexKey, MAX_DELETED, newProfileId, profileBackupPath, profileKey, profilePrefix, profileStorage, readIndex, type DeletedProfile, type Profile, type ProfileId, type ProfileIndex } from './profiles';
 import { readDataset, RecordsStorage, SingleStorage, StaleWorkspaceError, type RecordChanges, type StoredBaseText, type StoredSnapshot } from './storage';
-import type { ChangeListener, DataFormat, Dataset, ImportCandidate, RecordsLayout, StoredBase, SyncStore, WorkspaceOptions, WorkspaceStorage } from './types';
+import type { ChangeListener, DataFormat, Dataset, ImportCandidate, ImportProfile, RecordsLayout, StoredBase, SyncStore, WorkspaceOptions, WorkspaceStorage } from './types';
 
 /** A new data set's id: 128 random bits, hex */
 function newDatasetId(): string {
@@ -104,7 +104,7 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	/** Desktop app: the backup file (null: none), read from the app's setting (reactive if that is, as the apps' are) */
 	get backupPath(): string | null {
 		const path = this.#options.backupPath.get();
-		return path && profileBackupPath(path, this.#pid, this.#dataset?.name ?? '');
+		return path && profileBackupPath(path, this.#dataset?.id ?? null);
 	}
 
 	readonly data = $derived(this.#current.working);
@@ -127,6 +127,8 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	#pending = new Set<() => Promise<void> | void>();
 	/** The working copy last written to the backup file (in memory: each start writes it once) */
 	#backedUp: D | null = null;
+	/** Where `#backedUp` was written (a profile's file follows its data set id: written anew when that changes) */
+	#backedUpPath: string | null = null;
 	/** The bases loaded so far, by peer; null: none stored */
 	#bases = new Map<string, StoredBase<D> | null>();
 	#listeners = new Set<ChangeListener>();
@@ -364,13 +366,49 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	/** Desktop app: lets the user pick a file and plans importing it. Null if canceled. */
 	async chooseImport(): Promise<ImportCandidate<D, Plan> | null> {
 		const path = await this.#options.files.chooseExistingFile(`Import a ${this.#options.files.fileTypeName}`);
-		return path ? this.planImport(fileNameOf(path), await readFile(path)) : null;
+		return path ? this.planImportFile(fileNameOf(path), await readFile(path)) : null;
 	}
 
-	/** Applies a planned import; it can be undone until the next change. */
+	/**
+	 * Plans importing a file as `planImport` does, into the profile its name points to (a profile's
+	 * backup file carries the start of its data set id, `profileBackupPath`): another profile's is
+	 * planned against that profile's data and shows it when applied (`profile`); one that isn't here
+	 * (any more) goes into a new profile named `newName`. Any other file: the profile shown.
+	 */
+	async planImportFile(fileName: string, text: string, newName = 'Imported'): Promise<ImportCandidate<D, Plan>> {
+		const id = backupFileProfile(fileName);
+		if (id === null || this.#inner || this.#none) return this.planImport(fileName, text);
+		const datasetOf = (p: Profile) => this.#datasetNow(p.pid) ?? p.dataset;
+		const match = this.profiles.find((p) => datasetOf(p)?.id.startsWith(id));
+		if (match?.current) return this.planImport(fileName, text);
+		const from = match ? (await this.profileStore(match.pid)).data : this.#format.empty;
+		const profile: ImportProfile = match ? { pid: match.pid, name: datasetOf(match)?.name ?? '' } : { pid: null, name: newName.trim().slice(0, 64) || 'Imported' };
+		const result = this.#format.parse(text);
+		if (!result.ok) return { fileName, from, profile, ok: false, errors: result.errors };
+		return { fileName, from, profile, ok: true, plan: this.#format.planImport(from, result.data), warnings: result.warnings };
+	}
+
+	/**
+	 * Applies a planned import; it can be undone until the next change. One for another profile
+	 * (`profile`) shows that profile first, or makes it.
+	 */
 	applyImport(candidate: ImportCandidate<D, Plan> & { ok: true }): Promise<void> {
+		const target = candidate.profile;
+		if (target && !this.#inner) return this.#oneAtATime(() => this.#importInto(target, candidate));
 		return this.#serial(async () => {
 			if (this.#current.working !== candidate.from) throw new Error('Your data changed in the meantime. Please try again.');
+			await this.#commit({ working: candidate.plan.next, fileName: candidate.fileName }, this.#current);
+		});
+	}
+
+	async #importInto(target: ImportProfile, candidate: ImportCandidate<D, Plan> & { ok: true }): Promise<void> {
+		let pid = target.pid;
+		if (pid === null) pid = await this.#addProfile({ id: newDatasetId(), name: target.name, renamedAt: Date.now() });
+		else if (!this.profiles.some((p) => p.pid === pid)) throw new Error('That profile doesn’t exist any more.');
+		await this.#switch(pid);
+		await this.#serial(async () => {
+			// (shown now: its data as loaded, the same as planned from unless it changed meanwhile)
+			if (this.#serialize(this.#current.working) !== this.#serialize(candidate.from)) throw new Error('Your data changed in the meantime. Please try again.');
 			await this.#commit({ working: candidate.plan.next, fileName: candidate.fileName }, this.#current);
 		});
 	}
@@ -420,6 +458,8 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 
 	/** Sets (or, with null, turns off) the backup file; a new one is written right away. */
 	async setBackupPath(path: string | null): Promise<void> {
+		// (the suggestion is this profile's own file: its id isn't part of the setting, else it doubles)
+		path = path && path.replace(/ \([0-9a-f]{12}\)(\.[^./\\]*)?$/, '$1');
 		this.#options.backupPath.set(path);
 		this.#backedUp = null;
 		this.backupError = null;
@@ -433,7 +473,7 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 	 */
 	async chooseBackupFile(): Promise<void> {
 		const files = this.#options.files;
-		const path = await files.chooseFileToSave('Back up to', this.backupPath ?? (await files.suggestedBackupPath()));
+		const path = await files.chooseFileToSave('Back up to', this.#options.backupPath.get() || (await files.suggestedBackupPath()));
 		if (path) await this.setBackupPath(path);
 	}
 
@@ -446,10 +486,11 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 			if (!this.isDesktop || !path) return;
 			const data = this.#current.working;
 			// (no data, e.g. just cleared: the backup keeps the last data instead, as a way back)
-			if (data === this.#backedUp || this.#format.isEmpty(data)) return;
+			if ((data === this.#backedUp && path === this.#backedUpPath) || this.#format.isEmpty(data)) return;
 			try {
 				await writeFile(path, this.#fileText(data));
 				this.#backedUp = data;
+				this.#backedUpPath = path;
 				this.backupError = null;
 			} catch (e) {
 				this.backupError = errorMessage(e);
@@ -654,8 +695,6 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 			this.#checkLoaded();
 			const dataset: Dataset = { id: this.#dataset?.id ?? newDatasetId(), name: trimmed, renamedAt: Date.now() };
 			await this.#commit(this.#current, this.#beforeImport, undefined, null, dataset);
-			// (a profile's backup file carries its name: written anew under the new one)
-			this.#backedUp = null;
 			// (sync passes it on: a round carries the new name)
 			this.#emitDataset(null);
 		});
@@ -1322,6 +1361,7 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 		if (this.#none) throw new Error('Make a profile first.');
 		this.#savedRevision = await this.#save(next, beforeImport, base, dataset);
 		const datasetChanged = dataset !== this.#dataset;
+		const idChanged = dataset?.id !== this.#dataset?.id;
 		this.#dataset = dataset;
 		// (the index lists each profile's data set: kept up to date)
 		if (datasetChanged) this.#datasetSaved();
@@ -1333,7 +1373,7 @@ export class Workspace<D extends object, Plan extends { readonly next: D }, N = 
 		if (changed) {
 			this.#scheduleBackup();
 			this.#emit(cause);
-		}
+		} else if (idChanged) this.#scheduleBackup();
 	}
 
 	/** Saves a state in the app's layout (with the data set, which every save writes); returns the new revision. */

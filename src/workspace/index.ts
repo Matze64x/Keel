@@ -12,6 +12,7 @@ export type {
 	DataFormat,
 	Dataset,
 	ImportCandidate,
+	ImportProfile,
 	ImportSource,
 	Issue,
 	ParseResult,
