@@ -58,6 +58,8 @@ export interface CopySeen {
 	readonly backup?: Backup | null;
 	/** (a PC's copy) how others reach it: handed to a copy that pairs with it while it's away */
 	readonly address?: PcAddressSeen | null;
+	/** (a phone's copy) its version, as the app shows it (since 2026-12-15; missing: not known) */
+	readonly version?: string;
 	readonly seenAt: number;
 }
 
@@ -120,7 +122,7 @@ export function parsed(value: unknown): StoreData {
 		v: 1,
 		devices: entries(value.devices, (d) => str(d.id) && str(d.name) && (d.kind === 'pc' || d.kind === 'phone') && num(d.at)),
 		assignments: entries(value.assignments, (a) => (a.device === null || str(a.device)) && num(a.at)),
-		seen: entries(value.seen, (c) => str(c.identifier) && str(c.copyId) && (c.kind === 'pc' || c.kind === 'phone') && str(c.name) && num(c.seenAt) && dataset(c.dataset) && paired(c.pcs) && paired(c.phones) && optional(c.updates, (u) => u === 'auto' || u === 'ask') && optional(c.backup, backup) && optional(c.address, address) && optional(c.profiles, (l) => Array.isArray(l) && l.length <= 100 && l.every((d) => d !== null && dataset(d)))),
+		seen: entries(value.seen, (c) => str(c.identifier) && str(c.copyId) && (c.kind === 'pc' || c.kind === 'phone') && str(c.name) && num(c.seenAt) && dataset(c.dataset) && paired(c.pcs) && paired(c.phones) && optional(c.updates, (u) => u === 'auto' || u === 'ask') && optional(c.backup, backup) && optional(c.address, address) && optional(c.version, (v) => str(v, 64)) && optional(c.profiles, (l) => Array.isArray(l) && l.length <= 100 && l.every((d) => d !== null && dataset(d)))),
 		pendingNames: entries(value.pendingNames, (p) => str(p.name) && num(p.at)),
 	};
 }

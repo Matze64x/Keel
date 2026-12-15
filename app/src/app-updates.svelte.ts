@@ -32,6 +32,8 @@ export function isNewer(a: string, b: string): boolean {
 }
 
 export class AppUpdates {
+	/** By identifier: the app's latest release as the apps show their version (e.g. "2026-12-15 9744003"), installed here or not */
+	latest = $state.raw<Readonly<Record<string, string>>>({});
 	/** By identifier: the newer version found */
 	found = $state.raw<Readonly<Record<string, FoundUpdate>>>({});
 	/** The apps being updated now */
@@ -67,9 +69,10 @@ export class AppUpdates {
 		return found && app.update && isNewer(found.version, app.update.version) ? found : null;
 	}
 
-	/** Asks each updatable app's releases for a newer version */
-	async check(apps: readonly InstalledApp[]): Promise<void> {
+	/** Asks each updatable app's releases for a newer version (false: a check failed, e.g. offline) */
+	async check(apps: readonly InstalledApp[]): Promise<boolean> {
 		this.#failed.clear();
+		let ok = true;
 		for (const app of apps.filter(AppUpdates.updatable)) {
 			try {
 				const found = await this.#invoke<FoundUpdate | null>('keel_app_update_check', { identifier: app.identifier });
@@ -81,8 +84,33 @@ export class AppUpdates {
 				const message = errorMessage(e);
 				if (this.#logged.get(app.identifier) !== message) log.info('keel', `Can’t check ${app.name} for updates: ${message}`);
 				this.#logged.set(app.identifier, message);
+				ok = false;
 			}
 		}
+		return ok;
+	}
+
+	/** When each app's latest release was last asked (ms) */
+	readonly #latestAt = new Map<string, number>();
+
+	/**
+	 * Asks the apps' releases for their latest version (for the phones: they tell Keel theirs; false:
+	 * a check failed). `since`: only an app not asked since then.
+	 */
+	async checkLatest(identifiers: readonly string[], since = Infinity): Promise<boolean> {
+		let ok = true;
+		for (const identifier of identifiers) {
+			if ((this.#latestAt.get(identifier) ?? -Infinity) >= since) continue;
+			this.#latestAt.set(identifier, Date.now());
+			try {
+				const found = await this.#invoke<FoundUpdate>('keel_app_latest', { identifier });
+				if (found.display && this.latest[identifier] !== found.display) this.latest = { ...this.latest, [identifier]: found.display };
+			} catch {
+				// (no release, offline, or Keel's own updates are off: the phones' own checks still show)
+				ok = false;
+			}
+		}
+		return ok;
 	}
 
 	/** Installs the update found for a closed app (throws why not) */

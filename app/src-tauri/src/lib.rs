@@ -350,6 +350,14 @@ struct AppUpdates {
     installing: Mutex<std::collections::HashSet<String>>,
 }
 
+/// An app's latest release, installed here or not (Keel compares a phone's version with it)
+#[tauri::command(async)]
+async fn keel_app_latest(app: AppHandle, identifier: String) -> Result<keel::updater::Found, String> {
+    let known = known(&identifier)?;
+    let updater = keel::updater::new_app_updater(app.config().plugins.0.get("updater"), known.name).ok_or("Keel’s own updates aren’t set up.")?;
+    Ok(keel::updater::check_new_app(&app, &updater).await?.0)
+}
+
 /// Asks an app's releases whether a version newer than the installed one is out (null: none)
 #[tauri::command(async)]
 async fn keel_app_update_check(app: AppHandle, identifier: String) -> Result<Option<keel::updater::Found>, String> {
@@ -1437,7 +1445,7 @@ pub fn run() {
         .manage(Clients::default())
         .manage(Nets::default())
         .manage(AppUpdates::default())
-        .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_set_settings, keel_forget, keel_rename, keel_rename_dataset, keel_mirror_dataset, keel_mirror_profiles, keel_app_update_check, keel_app_update_install, keel_app_install, keel_installs_apps, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close, keel_module_read, keel_workspace_open, keel_workspace_read, keel_workspace_commit, keel_pc_send, keel_pc_close, keel_link_open, keel_link_send, keel_link_close, keel_net_start, keel_net_stop, keel_net_call, keel_nets, keel_set_keel_syncs, keel_reach, keel_set_reach, keel_background, keel_set_background, keel_set_autostart, keel_set_connect_at_start, keel_quit])
+        .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_set_settings, keel_forget, keel_rename, keel_rename_dataset, keel_mirror_dataset, keel_mirror_profiles, keel_app_update_check, keel_app_latest, keel_app_update_install, keel_app_install, keel_installs_apps, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close, keel_module_read, keel_workspace_open, keel_workspace_read, keel_workspace_commit, keel_pc_send, keel_pc_close, keel_link_open, keel_link_send, keel_link_close, keel_net_start, keel_net_stop, keel_net_call, keel_nets, keel_set_keel_syncs, keel_reach, keel_set_reach, keel_background, keel_set_background, keel_set_autostart, keel_set_connect_at_start, keel_quit])
         .run(tauri::generate_context!())
         .expect("error while running Keel");
 }

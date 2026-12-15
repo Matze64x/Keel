@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { AppUpdates, isNewer } from '../src/app-updates.svelte';
 import type { InstalledApp } from '../src/apps';
+import { isBehind } from '../src/versions';
 
 const app = (identifier: string, extra: Partial<InstalledApp> = {}): InstalledApp => ({
 	name: identifier,
@@ -99,5 +100,36 @@ describe('Keel updating the closed apps', () => {
 		keelUpdating = false;
 		await updates.auto([app('a')]);
 		expect(b.calls.filter((c) => c.startsWith('keel_app_update_install'))).toEqual(['keel_app_update_install a']);
+	});
+});
+
+describe('checkLatest', () => {
+	it('keeps each app’s latest release as the apps show their version; a failing check keeps what was known', async () => {
+		let fail = false;
+		const updates = new AppUpdates(async <T,>(command: string, args?: Record<string, unknown>) => {
+			if (fail) throw new Error('offline');
+			if (command === 'keel_app_latest') return { version: '2026.1215.3', display: `2026-12-15 ${args?.identifier === 'a' ? 'aaaaaaa' : 'bbbbbbb'}` } as T;
+			throw new Error(command);
+		}, async () => undefined);
+		await updates.checkLatest(['a', 'b']);
+		expect(updates.latest).toEqual({ a: '2026-12-15 aaaaaaa', b: '2026-12-15 bbbbbbb' });
+		// (asked again only if not asked since)
+		fail = true;
+		expect(await updates.checkLatest(['a'], Date.now() - 60_000)).toBe(true);
+		expect(await updates.checkLatest(['a'])).toBe(false);
+		expect(updates.latest.a).toBe('2026-12-15 aaaaaaa');
+	});
+});
+
+describe('isBehind', () => {
+	it('a copy is behind a release of another commit from its day or later; unreadable versions never are', () => {
+		expect(isBehind('2026-12-13 aaaaaaa', '2026-12-15 bbbbbbb')).toBe(true);
+		expect(isBehind('2026-12-15 aaaaaaa', '2026-12-15 bbbbbbb')).toBe(true);
+		expect(isBehind('2026-12-15 bbbbbbb', '2026-12-15 bbbbbbb')).toBe(false);
+		expect(isBehind('2026-12-15 bbbbbbb e2e', '2026-12-15 bbbbbbbcc')).toBe(false);
+		// (a phone already on a newer page than the release being built)
+		expect(isBehind('2026-12-16 ccccccc', '2026-12-15 bbbbbbb')).toBe(false);
+		expect(isBehind('unknown', '2026-12-15 bbbbbbb')).toBe(false);
+		expect(isBehind('2026-12-13 aaaaaaa', 'v2')).toBe(false);
 	});
 });

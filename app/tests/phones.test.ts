@@ -59,11 +59,11 @@ async function phoneConnects(desk: Pc, phoneId = PHONE.id, conn = 3) {
 }
 
 /** The grid as the desk's Keel shows it */
-const gridOf = (desk: Pc, hub: PhoneHub, ctx: Context) =>
-	buildGrid({ known: KNOWN, thisPc: { id: 'desk', name: 'desk' }, apps: [desk.discipline], peers: desk.net.peers, sessions: hub.sessions, store: ctx.store.data, connected: true });
+const gridOf = (desk: Pc, hub: PhoneHub, ctx: Context, latest: string | null = null) =>
+	buildGrid({ known: KNOWN, thisPc: { id: 'desk', name: 'desk' }, apps: [desk.discipline], peers: desk.net.peers, sessions: hub.sessions, store: ctx.store.data, connected: true, latestOf: () => latest });
 
-function copyOf(desk: Pc, hub: PhoneHub, ctx: Context, copyId: string): Copy {
-	const grid = gridOf(desk, hub, ctx);
+function copyOf(desk: Pc, hub: PhoneHub, ctx: Context, copyId: string, latest: string | null = null): Copy {
+	const grid = gridOf(desk, hub, ctx, latest);
 	const copy = [...grid.rows.map((r) => r.cells[DISCIPLINE]), ...(grid.unassigned[DISCIPLINE] ?? [])].find((c) => c?.copyId === copyId);
 	if (!copy) throw new Error(`no copy ${copyId}`);
 	return copy;
@@ -173,6 +173,28 @@ describe('phones connected to Keel', () => {
 		expect(copyOf(desk, hub, ctx, PHONE.id).newer).toEqual({ to: '2026-12-15 bbbbbbb' });
 		// (this PC's app: what Keel found for it)
 		expect(copyOf(desk, hub, ctx, desk.discipline.deviceId!).newer).toBeNull();
+	});
+
+	it('a connected phone’s own word counts; while it’s away, a release newer than its last version shows as its update', async () => {
+		const { desk, hub, ctx } = await connected();
+		phone(desk, [{ pcId: 'dev-desk', name: 'desk' }]);
+		await phoneConnects(desk);
+		const say = (message: object) => desk.emit('keel-phone', { identifier: DISCIPLINE, event: 'message', conn: 3, text: JSON.stringify(message) });
+		say({ type: 'hello', protocol: 1, format: 1, device: { ...PHONE, app: { version: '2026-12-13 aaaaaaa', update: false, newVersion: null } } });
+		await settle();
+		// (it checked the web app itself: Keel's release may be older than what it runs)
+		expect(copyOf(desk, hub, ctx, PHONE.id, '2026-12-15 bbbbbbb').newer).toBeNull();
+		// (Keel keeps what it saw, App.svelte's `store.see`)
+		const live = copyOf(desk, hub, ctx, PHONE.id);
+		expect(live.version).toBe('2026-12-13 aaaaaaa');
+		ctx.store.see({ identifier: live.identifier, copyId: live.copyId, kind: live.kind, name: live.name, dataset: live.dataset, pcs: live.pcs ?? [], phones: live.phones, version: live.version! });
+		desk.emit('keel-phone', { identifier: DISCIPLINE, event: 'closed', conn: 3 });
+		await settle();
+		const away = copyOf(desk, hub, ctx, PHONE.id, '2026-12-15 bbbbbbb');
+		expect(away.place.at).toBe('away');
+		expect(away.newer).toEqual({ to: '2026-12-15 bbbbbbb' });
+		expect(copyOf(desk, hub, ctx, PHONE.id, '2026-12-13 aaaaaaa').newer).toBeNull();
+		expect(copyOf(desk, hub, ctx, PHONE.id).newer).toBeNull();
 	});
 
 	it('a phone from before renames (no `device` in its answer): it says to update the app', async () => {

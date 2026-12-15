@@ -30,8 +30,12 @@
 
 	/** How often the apps' state is read while connected (an app opened or closed here) */
 	const POLL_MS = 3_000;
-	/** The first look at the apps' releases, after Keel started */
-	const FIRST_UPDATE_CHECK_MS = 60_000;
+	/** A failed look at the apps' releases is repeated after this */
+	const RETRY_RELEASES_MS = 2 * 60_000;
+	/** An app's latest release is asked again, for a phone on another version, at most this often */
+	const RECHECK_LATEST_MS = 10 * 60_000;
+	/** No automatic app update in the first minute: Keel and the apps start at once at login */
+	const NO_AUTO_UPDATE_AT_START_MS = 60_000;
 	/** The same while Keel's window is hidden (in the background: apps that link to Keel say when
 	 * they open and close anyway, `keel-link`) */
 	const POLL_HIDDEN_MS = 30_000;
@@ -76,7 +80,8 @@
 	const appUpdates = new AppUpdates(invoke, () => load(), (identifier) => (nets.nets[identifier] ? nets.restart(identifier) : hub.stopOne(identifier)));
 	// (Keel updates itself in the background between its apps' updates)
 	restartWhen(() => appUpdates.installing.size === 0);
-	appUpdates.paused = () => updates.updating;
+	const startedAt = Date.now();
+	appUpdates.paused = () => updates.updating || Date.now() - startedAt < NO_AUTO_UPDATE_AT_START_MS;
 	/** The newer version found for one of this PC's apps, by its name */
 	const newerFor = (app: InstalledApp): string | null => {
 		const found = appUpdates.newerFor(app);
@@ -148,18 +153,35 @@
 
 	void knownApps().then((k) => (known = k), (e: unknown) => (loadError = errorMessage(e)));
 
-	// the apps' releases: a minute after the start (not while Keel starts), then now and then
+	// the apps' releases: as soon as Keel knows its apps (again soon if that failed, e.g. the network
+	// wasn't up yet at login), then now and then
+	let retry: ReturnType<typeof setTimeout> | undefined;
+	const checkReleases = () => {
+		clearTimeout(retry);
+		const now = untrack(() => apps ?? []);
+		const updated = appUpdates.check(now).then(async (ok) => (await appUpdates.auto(untrack(() => apps ?? [])), ok));
+		const latest = appUpdates.checkLatest(untrack(() => known).map((k) => k.identifier));
+		void Promise.all([updated, latest]).then(([a, b]) => {
+			if (!a || !b) retry = setTimeout(checkReleases, RETRY_RELEASES_MS);
+		});
+	};
+	let releasesChecked = false;
 	$effect(() => {
-		const check = () => {
-			const now = untrack(() => apps ?? []);
-			void appUpdates.check(now).then(() => appUpdates.auto(untrack(() => apps ?? [])));
-		};
-		const first = setTimeout(check, FIRST_UPDATE_CHECK_MS);
-		const timer = setInterval(check, CHECK_EVERY_MS);
-		return () => {
-			clearTimeout(first);
-			clearInterval(timer);
-		};
+		if (releasesChecked || apps === null || known.length === 0) return;
+		releasesChecked = true;
+		untrack(checkReleases);
+	});
+	$effect(() => {
+		const timer = setInterval(checkReleases, CHECK_EVERY_MS);
+		return () => (clearInterval(timer), clearTimeout(retry));
+	});
+	// (a phone showed a version other than the latest release Keel knows: perhaps a newer one is out)
+	$effect(() => {
+		const versions = [...hub.sessions, ...Object.values(net.peers).flatMap((p) => p.sessions)].map((s) => [s.identifier, s.app?.version] as const);
+		untrack(() => {
+			const ask = versions.filter(([id, v]) => v && appUpdates.latest[id] && v !== appUpdates.latest[id]).map(([id]) => id);
+			if (ask.length) void appUpdates.checkLatest([...new Set(ask)], Date.now() - RECHECK_LATEST_MS);
+		});
 	});
 	void store.load().then(() => load());
 
@@ -237,7 +259,7 @@
 	});
 
 	const thisPc = $derived(net.info ? { id: net.info.deviceId, name: net.info.name } : null);
-	const grid = $derived(buildGrid({ known, thisPc, thisIp: ipOf(net.info?.address ?? null), apps: apps ?? [], peers: net.peers, sessions: hub.sessions, store: store.data, connected: net.enabled, links: links.linked, newerFor, installsHere }));
+	const grid = $derived(buildGrid({ known, thisPc, thisIp: ipOf(net.info?.address ?? null), apps: apps ?? [], peers: net.peers, sessions: hub.sessions, store: store.data, connected: net.enabled, links: links.linked, newerFor, installsHere, latestOf: (identifier) => appUpdates.latest[identifier] ?? null }));
 
 	/** Which apps' stand-ins run (not their sync rounds): told to the other Keels when it changes */
 	const standInsRunning = $derived(
@@ -265,7 +287,7 @@
 				if (copy.automatic && copy.device && store.data.assignments[copy.key]?.device !== copy.device) store.assign(copy.key, copy.device, 1);
 				// (only where it is: another Keel's view of it may be older)
 				if ((copy.place.at !== 'here' && copy.place.at !== 'phone') || copy.pcs === null) continue;
-				store.see({ identifier: copy.identifier, copyId: copy.copyId, kind: copy.kind, name: copy.name, dataset: copy.dataset, profiles: copy.profiles, pcs: copy.pcs, phones: copy.phones, updates: copy.updates, backup: copy.backup, address: copy.address ?? store.data.seen[copy.key]?.address ?? null });
+				store.see({ identifier: copy.identifier, copyId: copy.copyId, kind: copy.kind, name: copy.name, dataset: copy.dataset, profiles: copy.profiles, pcs: copy.pcs, phones: copy.phones, updates: copy.updates, backup: copy.backup, address: copy.address ?? store.data.seen[copy.key]?.address ?? null, ...(copy.version ? { version: copy.version } : {}) });
 			}
 		});
 	});

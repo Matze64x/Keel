@@ -7,7 +7,8 @@
 import type { AppStatus } from './links.svelte';
 import type { Dataset, InstalledApp, KnownApp } from './apps';
 import type { Peer, PeerApp, PeerSession } from './net.svelte';
-import type { PhoneSession } from './phones.svelte';
+import type { AppVersion, PhoneSession } from './phones.svelte';
+import { isBehind } from './versions';
 import { copyKey, type Backup, type Kind, type PairedSeen, type PcAddressSeen, type PhysicalDevice, type StoreData } from './store.svelte';
 
 /** Where an app copy is, and so who can change it */
@@ -50,6 +51,8 @@ export interface Copy {
 	readonly automatic: boolean;
 	/** A newer version is out for it (`to`: its name, null: not known which); null: none, or not known */
 	readonly newer?: { readonly to: string | null } | null;
+	/** (a phone's copy) its version, as the app shows it (missing: not known) */
+	readonly version?: string;
 }
 
 export interface Row {
@@ -91,6 +94,8 @@ export interface GridInput {
 	readonly installsHere?: boolean;
 	/** The newer version Keel found for one of this PC's apps (its name; null: none) */
 	readonly newerFor?: (app: InstalledApp) => string | null;
+	/** An app's latest release, as the apps show their version (null: not known) */
+	readonly latestOf?: (identifier: string) => string | null;
 }
 
 /** How others reach a PC copy (its app's pairing code, without secrets) */
@@ -129,6 +134,16 @@ export function buildGrid(input: GridInput): Grid {
 		copies.set(key, { ...copy, key, device: copy.device ?? assignment(key), automatic });
 		return key;
 	};
+	/**
+	 * A phone's update: a connected phone's own word (it checks the web app itself, which is never
+	 * older than the release), else a release newer than the version it showed last
+	 */
+	const phoneNewer = (identifier: string, version: string | undefined, told: AppVersion | null | undefined) => {
+		if (told) return told.update ? { to: told.newVersion } : null;
+		const latest = input.latestOf?.(identifier) ?? null;
+		return version && latest && isBehind(version, latest) ? { to: latest } : null;
+	};
+	const versionOf = (app: AppVersion | null | undefined) => (app ? { version: app.version } : {});
 	const hear = (identifier: string, list: readonly PairedSeen[] | null, kind: Kind) => {
 		for (const p of list ?? []) {
 			const key = copyKey(identifier, p.id);
@@ -205,7 +220,8 @@ export function buildGrid(input: GridInput): Grid {
 			backup: null,
 			address: null,
 			place: { at: 'phone', session },
-			newer: session.app?.update ? { to: session.app.newVersion } : null,
+			newer: phoneNewer(session.identifier, session.app?.version, session.app),
+			...versionOf(session.app),
 			locked: session.outdated ? `Update ${nameOf(session.identifier)} on ${session.name} to change it from Keel.` : session.pairings === null ? 'Waiting for the phone…' : '',
 		});
 		hear(session.identifier, pcs, 'pc');
@@ -228,7 +244,8 @@ export function buildGrid(input: GridInput): Grid {
 				backup: null,
 				address: null,
 				place: { at: 'peer-phone', peer, session },
-				newer: session.app?.update ? { to: session.app.newVersion } : null,
+				newer: phoneNewer(session.identifier, session.app?.version, session.app),
+				...versionOf(session.app),
 				locked: `Connected to Keel on ${peer.name}: change it there.`,
 			});
 			hear(session.identifier, pcs, 'pc');
@@ -250,6 +267,7 @@ export function buildGrid(input: GridInput): Grid {
 			backup: seen.backup ?? null,
 			address: seen.address ?? null,
 			place: { at: 'away', seenAt: seen.seenAt },
+			...(seen.kind === 'phone' ? { newer: phoneNewer(seen.identifier, seen.version, null), ...(seen.version ? { version: seen.version } : {}) } : {}),
 			locked: away(seen.kind, input.connected),
 		});
 		hear(seen.identifier, seen.pcs, 'pc');
