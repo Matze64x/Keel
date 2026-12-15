@@ -9,7 +9,7 @@ import type { NetHub } from './nets.svelte';
 import type { AppUpdates } from './app-updates.svelte';
 import type { ProfileChange, StandIns } from './stand-ins.svelte';
 import type { Dataset } from './apps';
-import { changeableNow, type Copy } from './model';
+import { changeableNow, type Copy, type Row } from './model';
 import { ipOf, NoAnswerError, type KeelNet, type OtherPc } from './net.svelte';
 import { newToken, sha256, type PhoneHub } from './phones.svelte';
 import type { DeviceStore, PhysicalDevice } from './store.svelte';
@@ -304,4 +304,15 @@ export async function changeProfiles(ctx: Context, copy: Copy, change: ProfileCh
 	} else {
 		throw new Error('Change the profiles through a PC’s copy.');
 	}
+}
+
+/** How long installing an app on another PC may take (download and installer) */
+const INSTALL_MS = 20 * 60_000;
+
+/** Installs an app on a PC (this one, or another through its Keel); it's synced by Keel from then on */
+export async function installApp(ctx: Context, row: Row, identifier: string): Promise<void> {
+	if (row.here) await ctx.invoke('keel_app_install', { identifier });
+	else if (row.installs) await ctx.net.request(row.device.id, { t: 'install', identifier }, INSTALL_MS);
+	else throw new Error(`Update Keel on ${row.device.name} first.`);
+	await ctx.reload();
 }

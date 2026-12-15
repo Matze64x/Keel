@@ -55,6 +55,17 @@ describe('Keel ↔ Keel', () => {
 		await expect(desk.net.request('laptop', { t: 'profiles', identifier: 'matze64x.discipline', change: { op: 'delete', id: '' } as never })).rejects.toThrow('isn’t valid');
 	});
 
+	it('an install goes to the other PC’s Keel, which says in its inventory that it installs', async () => {
+		const { desk, laptop } = await twoPcs();
+		expect(desk.net.peers['laptop']?.installs).toBe(false);
+		laptop.net.installs = true;
+		laptop.net.sendInventory();
+		await settle();
+		expect(desk.net.peers['laptop']?.installs).toBe(true);
+		await desk.net.request('laptop', { t: 'install', identifier: 'matze64x.cogito' });
+		expect(laptop.calls.filter(([c]) => c === 'keel_app_install')).toEqual([['keel_app_install', { identifier: 'matze64x.cogito' }]]);
+	});
+
 	it('pairing an app: both copies know each other (with their keys and addresses)', async () => {
 		const { desk, laptop } = await twoPcs();
 		await pairApp(desk.net, desk.local, desk.discipline, laptopOnDesk(desk));

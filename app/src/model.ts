@@ -58,6 +58,12 @@ export interface Row {
 	/** "This PC", "Connected", "Not connected" … */
 	readonly status: string;
 	readonly live: boolean;
+	/** This PC */
+	readonly here?: boolean;
+	/** A connected PC whose Keel installs apps (this PC, or one that says so in its inventory) */
+	readonly installs?: boolean;
+	/** The apps on that PC (also one that hasn't set up its sync yet; a PC's only) */
+	readonly present?: readonly string[];
 }
 
 export interface Grid {
@@ -81,6 +87,8 @@ export interface GridInput {
 	readonly connected: boolean;
 	/** The running apps Keel is linked to, with their state (null: not told yet) */
 	readonly links?: Readonly<Record<string, AppStatus | null>>;
+	/** Keel installs apps on this PC */
+	readonly installsHere?: boolean;
 	/** The newer version Keel found for one of this PC's apps (its name; null: none) */
 	readonly newerFor?: (app: InstalledApp) => string | null;
 }
@@ -282,7 +290,8 @@ export function buildGrid(input: GridInput): Grid {
 			const live = here || peers[id] !== undefined || values.some((c) => c.place.at === 'phone' || c.place.at === 'peer-phone');
 			const seen = Math.max(0, ...values.map((c) => (c.place.at === 'away' ? (c.place.seenAt ?? 0) : 0)));
 			const status = here ? 'This PC' : live ? 'Connected' : seen ? seenText(seen) : 'Not connected';
-			return { device, cells, status, live };
+			const present = here ? apps.map((a) => a.identifier) : (peers[id]?.apps.map((a) => a.identifier) ?? []);
+			return { device, cells, status, live, here, installs: here ? input.installsHere === true : peers[id]?.installs === true, present };
 		})
 		// (this PC first, the others by name)
 		.sort((a, b) => Number(b.device.id === thisPc?.id) - Number(a.device.id === thisPc?.id) || a.device.name.localeCompare(b.device.name, undefined, { sensitivity: 'base' }) || a.device.id.localeCompare(b.device.id));

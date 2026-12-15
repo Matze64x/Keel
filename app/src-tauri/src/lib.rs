@@ -397,6 +397,70 @@ async fn keel_app_update_install(app: AppHandle, identifier: String) -> Result<S
     result
 }
 
+/// Installs a known app that isn't on this PC, from its latest release (the installer it would be
+/// installed with, for the current user, quietly), and sets up its data folder as its first start
+/// would, for Keel to run its sync at once (once paired, it syncs): its Keel module, keel-update.json (Keel updates it),
+/// keel-settings.json ("Let Keel sync" on), its lock file (closed). Its sync identity is made when
+/// Keel starts syncing it. The version installed.
+#[tauri::command(async)]
+async fn keel_app_install(app: AppHandle, identifier: String) -> Result<String, String> {
+    let known = known(&identifier)?;
+    let dir = data_root(&app)?.join(known.identifier);
+    // (never over a copy there is: its data may be somewhere a new folder would hide, e.g. an older
+    // version's browser storage)
+    let installed = keel::updater::installed_program(keel::updater::Os::CURRENT, known.name, app.path().home_dir().ok().as_deref(), app.path().local_data_dir().ok().as_deref());
+    if dir.exists() || installed.is_some() {
+        return Err(format!("{} is on this PC already: open it once, and Keel shows it.", known.name));
+    }
+    if !app.state::<AppUpdates>().installing.lock().unwrap().insert(identifier.clone()) {
+        return Err(format!("{} is being installed.", known.name));
+    }
+    let result = install_new(&app, known, &dir).await;
+    if let Err(e) = &result {
+        log::warn!("can't install {}: {e}", known.name);
+    }
+    app.state::<AppUpdates>().installing.lock().unwrap().remove(&identifier);
+    result
+}
+
+/// Whether Keel can install apps on this PC (see `keel_app_install`)
+#[tauri::command]
+fn keel_installs_apps(app: AppHandle) -> bool {
+    keel::updater::installs_apps(&app)
+}
+
+async fn install_new(app: &AppHandle, known: &'static keel::known::KnownApp, dir: &std::path::Path) -> Result<String, String> {
+    let updater = keel::updater::new_app_updater(app.config().plugins.0.get("updater"), known.name).ok_or("Keel can’t install apps: its own updates aren’t set up.")?;
+    let (found, update) = keel::updater::check_new_app(app, &updater).await?;
+    let package = keel::updater::download_app(&update).await?;
+    let module = keel::updater::download_module(&update).await?;
+    let cache = app.path().app_cache_dir().map_err(|e| format!("Can't find Keel's cache folder: {e}"))?;
+    log::info!("installing {} {}", known.name, found.version);
+    keel::updater::install_new_app(&update, package, &cache).await?;
+    let program = keel::updater::installed_program(keel::updater::Os::CURRENT, known.name, app.path().home_dir().ok().as_deref(), app.path().local_data_dir().ok().as_deref());
+    if program.is_none() {
+        log::warn!("{} installed, but its program isn't where Keel looked: Keel updates it after its first start", known.name);
+    }
+    // its data folder, as its first start would make it (the lock file first: Keel sees it closed),
+    // written under its lock (it may be opened meanwhile)
+    keel::desktop::lock::make_folder(dir).map_err(|e| format!("Can't make {}'s data folder: {e}", known.name))?;
+    {
+        let _locked = keel::desktop::lock::lock_closed(dir).map_err(|_| format!("{} was opened meanwhile: it sets itself up.", known.name))?;
+        if let Some(module) = module {
+            keel::desktop::module::write(dir, &module).map_err(|e| format!("Can't write {}'s Keel module: {e}", known.name))?;
+        }
+        keel::updater::write_new_app_info(dir, &found.version, program, updater)?;
+    }
+    keel::manager::change_settings(known, dir, |s| {
+        s.insert("keelSyncs".into(), true.into());
+        s.entry("updates").or_insert_with(|| "auto".into());
+        true
+    })
+    .map_err(|e| format!("Can't set up {}: {e}", known.name))?;
+    log::info!("{} {} installed; Keel runs its sync (pair it to sync)", known.name, found.version);
+    Ok(found.version)
+}
+
 /// Known limit: an app opened during the installer's few seconds starts anyway (its start waits for
 /// its lock only 3 s); on Windows the installer then ends it. The checks right before it keep that
 /// window short.
@@ -1373,7 +1437,7 @@ pub fn run() {
         .manage(Clients::default())
         .manage(Nets::default())
         .manage(AppUpdates::default())
-        .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_set_settings, keel_forget, keel_rename, keel_rename_dataset, keel_mirror_dataset, keel_mirror_profiles, keel_app_update_check, keel_app_update_install, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close, keel_module_read, keel_workspace_open, keel_workspace_read, keel_workspace_commit, keel_pc_send, keel_pc_close, keel_link_open, keel_link_send, keel_link_close, keel_net_start, keel_net_stop, keel_net_call, keel_nets, keel_set_keel_syncs, keel_reach, keel_set_reach, keel_background, keel_set_background, keel_set_autostart, keel_set_connect_at_start, keel_quit])
+        .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_set_settings, keel_forget, keel_rename, keel_rename_dataset, keel_mirror_dataset, keel_mirror_profiles, keel_app_update_check, keel_app_update_install, keel_app_install, keel_installs_apps, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close, keel_module_read, keel_workspace_open, keel_workspace_read, keel_workspace_commit, keel_pc_send, keel_pc_close, keel_link_open, keel_link_send, keel_link_close, keel_net_start, keel_net_stop, keel_net_call, keel_nets, keel_set_keel_syncs, keel_reach, keel_set_reach, keel_background, keel_set_background, keel_set_autostart, keel_set_connect_at_start, keel_quit])
         .run(tauri::generate_context!())
         .expect("error while running Keel");
 }

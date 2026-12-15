@@ -6,10 +6,10 @@
 -->
 <script lang="ts">
 	import { errorMessage } from 'keel/ui';
-	import { backUpAllTo, renameDevice, type Context } from './actions';
+	import { backUpAllTo, installApp, renameDevice, type Context } from './actions';
 	import { chooseFolder, joinPath } from './dialogs';
 	import CopySettings from './CopySettings.svelte';
-	import { placeText, profileText, type Copy, type Grid } from './model';
+	import { placeText, profileText, type Copy, type Grid, type Row } from './model';
 	import type { PhysicalDevice } from './store.svelte';
 
 	let { grid, ctx, thisPcId }: { grid: Grid; ctx: Context; thisPcId: string | null } = $props();
@@ -17,6 +17,23 @@
 	/** Opened devices (by id) and unassigned copies (by key) */
 	let open = $state<Record<string, boolean>>({});
 	let failures = $state<Record<string, string>>({});
+	/** The apps being installed, by `<device>/<identifier>` */
+	let installing = $state<Record<string, boolean>>({});
+
+	async function install(row: Row, identifier: string) {
+		const key = `${row.device.id}/${identifier}`;
+		installing = { ...installing, [key]: true };
+		const { [key]: _, ...rest } = failures;
+		failures = rest;
+		try {
+			await installApp(ctx, row, identifier);
+		} catch (e) {
+			failures = { ...failures, [key]: errorMessage(e) };
+		} finally {
+			const { [key]: __, ...others } = installing;
+			installing = others;
+		}
+	}
 	let names = $state<Record<string, string>>({});
 	/** The device whose removal waits for a second click */
 	let confirming = $state<string | null>(null);
@@ -139,6 +156,10 @@
 				{#if copy}
 					<button type="button" class="summary" aria-expanded={opened} onclick={() => toggle(row.device.id)}>{@render summary(copy, row.device.name)}</button>
 					{#if opened}<CopySettings {copy} {grid} {ctx} deviceName={row.device.name} pending={pendingFor(copy.key)} appName={column.name} />{/if}
+				{:else if row.device.kind === 'pc' && row.installs && (row.here || row.live) && !row.present?.includes(column.identifier)}
+					{@const key = `${row.device.id}/${column.identifier}`}
+					<button type="button" class="install" disabled={installing[key]} onclick={() => void install(row, column.identifier)}>{installing[key] ? 'Installing…' : 'Install'}</button>
+					{#if failures[key]}<p class="error small" role="alert">{failures[key]}</p>{/if}
 				{/if}
 			</div>
 		{/each}

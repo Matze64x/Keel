@@ -720,8 +720,13 @@ pub async fn check_app<R: Runtime>(keel: &AppHandle<R>, info: &UpdateInfo, name:
     state(keel).map_err(|e| format!("Keel’s own updates are off: {e}"))?;
     let os_target = target(Os::CURRENT, std::env::consts::ARCH).ok_or("Updates aren’t available on this system.")?;
     let installed = semver::Version::parse(&info.version).map_err(|e| format!("Its version {} can’t be read: {e}", info.version))?;
-    let pubkey = info.updater.get("pubkey").and_then(Value::as_str).unwrap_or_default().to_string();
-    let endpoints = info.updater.get("endpoints").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    check_releases(keel, &info.updater, info.program.as_deref(), installed, os_target).await
+}
+
+/// Asks an app's releases (`updater`: its endpoints and key) for a version newer than `installed`
+async fn check_releases<R: Runtime>(keel: &AppHandle<R>, updater: &Value, program: Option<&Path>, installed: semver::Version, os_target: String) -> Result<Option<(Found, Update)>, String> {
+    let pubkey = updater.get("pubkey").and_then(Value::as_str).unwrap_or_default().to_string();
+    let endpoints = updater.get("endpoints").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
     let endpoints = endpoints.iter().filter_map(Value::as_str).map(|e| e.parse::<tauri::Url>().map_err(|err| format!("Its update address {e} isn’t valid: {err}"))).collect::<Result<Vec<_>, _>>()?;
     let fail = |e: tauri_plugin_updater::Error| format!("Can’t check for updates: {e}");
     let mut builder = keel
@@ -732,13 +737,13 @@ pub async fn check_app<R: Runtime>(keel: &AppHandle<R>, info: &UpdateInfo, name:
         .target(os_target)
         .timeout(APP_UPDATE_TIMEOUT)
         .version_comparator(move |_, release| release.version > installed);
-    if let Some(program) = &info.program {
+    if let Some(program) = program {
         builder = builder.executable_path(program);
     }
     let Some(mut update) = builder.build().map_err(fail)?.check().await.map_err(fail)? else { return Ok(None) };
     // (the builder's timeout covers the check only: the download gets it here)
     update.timeout = Some(APP_UPDATE_TIMEOUT);
-    let page = update.raw_json.get("page").and_then(Value::as_str).filter(|page| is_release_page(page, Some(&info.updater))).map(str::to_string);
+    let page = update.raw_json.get("page").and_then(Value::as_str).filter(|page| is_release_page(page, Some(updater))).map(str::to_string);
     let found = Found {
         version: update.version.clone(),
         display: update.raw_json.get("display_version").and_then(Value::as_str).filter(|name| is_release_name(name)).map(str::to_string),
@@ -747,6 +752,62 @@ pub async fn check_app<R: Runtime>(keel: &AppHandle<R>, info: &UpdateInfo, name:
         page,
     };
     Ok(Some((found, update)))
+}
+
+/// The updater settings of an app that isn't installed on this PC: its own releases next to Keel's
+/// (`https://github.com/<Keel's owner>/<name>/releases/`), signed with Keel's key, as every app's is
+/// (see [`untrusted`]). None: Keel's own updates aren't set up so.
+pub fn new_app_updater(keel_updater: Option<&Value>, name: &str) -> Option<Value> {
+    let releases = releases_prefix(keel_updater)?;
+    let owner = releases.strip_prefix("https://github.com/")?.split('/').next()?;
+    let pubkey = keel_updater?.get("pubkey")?.as_str()?;
+    Some(serde_json::json!({ "pubkey": pubkey, "endpoints": [format!("https://github.com/{owner}/{name}/releases/latest/download/latest.json")], "requireSignedVersion": true }))
+}
+
+/// Whether Keel can install apps on this PC (its own updates work, and the apps are built for it)
+pub fn installs_apps<R: Runtime>(keel: &AppHandle<R>) -> bool {
+    state(keel).is_ok() && target(Os::CURRENT, std::env::consts::ARCH).is_some() && new_app_updater(keel.config().plugins.0.get("updater"), "x").is_some()
+}
+
+/// The latest release of an app that isn't installed on this PC (Keel installs it), with the settings
+/// [`new_app_updater`] gives
+pub async fn check_new_app<R: Runtime>(keel: &AppHandle<R>, updater: &Value) -> Result<(Found, Update), String> {
+    state(keel).map_err(|e| format!("Keel’s own updates are off: {e}"))?;
+    let os_target = target(Os::CURRENT, std::env::consts::ARCH).ok_or("The apps aren’t available for this system.")?;
+    check_releases(keel, updater, None, semver::Version::new(0, 0, 0), os_target).await?.ok_or_else(|| "No release found.".to_string())
+}
+
+/// Installs an app that isn't installed on this PC with its installer (already downloaded and
+/// verified: [`download_app`]): for the current user, quietly, without starting it
+pub async fn install_new_app(update: &Update, package: Vec<u8>, cache: &Path) -> Result<(), String> {
+    update.verify(&package).map_err(|e| format!("Can’t install it: {e}"))?;
+    let cache = cache.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || match Os::CURRENT {
+        Os::Linux => run_linux_installer(&package, &cache, INSTALLER_TIMEOUT),
+        Os::Windows => run_windows_installer_with(&package, &cache, WINDOWS_INSTALLER_TIMEOUT, &["/S"]),
+        Os::Other => Err("The apps aren’t available for this system.".into()),
+    })
+    .await
+    .map_err(|e| format!("Can’t install it: {e}"))?
+}
+
+/// Where an app's installer put its program for the current user (Linux `~/.local/bin/<binary>`;
+/// Windows `%LOCALAPPDATA%\<Name>\<Name>.exe`, next to its uninstaller), if it's there
+pub fn installed_program(os: Os, name: &str, home: Option<&Path>, local_app_data: Option<&Path>) -> Option<PathBuf> {
+    let candidates: Vec<PathBuf> = match os {
+        Os::Linux => home.map(|h| vec![h.join(".local/bin").join(name.to_lowercase())]).unwrap_or_default(),
+        Os::Windows => local_app_data.map(|d| [format!("{name}.exe"), format!("{}.exe", name.to_lowercase())].iter().map(|exe| d.join(name).join(exe)).collect()).unwrap_or_default(),
+        Os::Other => Vec::new(),
+    };
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Writes `keel-update.json` for an app Keel just installed (until the app writes it itself at its
+/// first start), so Keel updates it from then on
+pub fn write_new_app_info(dir: &Path, version: &str, program: Option<PathBuf>, updater: Value) -> Result<(), String> {
+    let info = UpdateInfo { v: 1, version: version.to_string(), mode: Mode::Installed, program, updater };
+    let text = serde_json::to_vec_pretty(&info).map_err(|e| e.to_string())?;
+    crate::desktop::write_atomic(&dir.join(UPDATE_FILE), &text).map_err(|e| format!("Can’t write {UPDATE_FILE}: {e}"))
 }
 
 /// Downloads the app's update; Tauri's updater verifies its signature (with the app's key, which is
@@ -804,6 +865,11 @@ pub async fn install_app(update: &Update, package: Vec<u8>, dir: &Path, cache: &
 /// Runs an app's NSIS installer (already verified) quietly as an update (`/S /UPDATE`: into the
 /// folder it's installed in, without starting the app), waits for it (at most `timeout`), removes it
 fn run_windows_installer(setup: &[u8], dir: &Path, timeout: Duration) -> Result<(), String> {
+    run_windows_installer_with(setup, dir, timeout, &["/S", "/UPDATE"])
+}
+
+/// Runs an app's NSIS installer (already verified) with `args`, waits for it (at most `timeout`), removes it
+fn run_windows_installer_with(setup: &[u8], dir: &Path, timeout: Duration, args: &[&str]) -> Result<(), String> {
     use std::io::Write;
     let fail = |e: std::io::Error| format!("Can’t run the installer: {e}");
     std::fs::create_dir_all(dir).map_err(fail)?;
@@ -814,7 +880,7 @@ fn run_windows_installer(setup: &[u8], dir: &Path, timeout: Duration) -> Result<
         let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(fail)?;
         file.write_all(setup).and_then(|()| file.sync_all()).map_err(fail)?;
         drop(file);
-        let mut child = std::process::Command::new(&path).args(["/S", "/UPDATE"]).stdin(std::process::Stdio::null()).spawn().map_err(fail)?;
+        let mut child = std::process::Command::new(&path).args(args).stdin(std::process::Stdio::null()).spawn().map_err(fail)?;
         let deadline = Instant::now() + timeout;
         let status = loop {
             if let Some(status) = child.try_wait().map_err(fail)? {
@@ -1134,6 +1200,40 @@ mod tests {
         // a debug build (the tests' local server)
         assert_eq!(config_problem(Some(&http), false), None);
         assert!(off(with(json!({"requireSignedVersion": false})), false).contains("requireSignedVersion"));
+    }
+
+    #[test]
+    fn a_new_app_is_installed_from_its_own_releases_next_to_keels_with_keels_key() {
+        let keel = json!({ "pubkey": "key", "endpoints": ["https://github.com/Matze64x/Keel/releases/latest/download/latest.json"], "requireSignedVersion": true });
+        let updater = new_app_updater(Some(&keel), "Cogito").unwrap();
+        assert_eq!(updater, json!({ "pubkey": "key", "endpoints": ["https://github.com/Matze64x/Cogito/releases/latest/download/latest.json"], "requireSignedVersion": true }));
+        // (what Keel trusts for updates later: the same)
+        let info = UpdateInfo { v: 1, version: "1.0.0".into(), mode: Mode::Installed, program: None, updater };
+        assert_eq!(untrusted(&info, Some(&keel), "Cogito"), None);
+        assert_eq!(new_app_updater(None, "Cogito"), None);
+        assert_eq!(new_app_updater(Some(&json!({ "pubkey": "key", "endpoints": ["https://example.com/latest.json"] })), "Cogito"), None);
+    }
+
+    #[test]
+    fn the_installed_program_is_found_where_the_installers_put_it() {
+        let home = tempfile::tempdir().unwrap();
+        assert_eq!(installed_program(Os::Linux, "Cogito", Some(home.path()), None), None);
+        std::fs::create_dir_all(home.path().join(".local/bin")).unwrap();
+        std::fs::write(home.path().join(".local/bin/cogito"), "").unwrap();
+        assert_eq!(installed_program(Os::Linux, "Cogito", Some(home.path()), None), Some(home.path().join(".local/bin/cogito")));
+        let local = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(local.path().join("Cogito")).unwrap();
+        std::fs::write(local.path().join("Cogito/Cogito.exe"), "").unwrap();
+        assert_eq!(installed_program(Os::Windows, "Cogito", None, Some(local.path())), Some(local.path().join("Cogito/Cogito.exe")));
+        assert_eq!(installed_program(Os::Other, "Cogito", Some(home.path()), Some(local.path())), None);
+    }
+
+    #[test]
+    fn a_new_apps_update_info_is_written_for_keel() {
+        let dir = tempfile::tempdir().unwrap();
+        write_new_app_info(dir.path(), "2026.1215.3", None, json!({ "pubkey": "key" })).unwrap();
+        let info = read_update_info(dir.path()).unwrap().unwrap();
+        assert_eq!((info.version.as_str(), info.mode), ("2026.1215.3", Mode::Installed));
     }
 
     #[test]

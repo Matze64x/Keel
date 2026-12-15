@@ -83,6 +83,14 @@
 		return found ? (found.display ?? found.version) : null;
 	};
 	net.newVersionOf = newerFor;
+	/** Keel installs apps on this PC (its own updates work, and the apps are built for it) */
+	let installsHere = $state(false);
+	void invoke<boolean>('keel_installs_apps')
+		.then((on) => {
+			installsHere = net.installs = on === true;
+			net.sendInventory();
+		})
+		.catch(() => undefined);
 	net.changeProfiles = (identifier, change) => standIns.changeProfiles(identifier, change);
 	net.profilesChangeable = (identifier) => standIns.running(identifier);
 	const ctx: Context = {
@@ -229,7 +237,7 @@
 	});
 
 	const thisPc = $derived(net.info ? { id: net.info.deviceId, name: net.info.name } : null);
-	const grid = $derived(buildGrid({ known, thisPc, thisIp: ipOf(net.info?.address ?? null), apps: apps ?? [], peers: net.peers, sessions: hub.sessions, store: store.data, connected: net.enabled, links: links.linked, newerFor }));
+	const grid = $derived(buildGrid({ known, thisPc, thisIp: ipOf(net.info?.address ?? null), apps: apps ?? [], peers: net.peers, sessions: hub.sessions, store: store.data, connected: net.enabled, links: links.linked, newerFor, installsHere }));
 
 	/** Which apps' stand-ins run (not their sync rounds): told to the other Keels when it changes */
 	const standInsRunning = $derived(

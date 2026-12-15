@@ -156,6 +156,19 @@ impl Locked {
     }
 }
 
+/// Makes a new data folder for an app that never ran (Keel installed it), with its lock file as the
+/// app's latest version leaves it (`STEPS_ASIDE`): it counts as closed from then on. Fails if the
+/// folder exists already.
+pub fn make_folder(dir: &Path) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(parent) = dir.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::create_dir(dir)?;
+    let mut file = OpenOptions::new().write(true).create_new(true).open(dir.join(LOCK_FILE))?;
+    file.write_all(STEPS_ASIDE)
+}
+
 /// Locks a closed app's folder for a change; tells why not otherwise.
 pub fn lock_closed(dir: &Path) -> Result<Locked, AppState> {
     if !dir.join(LOCK_FILE).is_file() {
@@ -180,6 +193,16 @@ pub fn state(dir: &Path) -> AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_keel_makes_for_a_new_app_counts_as_closed_and_is_made_once() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("matze64x.cogito");
+        make_folder(&dir).unwrap();
+        assert_eq!(state(&dir), AppState::Closed);
+        assert!(lock_closed(&dir).unwrap().steps_aside());
+        assert!(make_folder(&dir).is_err());
+    }
 
     #[test]
     fn running_closed_or_unknown() {

@@ -341,6 +341,8 @@ describe('the grid', () => {
 			['iPhone', 'Connected'],
 			['laptop', 'Connected'],
 		]);
+		// (the apps each PC has: no Install offered for those; this PC installs only if Keel can there)
+		expect(grid.rows[0]).toMatchObject({ here: true, installs: false, present: [DISCIPLINE] });
 		// (this PC first, whatever the others are named)
 		ctx.store.putDevice({ id: 'p1', name: 'Android', kind: 'phone' });
 		expect(gridOf(desk, hub, ctx).rows.map((r) => r.device.name)).toEqual(['desk', 'Android', 'laptop']);

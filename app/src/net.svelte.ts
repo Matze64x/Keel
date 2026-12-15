@@ -121,6 +121,8 @@ export interface Peer {
 	readonly ip: string | null;
 	readonly apps: readonly PeerApp[];
 	readonly sessions: readonly PeerSession[];
+	/** Its Keel installs apps there when asked (`t: 'install'`; since 2026-12-15) */
+	readonly installs?: boolean;
 }
 
 /** A phone another PC's Keel gives this PC's copy of an app (the token's hash: the token goes to the phone only) */
@@ -139,7 +141,8 @@ export interface OtherPc {
 }
 
 type Message =
-	| { t: 'inventory'; v: number; name: string; ip: string | null; apps: PeerApp[]; sessions?: PeerSession[] }
+	| { t: 'inventory'; v: number; name: string; ip: string | null; apps: PeerApp[]; sessions?: PeerSession[]; installs?: boolean }
+	| { t: 'install'; v: number; req: string; identifier: string }
 	| { t: 'devices'; v: number; data: unknown }
 	| { t: 'edit'; v: number; req: string; identifier: string; name?: string; dataset?: Dataset; updates?: 'auto' | 'ask'; backup?: { path: string | null } }
 	| { t: 'rename-keel'; v: number; req: string; name: string }
@@ -220,6 +223,8 @@ const NOTHING_SHARED: SharedState = { devices: () => null, sessions: () => [], r
 
 export class KeelNet {
 	info = $state.raw<NetInfo | null>(null);
+	/** Keel installs apps on this PC (told to the other Keels) */
+	installs = false;
 	/** Whether Keel can change one of this PC's apps' profiles now (its stand-in runs) */
 	profilesChangeable: (identifier: string) => boolean = () => false;
 	/** Changes one of this PC's apps' profiles (another Keel asked: through the app's stand-in) */
@@ -423,7 +428,7 @@ export class KeelNet {
 	}
 
 	#inventory(): Message {
-		return { t: 'inventory', v: VERSION, name: this.info?.name ?? 'PC', ip: ipOf(this.info?.address ?? null), apps: this.#apps().map((a) => ({ ...peerApp(a), newVersion: this.newVersionOf(a), changesProfiles: this.profilesChangeable(a.identifier) })), sessions: this.#shared.sessions() };
+		return { t: 'inventory', v: VERSION, name: this.info?.name ?? 'PC', ip: ipOf(this.info?.address ?? null), apps: this.#apps().map((a) => ({ ...peerApp(a), newVersion: this.newVersionOf(a), changesProfiles: this.profilesChangeable(a.identifier) })), sessions: this.#shared.sessions(), installs: this.installs };
 	}
 
 	/** Tells the connected Keels about Keel's device list (after it changed here) */
@@ -457,7 +462,7 @@ export class KeelNet {
 			case 'inventory':
 				this.peers = {
 					...this.peers,
-					[c.peerId]: { id: c.peerId, name: m.name, ip: m.ip, apps: (Array.isArray(m.apps) ? m.apps : []).map(normalized), sessions: (Array.isArray(m.sessions) ? m.sessions : []).map((s: PeerSession) => ({ ...s, profiles: readProfiles(s?.profiles), app: readAppVersion(s?.app) })) },
+					[c.peerId]: { id: c.peerId, name: m.name, ip: m.ip, apps: (Array.isArray(m.apps) ? m.apps : []).map(normalized), sessions: (Array.isArray(m.sessions) ? m.sessions : []).map((s: PeerSession) => ({ ...s, profiles: readProfiles(s?.profiles), app: readAppVersion(s?.app) })), installs: m.installs === true },
 				};
 				return;
 			case 'devices':
@@ -474,13 +479,14 @@ export class KeelNet {
 			case 'edit':
 			case 'rename-keel':
 			case 'profiles':
+			case 'install':
 				void this.#change(c, m);
 				return;
 		}
 	}
 
 	/** Another Keel's request to change one of this PC's apps */
-	async #change(c: { peerId: string; send: (m: Message) => void }, m: Message & { t: 'link' | 'unlink' | 'link-phone' | 'unlink-phone' | 'edit' | 'rename-keel' | 'profiles' }): Promise<void> {
+	async #change(c: { peerId: string; send: (m: Message) => void }, m: Message & { t: 'link' | 'unlink' | 'link-phone' | 'unlink-phone' | 'edit' | 'rename-keel' | 'profiles' | 'install' }): Promise<void> {
 		const from = this.peers[c.peerId]?.name ?? c.peerId;
 		const what =
 			m.t === 'link'
@@ -495,6 +501,8 @@ export class KeelNet {
 								? `change ${m.name ? `this PC’s name to “${m.name}”` : m.dataset ? `the data set’s name to “${m.dataset.name}”` : m.updates ? `Updates to ${m.updates}` : `the backup to ${m.backup?.path ?? 'off'}`} in ${m.identifier}`
 								: m.t === 'profiles'
 									? `change the profiles of ${m.identifier} (${m.change?.op})`
+									: m.t === 'install'
+										? `install ${m.identifier}`
 									: `rename this PC “${m.name}”`;
 		try {
 			if (m.t === 'link') await this.#invoke('keel_link_pc', { identifier: m.identifier, pc: m.pc });
@@ -512,6 +520,8 @@ export class KeelNet {
 						backupOff: m.backup !== undefined && m.backup.path === null,
 					});
 				}
+			} else if (m.t === 'install') {
+				await this.#invoke('keel_app_install', { identifier: m.identifier });
 			} else if (m.t === 'profiles') {
 				const change = readProfileChange(m.change);
 				if (!change) throw new Error('That change isn’t valid.');
@@ -539,7 +549,9 @@ export class KeelNet {
 			| { t: 'unlink-phone'; identifier: string; phoneId: string }
 			| { t: 'edit'; identifier: string; name?: string; dataset?: Dataset; updates?: 'auto' | 'ask'; backup?: { path: string | null } }
 			| { t: 'rename-keel'; name: string }
-			| { t: 'profiles'; identifier: string; change: ProfileChange },
+			| { t: 'profiles'; identifier: string; change: ProfileChange }
+			| { t: 'install'; identifier: string },
+		timeout = ANSWER_MS,
 	): Promise<void> {
 		const c = [...this.#connections.values()].find((x) => x.peerId === peerId);
 		if (!c) throw new Error('That PC isn’t connected any more.');
@@ -548,7 +560,7 @@ export class KeelNet {
 			this.#waiting.set(req, { peerId, resolve });
 			setTimeout(() => {
 				if (this.#waiting.delete(req)) resolve({ kind: 'lost' });
-			}, ANSWER_MS);
+			}, timeout);
 		});
 		c.send({ ...message, v: VERSION, req } as Message);
 		const result = await answer;
