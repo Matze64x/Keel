@@ -23,53 +23,76 @@
 </script>
 
 <div class="app-section">
-	<p class="muted version">Version {APP_VERSION}</p>
-	{#if updates.supported}
-		<div class="row">
-			{#if updates.available && updates.manual}
-				<button type="button" class="primary" disabled={updates.busy} onclick={() => void updates.apply()}>Download</button>
-				<span class="muted">Version {updates.newVersion} available.</span>
-			{:else if updates.available}
-				<button type="button" class="primary" disabled={updates.busy} onclick={() => void updates.apply()}>{updates.updating ? 'Updating…' : 'Update'}</button>
-				<span class="muted">New version available.</span>
-			{:else}
-				<button type="button" disabled={updates.busy} onclick={() => void updates.check()}>Check for updates</button>
-				{#if updates.checked !== null && !updates.busy}<span class="muted">Up to date.</span>{/if}
-			{/if}
-		</div>
-		{#if updates.failure}<p class="error" role="alert">{updates.failure}</p>{/if}
-		<!-- (a portable desktop copy never updates itself: no choice) -->
-		{#if !updates.manual}
-			<div class="choice">
-				<span class="label">Updates</span>
-				<Segmented
-					label="Updates"
-					options={[
-						{ value: 'auto', label: 'Automatic' },
-						{ value: 'ask', label: 'Manual' },
-					]}
-					bind:value={() => (updates.automatic ? 'auto' : 'ask'), (v) => void updates.setAutomatic(v === 'auto')}
-				/>
-				<p class="muted note">On this device only.</p>
+	<div class="card">
+		<p class="version"><span class="muted">Version</span> {APP_VERSION}</p>
+		{#if updates.supported}
+			<div class="row">
+				{#if updates.available && updates.manual}
+					<button type="button" class="primary" disabled={updates.busy} onclick={() => void updates.apply()}>Download</button>
+					<span class="muted">Version {updates.newVersion} available.</span>
+				{:else if updates.available}
+					<button type="button" class="primary" disabled={updates.busy} onclick={() => void updates.apply()}>{updates.updating ? 'Updating…' : 'Update'}</button>
+					<span class="muted">New version available.</span>
+				{:else}
+					<button type="button" disabled={updates.busy} onclick={() => void updates.check()}>Check for updates</button>
+					{#if updates.checked !== null && !updates.busy}<span class="muted">Up to date.</span>{/if}
+				{/if}
 			</div>
+			{#if updates.failure}<p class="error" role="alert">{updates.failure}</p>{/if}
+			<!-- (a portable desktop copy never updates itself: no choice) -->
+			{#if !updates.manual}
+				<div class="choice">
+					<span class="label">Updates</span>
+					<Segmented
+						label="Updates"
+						options={[
+							{ value: 'auto', label: 'Automatic' },
+							{ value: 'ask', label: 'Manual' },
+						]}
+						bind:value={() => (updates.automatic ? 'auto' : 'ask'), (v) => void updates.setAutomatic(v === 'auto')}
+					/>
+					<p class="muted small">On this device only.</p>
+				</div>
+			{/if}
 		{/if}
-	{/if}
-	<div class="button-row">
-		<button type="button" onclick={() => void copyLog()}>Copy log</button>
-		<OpenSourceLicenses />
 	</div>
-	<LogView />
+	<div class="card">
+		<div class="button-row">
+			<button type="button" onclick={() => void copyLog()}>Copy log</button>
+			<OpenSourceLicenses />
+		</div>
+		<LogView />
+	</div>
 </div>
 
 <style>
 	.app-section {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 0.75rem;
+	}
+	.card {
 		display: flex;
 		flex-direction: column;
 		align-items: flex-start;
 		gap: 0.75rem;
+		padding: 0.9rem 1rem;
+		background: var(--surface);
+		border: 1px solid var(--border);
+		border-radius: 0.75rem;
+	}
+	/* (the log, when opened, takes the card's width) */
+	.card > :global(:last-child) {
+		align-self: stretch;
 	}
 	p {
 		margin: 0;
+	}
+	.muted {
+		color: var(--muted);
+	}
+	.version {
+		font-variant-numeric: tabular-nums;
 	}
 	.row {
 		display: flex;
@@ -83,7 +106,10 @@
 		align-items: flex-start;
 		gap: 0.35rem;
 	}
-	.note {
+	.label {
+		color: var(--muted);
+	}
+	.small {
 		font-size: 0.85rem;
 	}
 	.error {

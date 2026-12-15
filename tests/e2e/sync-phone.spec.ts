@@ -245,7 +245,7 @@ test('pairing with a PC by its code, then syncing both ways; after a restart it 
 	const report = page.getByRole('status').filter({ hasText: 'Synced with Desk. Notes: 2 added.' });
 	await expect(report).toBeVisible();
 	await report.getByRole('button', { name: 'Dismiss' }).click();
-	await dialog.getByRole('button', { name: 'Done' }).click();
+	await dialog.getByRole('button', { name: 'Close', exact: true }).click();
 
 	// on the wire as the desktop app expects it
 	const [first] = [...pc.connections.values()];
@@ -329,7 +329,7 @@ test('a PC that doesn’t answer yet is tried again soon: the pauses grow to 10 
 	await page.getByRole('switch', { name: 'Sync' }).check();
 	const dialog = await typeCode(page, CODE);
 	await expect(own(dialog.getByRole('status'))).toHaveText('Paired with Desk.');
-	await dialog.getByRole('button', { name: 'Done' }).click();
+	await dialog.getByRole('button', { name: 'Close', exact: true }).click();
 
 	// restarted while the PC isn't ready: it refuses the first four tries
 	let refused = 0;
@@ -354,7 +354,7 @@ test('“Connect now” tries again right away instead of after the pause', asyn
 	await page.getByRole('switch', { name: 'Sync' }).check();
 	const dialog = await typeCode(page, CODE);
 	await expect(own(dialog.getByRole('status'))).toHaveText('Paired with Desk.');
-	await dialog.getByRole('button', { name: 'Done' }).click();
+	await dialog.getByRole('button', { name: 'Close', exact: true }).click();
 
 	// the PC refuses until it's ready; the pause after the second try is 5 s (the clock stands still)
 	let refused = 0;
@@ -378,7 +378,7 @@ test('the log says why a connection attempt failed, and when the next one comes'
 	await page.getByRole('switch', { name: 'Sync' }).check();
 	const dialog = await typeCode(page, CODE);
 	await expect(own(dialog.getByRole('status'))).toHaveText('Paired with Desk.');
-	await dialog.getByRole('button', { name: 'Done' }).click();
+	await dialog.getByRole('button', { name: 'Close', exact: true }).click();
 	pc.reply = (first) => (first.t === 'auth' ? { t: 'denied', reason: 'Not ready.' } : { t: 'ok', id: PC_ID, name: 'Desk' });
 	// (saved 2 s after a line, or when the app goes to the background; a reload right away doesn't wait for it)
 	await page.evaluate(() => (window as never as { __keelLog: { flush(): Promise<void> } }).__keelLog.flush());
@@ -402,7 +402,7 @@ test('a PC that keeps refusing gives a few log lines, not some for every try; co
 	await page.getByRole('switch', { name: 'Sync' }).check();
 	const dialog = await typeCode(page, CODE);
 	await expect(own(dialog.getByRole('status'))).toHaveText('Paired with Desk.');
-	await dialog.getByRole('button', { name: 'Done' }).click();
+	await dialog.getByRole('button', { name: 'Close', exact: true }).click();
 
 	let refused = 0;
 	let ready = false;
@@ -496,7 +496,7 @@ test('Keel answering in the PC app’s place gives the phone another PC; the pho
 	await page.getByRole('switch', { name: 'Sync' }).check();
 	const dialog = await typeCode(page, CODE);
 	await expect(own(dialog.getByRole('status'))).toHaveText('Paired with Desk.');
-	await dialog.getByRole('button', { name: 'Done' }).click();
+	await dialog.getByRole('button', { name: 'Close', exact: true }).click();
 	await expect(syncState(page)).toHaveText('1 connected');
 
 	// next time Keel answers on the PC (the app there is closed)
@@ -530,7 +530,7 @@ test('Keel answering in the PC app’s place gives the phone another PC; the pho
 	const settings = await openSettings(page);
 	await expect(own(settings.getByRole('status')).filter({ hasText: 'Keel on Desk' })).toHaveText('Keel on Desk added Laptop.');
 	await expect(settings.getByText('Laptop', { exact: true })).toBeVisible();
-	await settings.getByRole('button', { name: 'Done' }).click();
+	await settings.getByRole('button', { name: 'Close', exact: true }).click();
 });
 
 test('Keel renames the phone and its data set and sets its Updates choice while connected; the phone answers with all three', async ({ page }) => {
@@ -541,7 +541,7 @@ test('Keel renames the phone and its data set and sets its Updates choice while 
 	await page.getByRole('switch', { name: 'Sync' }).check();
 	const dialog = await typeCode(page, CODE);
 	await expect(own(dialog.getByRole('status'))).toHaveText('Paired with Desk.');
-	await dialog.getByRole('button', { name: 'Done' }).click();
+	await dialog.getByRole('button', { name: 'Close', exact: true }).click();
 	await expect(syncState(page)).toHaveText('1 connected');
 	// (the phone's data set, from its hello)
 	const hello = () => [...pc.connections.values()].at(-1)?.messages.find((m) => m.startsWith('{"type":"hello"'));
@@ -576,7 +576,7 @@ async function handedLaptop(page: Page, pc: Pc) {
 	await page.getByRole('switch', { name: 'Sync' }).check();
 	const dialog = await typeCode(page, CODE);
 	await expect(own(dialog.getByRole('status'))).toHaveText('Paired with Desk.');
-	await dialog.getByRole('button', { name: 'Done' }).click();
+	await dialog.getByRole('button', { name: 'Close', exact: true }).click();
 	await expect(syncState(page)).toHaveText('1 connected');
 	const { token: _, ...laptop } = { pcId: '00000000000000bb', name: 'Laptop', ip: '192.168.1.21', port: 47680, ufrag: 'lapufrag', pass: 'lappassword0123456789abc', fingerprint: '0d'.repeat(32), token: '' };
 	pc.keel = { type: 'keel', v: 1, from: 'Desk', add: [laptop], remove: [] };

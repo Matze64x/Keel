@@ -47,7 +47,7 @@
 	}
 </script>
 
-<SettingsSection title="Days">
+<SettingsSection title="Days" value="{weekStart === 7 ? 'Sun' : 'Mon'} · {time(dayStart)}">
 	<label for="{id}-day">New day starts at</label>
 	<select id="{id}-day" {disabled} value={dayStart} onchange={(e) => change(e.currentTarget, { dayStart: Number(e.currentTarget.value) })}>
 		{#each dayStarts as minutes (minutes)}

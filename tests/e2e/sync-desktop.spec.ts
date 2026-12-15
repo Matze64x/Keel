@@ -465,7 +465,7 @@ test('closing Settings stops other PCs from pairing and cancels a pairing under 
 	const dialog = await openDevices(page);
 	await dialog.getByRole('list', { name: 'PCs on this network' }).getByRole('button', { name: 'Pair' }).click();
 	await expect(dialog.getByRole('button', { name: 'Pairing…' })).toBeDisabled();
-	await dialog.getByRole('button', { name: 'Done' }).click();
+	await dialog.getByRole('button', { name: 'Close', exact: true }).click();
 	await expect.poll(async () => (await fake(page)).calls).toEqual(expect.arrayContaining(['allowed false', 'cancel']));
 	// an attempt nobody saw here isn't reported
 	await emit(page, 'sync-pc-pairing', { state: 'failed', reason: 'The connection to Stranger ended.' });
@@ -480,13 +480,13 @@ test('networking is off at every start; the header switch turns it on and off', 
 	let dialog = await openDevices(page);
 	await expect(dialog).toContainText('Turn on sync at the top to pair.');
 	await expect(dialog.getByRole('button', { name: 'Pair a phone' })).toBeDisabled();
-	await dialog.getByRole('button', { name: 'Done' }).click();
+	await dialog.getByRole('button', { name: 'Close', exact: true }).click();
 
 	await syncSwitch(page).check();
 	await expect(syncState(page)).toHaveText('Sync on');
 	dialog = await openDevices(page);
 	await expect(dialog.getByRole('button', { name: 'Pair a phone' })).toBeEnabled();
-	await dialog.getByRole('button', { name: 'Done' }).click();
+	await dialog.getByRole('button', { name: 'Close', exact: true }).click();
 
 	await syncSwitch(page).uncheck();
 	await expect.poll(async () => (await fake(page)).calls).toEqual(expect.arrayContaining(['enabled true', 'enabled false']));
@@ -794,7 +794,7 @@ test('Keel syncs for the app: its commands go to Keel, it takes over the connect
 	await data.getByRole('button', { name: 'Delete…' }).click();
 	await expect(page.getByRole('dialog', { name: 'Delete “Mine”?' })).toContainText('Deletes it on this device and on every device it syncs with.');
 	await page.getByRole('dialog', { name: 'Delete “Mine”?' }).getByRole('button', { name: 'Cancel' }).click();
-	await settings.getByRole('button', { name: 'Done' }).click();
+	await settings.getByRole('button', { name: 'Close', exact: true }).click();
 	// Keel quits: the app says so, and offers to sync by itself again
 	await emit(page, 'keel-local', { event: 'closed' });
 	await expect(page.getByText('Waiting for Keel')).toBeVisible();

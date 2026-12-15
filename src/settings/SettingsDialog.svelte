@@ -2,8 +2,9 @@
 	The Settings dialog, the same in every app and always in this order: Appearance (the theme, then
 	the app's own appearance settings, `appearance`), the app's own sections (`children`, each a
 	SettingsSection or DaysSection), Sync (keel/sync's Devices), Data (DataSection), App
-	(AppSection), Done. A menu: the main page has a button per section, each opens as a pane with a
-	way back (`section`: the one open at first; Escape closes the dialog). Section titles are their
+	(AppSection). A menu: the main page has a row per section (in three groups: Appearance and the
+	app's own, Sync and Data, App), each opens as a pane with a way back in the title bar (`section`:
+	the one open at first; the × or Escape closes the dialog). Section titles are their
 	keys: each must be unique (the app's own mustn't be Appearance, Sync, Data or App). Changes apply
 	at once.
 
@@ -14,11 +15,11 @@
 <script lang="ts" generics="D extends object, S">
 	import { tick, untrack, type Snippet } from 'svelte';
 	import Devices from '../sync/Devices.svelte';
-	import type { DesktopSync } from '../sync/desktop-sync.svelte';
+	import { DesktopSync } from '../sync/desktop-sync.svelte';
 	import type { PhoneSync } from '../sync/phone-sync.svelte';
 	import Modal from '../ui/Modal.svelte';
 	import ThemeSetting from '../ui/ThemeSetting.svelte';
-	import type { ThemeChoice } from '../ui/theme.svelte';
+	import { THEME_CHOICES, type ThemeChoice } from '../ui/theme.svelte';
 	import type { Updates } from '../updates/updates.svelte';
 	import AppSection from './AppSection.svelte';
 	import DataSection from './DataSection.svelte';
@@ -82,9 +83,23 @@
 		const from = open;
 		open = title;
 		await tick();
-		if (title !== null) content?.querySelector<HTMLElement>('.back')?.focus();
+		if (title !== null) content?.closest('dialog')?.querySelector<HTMLElement>('.settings-back')?.focus();
 		else [...(content?.querySelectorAll<HTMLElement>('.settings-entry') ?? [])].find((e) => e.dataset['title'] === from)?.focus();
 	}
+
+	/** What the menu's rows show on the right: the choices made, what's paired, the profile shown */
+	const themeValue = $derived(THEME_CHOICES.find((c) => c.value === theme)?.label ?? '');
+	const syncValue = $derived.by(() => {
+		const desktop = sync instanceof DesktopSync ? sync : null;
+		const on = sync.enabled || (desktop?.viaKeel ?? false);
+		const count = (n: number, one: string) => (n === 0 ? '' : `${n} ${one}${n === 1 ? '' : 's'}`);
+		const parts = desktop ? [count(desktop.phones.length, 'phone'), count(desktop.pcs.length, 'PC')] : [count((sync as PhoneSync<D, S>).pairings.length, 'PC')];
+		const paired = parts.filter(Boolean).join(' · ');
+		// (what's paired also while it's off: e.g. a PC's switch is off at every start)
+		return on ? paired || 'On' : paired ? `Off · ${paired}` : 'Off';
+	});
+	const dataValue = $derived((void workspace.profilesRevision, workspace.dataset?.name ?? ''));
+	const appValue = $derived(updates.available ? 'Update available' : '');
 	provideMenu({
 		get open() {
 			return open;
@@ -93,38 +108,61 @@
 	});
 </script>
 
-<Modal title="Settings" top {onclose}>
+{#snippet back()}
+	<button type="button" class="settings-back" onclick={() => void show(null)}><span aria-hidden="true">‹</span> Settings</button>
+{/snippet}
+
+<Modal title="Settings" top {onclose} lead={open !== null ? back : undefined} titleHidden={open !== null} style="background: var(--bg)">
 	<div class="settings" class:pane={open !== null} bind:this={content}>
-		{#if open !== null}<button type="button" class="back" onclick={() => void show(null)}><span aria-hidden="true">‹</span> Settings</button>{/if}
-		<SettingsSection title="Appearance">
-			<ThemeSetting bind:value={theme} />
-			{@render appearance?.()}
-		</SettingsSection>
-		{@render children?.()}
-		<SettingsSection title="Sync" bare><Devices {sync} {formatDate} /></SettingsSection>
-		<DataSection {workspace} {busy} {loadFailed} syncing={sync.enabled && !('viaKeel' in sync && sync.viaKeel)} refills={'viaKeel' in sync && sync.viaKeel} {clears} {shortcuts} {onimport} {onexport} {onclear} />
-		<SettingsSection title="App">
-			<AppSection {updates} />
-		</SettingsSection>
-		<div class="buttons"><button type="button" class="primary" onclick={onclose}>Done</button></div>
+		<div class="group">
+			<SettingsSection title="Appearance" value={themeValue}>
+				<ThemeSetting bind:value={theme} />
+				{@render appearance?.()}
+			</SettingsSection>
+			{@render children?.()}
+		</div>
+		<div class="group">
+			<SettingsSection title="Sync" bare value={syncValue}><Devices {sync} {formatDate} /></SettingsSection>
+			<DataSection {workspace} {busy} {loadFailed} syncing={sync.enabled && !('viaKeel' in sync && sync.viaKeel)} refills={'viaKeel' in sync && sync.viaKeel} {clears} {shortcuts} value={dataValue} {onimport} {onexport} {onclear} />
+		</div>
+		<div class="group">
+			<SettingsSection title="App" cards value={appValue}>
+				<AppSection {updates} />
+			</SettingsSection>
+		</div>
 	</div>
 </Modal>
 
 <style>
 	.settings {
 		display: grid;
-		gap: 0.5rem;
-	}
-	.settings.pane {
 		gap: 1rem;
 	}
-	.back {
-		justify-self: start;
-		min-height: var(--tap, auto);
+	/* the main page: each group's rows on one card */
+	.settings:not(.pane) .group {
+		display: grid;
+		background: var(--surface);
+		border: 1px solid var(--border);
+		border-radius: 0.75rem;
+		overflow: hidden;
 	}
-	.buttons {
-		display: flex;
-		justify-content: flex-end;
-		gap: 0.5rem;
+	.settings.pane .group {
+		display: contents;
+	}
+	.settings-back {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.2rem;
+		min-height: var(--tap, 2.5rem);
+		padding: 0 0.25rem;
+		margin-inline-start: -0.25rem;
+		border: none;
+		background: none;
+		color: var(--accent);
+		font-size: 1rem;
+	}
+	.settings-back span {
+		font-size: 1.4rem;
+		line-height: 1;
 	}
 </style>

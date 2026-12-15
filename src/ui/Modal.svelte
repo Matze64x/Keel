@@ -17,6 +17,8 @@
 		compact = false,
 		top = false,
 		closeButton = true,
+		lead,
+		titleHidden = false,
 		style,
 		children,
 	}: {
@@ -29,6 +31,10 @@
 		top?: boolean;
 		/** An × next to the title (labeled "Close"), which stays on top while the dialog scrolls; default true, the apps' one way out of every dialog on a phone */
 		closeButton?: boolean;
+		/** Drawn at the start of the title bar, before the title (e.g. a way back: Settings' "‹ Settings" in a pane); only with the close button (`closeButton`) */
+		lead?: Snippet;
+		/** The title only names the dialog (for screen readers), it isn't shown (e.g. a pane that shows its own heading) */
+		titleHidden?: boolean;
 		/** Inline style for the dialog, e.g. CSS variables for a different accent color */
 		style?: string | undefined;
 		children: Snippet;
@@ -102,11 +108,12 @@
 >
 	{#if closeButton}
 		<div class="title-bar">
-			<h2 {id}>{title}</h2>
+			{@render lead?.()}
+			<h2 {id} class:hidden={titleHidden}>{title}</h2>
 			<button type="button" class="close" aria-label="Close" title={touchFirst ? 'Close' : 'Close (Esc)'} onclick={onclose}>×</button>
 		</div>
 	{:else}
-		<h2 {id}>{title}</h2>
+		<h2 {id} class:hidden={titleHidden}>{title}</h2>
 	{/if}
 	{@render children()}
 </dialog>
@@ -152,12 +159,22 @@
 		gap: 0.5rem;
 		margin: -1.25rem -1.25rem 1rem;
 		padding: 1.25rem 1.25rem 0.5rem;
-		background: var(--surface);
+		/* (the dialog's own: a dialog drawn in another color, e.g. Settings on --bg, keeps one color) */
+		background: inherit;
 	}
 	.title-bar h2 {
 		margin: 0;
 	}
+	h2.hidden {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
 	.close {
+		margin-inline-start: auto;
 		flex: none;
 		min-width: 2.75rem;
 		min-height: 2.75rem;

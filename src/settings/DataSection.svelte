@@ -26,6 +26,7 @@
 		refills = false,
 		clears,
 		shortcuts,
+		value = '',
 		onimport,
 		onexport,
 		onclear,
@@ -39,6 +40,8 @@
 		refills?: boolean;
 		clears: string;
 		shortcuts: boolean;
+		/** What Settings' menu row shows (the profile shown) */
+		value?: string;
 		onimport: () => void;
 		onexport: () => void;
 		onclear: () => void;
@@ -110,73 +113,87 @@
 	}
 </script>
 
-<SettingsSection title="Data">
-	{#if workspace.hasProfile}
-		<form class="dataset" onsubmit={renameDataset}>
-			<label for="dataset-name">Profile</label>
-			<input id="dataset-name" type="text" autocomplete="off" maxlength="64" placeholder="Not named yet" disabled={busy} bind:value={datasetName} />
-			<button type="submit" disabled={busy || datasetName.trim() === '' || datasetName.trim() === (workspace.dataset?.name ?? '')}>Rename</button>
-		</form>
-	{/if}
-	{#if datasetFailure}<p class="error" role="alert">{datasetFailure}</p>{/if}
-	{#if profiles.length > 1}
-		<ul class="profiles" aria-label="Profiles">
-			{#each profiles as p (p.pid)}
-				<li>
-					<span class="name">{nameOf(p)}</span>
-					<!-- (the buttons wrap as one, under the name, when the row is too narrow) -->
-					<span class="actions">
-					{#if p.current}
-						<span class="muted">{workspace.showFailed ? 'can’t be read' : 'shown'}</span>
-					{/if}
-					{#if !p.current || workspace.showFailed}
-						<!-- (also when the shown one can't be read: another one is the way out) -->
-						<button type="button" aria-label={`Show ${nameOf(p)}`} disabled={busy && !loadFailed} onclick={() => profileAction(() => workspace.switchProfile(p.pid))}>Show</button>
-					{/if}
-					<button type="button" aria-label={`Merge ${nameOf(p)} into…`} disabled={busy || workspace.showFailed} onclick={() => (merging = { pid: p.pid, name: nameOf(p) })}>Merge into…</button>
-					<button type="button" class="danger" aria-label={`Delete ${nameOf(p)}…`} disabled={busy && !loadFailed} onclick={() => (confirmingDelete = { pid: p.pid, name: p.dataset?.name ?? null })}>Delete…</button>
-					</span>
-				</li>
-			{/each}
-		</ul>
-	{/if}
-	{#if creating}
-		<form class="dataset" onsubmit={createProfile}>
-			<label for="new-profile">New profile</label>
-			<!-- svelte-ignore a11y_autofocus -->
-			<input id="new-profile" type="text" autocomplete="off" maxlength="64" placeholder="Name" autofocus bind:value={newName} />
-			<button type="submit" disabled={newName.trim() === '' || making}>Make</button>
-			<button type="button" onclick={() => (creating = false)}>Cancel</button>
-		</form>
-	{/if}
-	{#if profileFailure}<p class="error" role="alert">{profileFailure}</p>{/if}
-	<div class="button-row">
-		<button type="button" disabled={busy || workspace.showFailed || !workspace.hasProfile} title={shortcuts ? displayKeys('Mod+o') : undefined} onclick={onimport}>Import</button>
-		<button type="button" disabled={busy || workspace.showFailed || !workspace.hasProfile} title={shortcuts ? displayKeys('Mod+s') : undefined} onclick={onexport}>Export</button>
-		{#if !creating}<button type="button" disabled={busy && !loadFailed} onclick={() => (creating = true)}>New profile…</button>{/if}
-		{#if profiles.length === 1}<button type="button" class="danger" disabled={busy} onclick={() => (confirmingDelete = { pid: profiles[0]!.pid, name: profiles[0]!.dataset?.name ?? null })}>Delete…</button>{/if}
-		<!-- (only data that can't be read: anything else is a profile, deleted everywhere) -->
-		{#if loadFailed}<button type="button" class="danger" disabled={syncing} onclick={() => (confirmingClear = true)}>Clear data…</button>{/if}
-	</div>
-	{#if loadFailed && syncing}<p class="muted file">To clear the data, turn off sync first.</p>{/if}
-	{#if workspace.isDesktop}
-		<h4>Backup file</h4>
-		{#if workspace.backupPath}
-			<code class="path copyable">{workspace.backupPath}</code>
-			<div class="row">
-				<button type="button" onclick={chooseBackup}>Change…</button>
-				<button type="button" onclick={() => void workspace.setBackupPath(null)}>Turn off</button>
-			</div>
-		{:else}
-			<div class="row"><button type="button" onclick={chooseBackup}>Choose…</button></div>
+<SettingsSection title="Data" cards {value}>
+	<h4 class="group-label">{profiles.length > 1 ? 'Profiles' : 'Profile'}</h4>
+	<div class="card">
+		{#if workspace.hasProfile}
+			<form class="dataset" onsubmit={renameDataset}>
+				<label for="dataset-name">Profile</label>
+				<input id="dataset-name" type="text" autocomplete="off" maxlength="64" placeholder="Not named yet" disabled={busy} bind:value={datasetName} />
+				<button type="submit" disabled={busy || datasetName.trim() === '' || datasetName.trim() === (workspace.dataset?.name ?? '')}>Rename</button>
+			</form>
 		{/if}
-		{#if failure ?? workspace.backupError}<p class="error" role="alert">{failure ?? workspace.backupError}</p>{/if}
+		{#if datasetFailure}<p class="error" role="alert">{datasetFailure}</p>{/if}
+		{#if profiles.length > 1}
+			<ul class="profiles" aria-label="Profiles">
+				{#each profiles as p (p.pid)}
+					<li>
+						<span class="name">{nameOf(p)}</span>
+						<!-- (the buttons wrap as one, under the name, when the row is too narrow) -->
+						<span class="actions">
+						{#if p.current}
+							<span class="tag" class:bad={workspace.showFailed}>{workspace.showFailed ? 'can’t be read' : 'shown'}</span>
+						{/if}
+						{#if !p.current || workspace.showFailed}
+							<!-- (also when the shown one can't be read: another one is the way out) -->
+							<button type="button" aria-label={`Show ${nameOf(p)}`} disabled={busy && !loadFailed} onclick={() => profileAction(() => workspace.switchProfile(p.pid))}>Show</button>
+						{/if}
+						<button type="button" aria-label={`Merge ${nameOf(p)} into…`} disabled={busy || workspace.showFailed} onclick={() => (merging = { pid: p.pid, name: nameOf(p) })}>Merge into…</button>
+						<button type="button" class="danger" aria-label={`Delete ${nameOf(p)}…`} disabled={busy && !loadFailed} onclick={() => (confirmingDelete = { pid: p.pid, name: p.dataset?.name ?? null })}>Delete…</button>
+						</span>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+		{#if creating}
+			<form class="dataset" onsubmit={createProfile}>
+				<label for="new-profile">New profile</label>
+				<!-- svelte-ignore a11y_autofocus -->
+				<input id="new-profile" type="text" autocomplete="off" maxlength="64" placeholder="Name" autofocus bind:value={newName} />
+				<button type="submit" disabled={newName.trim() === '' || making}>Make</button>
+				<button type="button" onclick={() => (creating = false)}>Cancel</button>
+			</form>
+		{/if}
+		{#if profileFailure}<p class="error" role="alert">{profileFailure}</p>{/if}
+		{#if !creating || profiles.length === 1}
+			<div class="button-row">
+				{#if !creating}<button type="button" disabled={busy && !loadFailed} onclick={() => (creating = true)}>New profile…</button>{/if}
+				{#if profiles.length === 1}<button type="button" class="danger" disabled={busy} onclick={() => (confirmingDelete = { pid: profiles[0]!.pid, name: profiles[0]!.dataset?.name ?? null })}>Delete…</button>{/if}
+			</div>
+		{/if}
+	</div>
+
+	<h4 class="group-label">File</h4>
+	<div class="card">
+		<div class="button-row">
+			<button type="button" disabled={busy || workspace.showFailed || !workspace.hasProfile} title={shortcuts ? displayKeys('Mod+o') : undefined} onclick={onimport}>Import</button>
+			<button type="button" disabled={busy || workspace.showFailed || !workspace.hasProfile} title={shortcuts ? displayKeys('Mod+s') : undefined} onclick={onexport}>Export</button>
+			<!-- (only data that can't be read: anything else is a profile, deleted everywhere) -->
+			{#if loadFailed}<button type="button" class="danger" disabled={syncing} onclick={() => (confirmingClear = true)}>Clear data…</button>{/if}
+		</div>
+		{#if loadFailed && syncing}<p class="muted small file">To clear the data, turn off sync first.</p>{/if}
+	</div>
+
+	{#if workspace.isDesktop}
+		<h4 class="group-label">Backup file</h4>
+		<div class="card">
+			{#if workspace.backupPath}
+				<code class="path copyable">{workspace.backupPath}</code>
+				<div class="button-row">
+					<button type="button" onclick={chooseBackup}>Change…</button>
+					<button type="button" onclick={() => void workspace.setBackupPath(null)}>Turn off</button>
+				</div>
+			{:else}
+				<div class="button-row"><button type="button" onclick={chooseBackup}>Choose…</button></div>
+			{/if}
+			{#if failure ?? workspace.backupError}<p class="error" role="alert">{failure ?? workspace.backupError}</p>{/if}
+		</div>
 		<p class="muted note">Updated a few seconds after each change. To restore it, import it.</p>
 	{/if}
 	{#if location}
 		{#await location then where}
 			{#if where}
-				<p class="muted where">
+				<p class="muted note where">
 					{where.portable ? 'Data folder (portable):' : 'Data folder:'}
 					<code class="copyable">{where.path}</code>
 				</p>
@@ -247,29 +264,80 @@
 {/if}
 
 <style>
+	.group-label {
+		margin: 0.25rem 0.25rem -0.4rem;
+		font-size: 0.8rem;
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+		color: var(--muted);
+	}
+	.card {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 0.6rem;
+		padding: 0.9rem 1rem;
+		background: var(--surface);
+		border: 1px solid var(--border);
+		border-radius: 0.75rem;
+	}
+	.card p {
+		margin: 0;
+	}
+	.note {
+		margin: -0.35rem 0.25rem 0;
+		font-size: 0.85rem;
+	}
+	.muted {
+		color: var(--muted);
+	}
+	.small {
+		font-size: 0.85rem;
+	}
+	.error {
+		color: var(--negative);
+	}
 	.profiles {
 		list-style: none;
-		margin: 0;
+		margin: 0 -1rem;
 		padding: 0;
 		display: grid;
-		gap: 0.35rem;
 	}
 	.profiles li {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.5rem;
+		padding: 0.5rem 1rem;
+		border-top: 1px solid var(--border);
+	}
+	.profiles li:last-child {
+		border-bottom: 1px solid var(--border);
 	}
 	.profiles .name {
 		flex: 1;
 		min-width: 6rem;
 		overflow-wrap: anywhere;
+		font-weight: 500;
 	}
 	.profiles .actions {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.5rem;
 		margin-left: auto;
+	}
+	.tag {
+		font-size: 0.8rem;
+		font-weight: 600;
+		padding: 0.1rem 0.55rem;
+		border-radius: 999px;
+		color: var(--positive);
+		background: color-mix(in srgb, var(--positive) 14%, transparent);
+	}
+	.tag.bad {
+		color: var(--negative);
+		background: color-mix(in srgb, var(--negative) 14%, transparent);
 	}
 	.choices {
 		display: grid;
@@ -287,16 +355,12 @@
 	.dataset label {
 		color: var(--muted);
 	}
-	h4 {
-		margin: 0.5rem 0 0;
-		font-size: 1rem;
-	}
 	.file {
 		overflow-wrap: anywhere;
 	}
-	.row {
-		display: flex;
-		gap: 0.5rem;
+	.path {
+		font-size: 0.85rem;
+		color: var(--muted);
 	}
 	.path,
 	.where code {

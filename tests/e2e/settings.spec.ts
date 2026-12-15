@@ -21,10 +21,15 @@ test.beforeEach(async ({ page }) => {
 	await makeProfile(page);
 });
 
-test('a menu of the sections in their order: Appearance, the app’s sections, Sync, Data, App; each opens as a pane with a way back; Done closes', async ({ page }) => {
+test('a menu of the sections in their order: Appearance, the app’s sections, Sync, Data, App, with their values; each opens as a pane with a way back; the × closes', async ({ page }) => {
 	const settings = await openSettings(page);
 	const entries = settings.locator('.settings-entry');
-	await expect(entries).toHaveText(['Appearance›', 'Days›', 'Notes›', 'Sync›', 'Data›', 'App›']);
+	await expect(entries.locator('.title')).toHaveText(['Appearance', 'Days', 'Notes', 'Sync', 'Data', 'App']);
+	// (each row's current value: the theme, the days, sync, the profile shown)
+	await expect(entries.nth(0)).toContainText('Automatic');
+	await expect(entries.nth(1)).toContainText(/(Mon|Sun) · \d\d:\d\d/);
+	await expect(entries.nth(3)).toContainText('Off');
+	await expect(settings.getByRole('button', { name: 'Data', exact: true })).toHaveAccessibleDescription('Mine');
 	await expect(settings.getByRole('heading', { level: 3 })).toHaveCount(0);
 	await settings.getByRole('button', { name: 'Appearance' }).click();
 	const appearance = settings.getByRole('region', { name: 'Appearance' });
@@ -37,7 +42,7 @@ test('a menu of the sections in their order: Appearance, the app’s sections, S
 	await settings.getByRole('button', { name: 'Settings', exact: true }).click();
 	await settings.getByRole('button', { name: 'Sync' }).click();
 	await expect(settings.getByRole('region', { name: 'Sync' })).toContainText('This device');
-	await settings.getByRole('button', { name: 'Done' }).click();
+	await settings.getByRole('button', { name: 'Close', exact: true }).click();
 	await expect(settings).toBeHidden();
 	// reopened: the menu again
 	await expect((await openSettings(page)).locator('.settings-entry')).toHaveCount(6);
@@ -54,7 +59,7 @@ test('Days: the change is the app’s; a failure shows in the section', async ({
 	// the control shows the saved setting again
 	await expect(days.getByLabel('New day starts at')).toHaveValue('30');
 	// reopened: what was saved
-	await page.getByRole('button', { name: 'Done' }).click();
+	await page.getByRole('button', { name: 'Close', exact: true }).click();
 	const again = (await openSettings(page, 'Days')).getByRole('region', { name: 'Days' });
 	await expect(again.getByLabel('Week starts on')).toHaveValue('7');
 	await expect(again.getByLabel('New day starts at')).toHaveValue('30');
@@ -77,13 +82,13 @@ test('Data: the shortcuts on Import and Export; deleting the only profile asks f
 	await expect(ask).toBeHidden();
 	await expect(notes(page)).toHaveCount(1);
 
-	await page.getByRole('button', { name: 'Done' }).click();
+	await page.getByRole('button', { name: 'Close', exact: true }).click();
 	await page.getByRole('switch', { name: 'Sync' }).click();
 	await expect(page.getByRole('switch', { name: 'Sync' })).toBeChecked();
 	data = (await openSettings(page, 'Data')).getByRole('region', { name: 'Data' });
 	await data.getByRole('button', { name: 'Delete…' }).click();
 	await ask.getByRole('button', { name: 'Delete', exact: true }).click();
-	await page.getByRole('button', { name: 'Done' }).click();
+	await page.getByRole('button', { name: 'Close', exact: true }).click();
 	await expect(page.getByRole('region', { name: 'New profile' })).toBeVisible();
 	await expect(page.getByLabel('New note')).toHaveCount(0);
 	// (a new one: the app is back, empty)
@@ -106,7 +111,7 @@ test('Data: profiles are made, shown, merged into another and deleted', async ({
 	await expect(data.getByRole('textbox', { name: 'Profile', exact: true })).toHaveValue('Ours');
 	const list = data.getByRole('list', { name: 'Profiles' });
 	await expect(list.getByRole('listitem')).toHaveCount(2);
-	await page.getByRole('button', { name: 'Done' }).click();
+	await page.getByRole('button', { name: 'Close', exact: true }).click();
 	await expect(notes(page)).toHaveCount(0);
 	await add('Ours');
 	await expect(notes(page)).toHaveCount(1);
@@ -114,7 +119,7 @@ test('Data: profiles are made, shown, merged into another and deleted', async ({
 	// the first one again: its own data
 	data = (await openSettings(page, 'Data')).getByRole('region', { name: 'Data' });
 	await data.getByRole('list', { name: 'Profiles' }).getByRole('button', { name: 'Show Mine' }).click();
-	await page.getByRole('button', { name: 'Done' }).click();
+	await page.getByRole('button', { name: 'Close', exact: true }).click();
 	await expect(notes(page).filter({ hasText: 'Mine' })).toBeVisible();
 	await expect(notes(page)).toHaveCount(1);
 
@@ -123,6 +128,6 @@ test('Data: profiles are made, shown, merged into another and deleted', async ({
 	await data.getByRole('list', { name: 'Profiles' }).getByRole('button', { name: 'Merge Ours into…' }).click();
 	await page.getByRole('dialog', { name: 'Merge “Ours” into…' }).getByRole('button', { name: 'Mine', exact: true }).click();
 	await expect(data.getByRole('list', { name: 'Profiles' })).toHaveCount(0);
-	await page.getByRole('button', { name: 'Done' }).click();
+	await page.getByRole('button', { name: 'Close', exact: true }).click();
 	await expect(notes(page)).toHaveCount(2);
 });

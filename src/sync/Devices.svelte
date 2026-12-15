@@ -375,130 +375,140 @@
 
 <section class="devices" aria-labelledby="devices-heading">
 	<h3 id="devices-heading">Sync</h3>
-	{#if desktop?.viaKeel && !desktop.keelActive}<p class="muted">Keel’s desktop app syncs {appName} on this PC, and it doesn’t now.</p>
-	{:else if !enabled}<p class="muted">Turn on sync at the top to pair.</p>{/if}
+	{#if desktop?.viaKeel && !desktop.keelActive}<p class="muted lead">Keel’s desktop app syncs {appName} on this PC, and it doesn’t now.</p>
+	{:else if !enabled}<p class="muted lead">Turn on sync at the top to pair.</p>{/if}
 	{#if desktop}
 		{#if desktop.problem}
-			<p class="error" role="alert">Syncing can’t start: {desktop.problem}</p>
+			<p class="error lead" role="alert">Syncing can’t start: {desktop.problem}</p>
 		{:else if desktop.enabled && desktop.info && !desktop.info.address}
-			<p class="muted">Not connected to a network.</p>
+			<p class="muted lead">Not connected to a network.</p>
 		{/if}
 
-		<h4>Phones</h4>
-		{#if desktop.phones.length === 0}
-			<p class="muted">No phones paired.</p>
-		{:else}
-			<ul>
-				{#each desktop.phones as p (p.id)}
-					<li>
-						<span class="name">{p.name}</span>
-						<span class="state" class:on={connected.has(p.id)}>{stateOf(p.id)}</span>
-						<button type="button" class:danger={confirming === p.id} onclick={() => remove(p.id)}>{confirming === p.id ? 'Remove for good' : 'Remove'}</button>
-						{@render problem(p.id)}
-					</li>
-				{/each}
-			</ul>
-		{/if}
-
-		{#if qr}
-			<div class="qr">
-				<!-- (an SVG made by this app's own desktop side) -->
-				<div class="code" aria-label="Pairing code">{@html qr.svg}</div>
-				<p>Scan it on the phone under Settings → Sync → “Pair with a PC”. Valid for {minutes(left)}.</p>
-				<details>
-					<summary>Can’t scan it?</summary>
-					<code class="payload">{qr.payload}</code>
-				</details>
-				<button type="button" onclick={hideCode}>Stop pairing</button>
-			</div>
-		{:else}
-			<button type="button" class="primary" disabled={!desktop.info?.address} onclick={showCode}>Pair a phone</button>
-		{/if}
-
-		<h4>PCs</h4>
-		{#if desktop.pcs.length > 0}
-			<ul>
-				{#each desktop.pcs as p (p.id)}
-					<li>
-						<span class="name">{p.name}</span>
-						<span class="state" class:on={connected.has(p.id)}>{p.refused ? 'Refused this PC' : stateOf(p.id)}</span>
-						{#if p.refused}<button type="button" disabled={!desktop.enabled} onclick={() => void act(() => desktop.askAgain(p.id))}>Ask again</button>{/if}
-						<button type="button" aria-expanded={open === p.id} aria-controls="details-{p.id}" onclick={() => toggle(p.id)}>Details</button>
-						<button type="button" class:danger={confirming === p.id} onclick={() => remove(p.id, (id) => desktop.forgetPc(id))}>{confirming === p.id ? 'Remove for good' : 'Remove'}</button>
-						{@render problem(p.id)}
-						{#if open === p.id}{@render details(p.id, p.name, desktopRows(p), p.connectedAddress ?? null, p.waitingAddress)}{/if}
-					</li>
-				{/each}
-			</ul>
-		{/if}
-		{#if desktop.enabled && desktop.pcs.some((p) => !p.refused && !connected.has(p.id))}
-			<button type="button" class="retry" onclick={() => void act(() => desktop.retry())}>Connect now</button>
-		{/if}
-		{#if desktop.pcPairing}
-			{@const pairing = desktop.pcPairing}
-			<div class="pairing" role="group" aria-label="Pairing with {pairing.peerName}">
-				<p>Does {pairing.peerName} show the same code?</p>
-				<p class="digits" aria-label="Code">{pairing.code}</p>
-				<div class="row">
-					<button type="button" class="primary" disabled={pairing.confirmed} onclick={() => void act(() => desktop.confirmPcPairing())}>{pairing.confirmed ? `Waiting for ${pairing.peerName}…` : 'Same code'}</button>
-					<button type="button" onclick={() => void act(() => desktop.cancelPcPairing())}>Cancel</button>
-				</div>
-			</div>
-		{:else if unpairedPcs.length > 0}
-			<p class="muted small">To pair, open Settings → Sync on the other PC too.</p>
-			<ul aria-label="PCs on this network">
-				{#each unpairedPcs as f (f.id)}
-					<li>
-						<span class="name">{f.name}</span>
-						<button type="button" disabled={startingWith !== null} onclick={() => pairPc(f.id)}>{startingWith === f.id ? 'Pairing…' : 'Pair'}</button>
-					</li>
-				{/each}
-			</ul>
-		{:else if desktop.pcs.length === 0 && desktop.enabled}
-			<p class="muted">No other PC found. Is {appName} running there and allowed through its firewall?</p>
-		{/if}
-		{#if desktop.pcPairingResult}
-			<p class={desktop.pcPairingResult.ok ? 'ok' : 'error'} role={desktop.pcPairingResult.ok ? 'status' : 'alert'}>{desktop.pcPairingResult.message}</p>
-		{/if}
-
-		{#if desktop.keelLinked || desktop.keelSyncs}
-			<label class="check" title="Keel’s desktop app syncs {appName} on this PC, also while {appName} is closed">
-				<input type="checkbox" checked={desktop.keelSyncs} onchange={(e) => void act(() => desktop.setKeelSyncs(e.currentTarget.checked))} />
-				Let Keel sync
-			</label>
-			{#if desktop.keelSyncs && !desktop.keelLinked}<p class="muted small">Keel isn’t running: turn this off to sync without it.</p>{/if}
-		{/if}
-
-		<details class="requests">
-			<summary>Requests from new devices{desktop.blocked.length ? ` (${desktop.blocked.length} blocked)` : ''}</summary>
-			{#key failures}
-				<label class="check">
-					<input type="checkbox" checked={!(desktop.info?.refuseRequests ?? false)} onchange={(e) => void act(() => desktop.setRefuseRequests(!e.currentTarget.checked))} />
-					Ask me when an unpaired device wants to sync
-				</label>
-			{/key}
-			<p class="muted small">Off: such requests are refused without asking. Pairing with a code and paired devices aren’t affected.</p>
-			<h5>Blocked</h5>
-			{#if desktop.blocked.length === 0}
-				<p class="muted small">No device blocked.</p>
+		<h4 class="group-label">Phones</h4>
+		<div class="card">
+			{#if desktop.phones.length === 0}
+				<p class="muted empty">No phones paired.</p>
 			{:else}
-				<ul aria-label="Blocked devices">
-					{#each desktop.blocked as b (b.id)}
+				<ul class="rows">
+					{#each desktop.phones as p (p.id)}
 						<li>
-							<span class="name">{b.name}</span>
-							<span class="state">{b.kind === 'phone' ? 'Phone' : 'PC'}</span>
-							<button type="button" onclick={() => void act(() => desktop.unblock(b.id))}>Unblock</button>
+							<span class="name">{p.name}</span>
+							<span class="state" class:on={connected.has(p.id)}>{stateOf(p.id)}</span>
+							<button type="button" class:danger={confirming === p.id} onclick={() => remove(p.id)}>{confirming === p.id ? 'Remove for good' : 'Remove'}</button>
+							{@render problem(p.id)}
 						</li>
 					{/each}
 				</ul>
-				<p class="muted small">A phone is recognized by its app’s id: one whose app data was cleared can ask again.</p>
 			{/if}
-		</details>
+
+			{#if qr}
+				<div class="qr">
+					<!-- (an SVG made by this app's own desktop side) -->
+					<div class="code" aria-label="Pairing code">{@html qr.svg}</div>
+					<p>Scan it on the phone under Settings → Sync → “Pair with a PC”. Valid for {minutes(left)}.</p>
+					<details>
+						<summary>Can’t scan it?</summary>
+						<code class="payload">{qr.payload}</code>
+					</details>
+					<button type="button" onclick={hideCode}>Stop pairing</button>
+				</div>
+			{:else}
+				<button type="button" class="add-row" disabled={!desktop.info?.address} onclick={showCode}><span aria-hidden="true">+</span> Pair a phone</button>
+			{/if}
+		</div>
+
+		<h4 class="group-label">PCs</h4>
+		<div class="card">
+			{#if desktop.pcs.length > 0}
+				<ul class="rows">
+					{#each desktop.pcs as p (p.id)}
+						<li>
+							<span class="name">{p.name}</span>
+							<span class="state" class:on={connected.has(p.id)}>{p.refused ? 'Refused this PC' : stateOf(p.id)}</span>
+							{#if p.refused}<button type="button" disabled={!desktop.enabled} onclick={() => void act(() => desktop.askAgain(p.id))}>Ask again</button>{/if}
+							<button type="button" aria-expanded={open === p.id} aria-controls="details-{p.id}" onclick={() => toggle(p.id)}>Details</button>
+							<button type="button" class:danger={confirming === p.id} onclick={() => remove(p.id, (id) => desktop.forgetPc(id))}>{confirming === p.id ? 'Remove for good' : 'Remove'}</button>
+							{@render problem(p.id)}
+							{#if open === p.id}{@render details(p.id, p.name, desktopRows(p), p.connectedAddress ?? null, p.waitingAddress)}{/if}
+						</li>
+					{/each}
+				</ul>
+			{/if}
+			{#if desktop.enabled && desktop.pcs.some((p) => !p.refused && !connected.has(p.id))}
+				<button type="button" class="retry" onclick={() => void act(() => desktop.retry())}>Connect now</button>
+			{/if}
+			{#if desktop.pcPairing}
+				{@const pairing = desktop.pcPairing}
+				<div class="pairing" role="group" aria-label="Pairing with {pairing.peerName}">
+					<p>Does {pairing.peerName} show the same code?</p>
+					<p class="digits" aria-label="Code">{pairing.code}</p>
+					<div class="row">
+						<button type="button" class="primary" disabled={pairing.confirmed} onclick={() => void act(() => desktop.confirmPcPairing())}>{pairing.confirmed ? `Waiting for ${pairing.peerName}…` : 'Same code'}</button>
+						<button type="button" onclick={() => void act(() => desktop.cancelPcPairing())}>Cancel</button>
+					</div>
+				</div>
+			{:else if unpairedPcs.length > 0}
+				<ul class="rows" aria-label="PCs on this network">
+					{#each unpairedPcs as f (f.id)}
+						<li>
+							<span class="name">{f.name}</span>
+							<button type="button" disabled={startingWith !== null} onclick={() => pairPc(f.id)}>{startingWith === f.id ? 'Pairing…' : 'Pair'}</button>
+						</li>
+					{/each}
+				</ul>
+				<p class="muted small">To pair, open Settings → Sync on the other PC too.</p>
+			{:else if desktop.pcs.length === 0 && desktop.enabled}
+				<p class="muted empty">No other PC found. Is {appName} running there and allowed through its firewall?</p>
+			{:else if desktop.pcs.length === 0}
+				<p class="muted empty">No PCs paired.</p>
+			{/if}
+			{#if desktop.pcPairingResult}
+				<p class={desktop.pcPairingResult.ok ? 'ok' : 'error'} role={desktop.pcPairingResult.ok ? 'status' : 'alert'}>{desktop.pcPairingResult.message}</p>
+			{/if}
+		</div>
+
+		{#if desktop.keelLinked || desktop.keelSyncs}
+			<div class="card">
+				<label class="check" title="Keel’s desktop app syncs {appName} on this PC, also while {appName} is closed">
+					<input type="checkbox" checked={desktop.keelSyncs} onchange={(e) => void act(() => desktop.setKeelSyncs(e.currentTarget.checked))} />
+					Let Keel sync
+				</label>
+				{#if desktop.keelSyncs && !desktop.keelLinked}<p class="muted small">Keel isn’t running: turn this off to sync without it.</p>{/if}
+			</div>
+		{/if}
+
+		<div class="card">
+			<details class="requests">
+				<summary>Requests from new devices{desktop.blocked.length ? ` (${desktop.blocked.length} blocked)` : ''}</summary>
+				{#key failures}
+					<label class="check">
+						<input type="checkbox" checked={!(desktop.info?.refuseRequests ?? false)} onchange={(e) => void act(() => desktop.setRefuseRequests(!e.currentTarget.checked))} />
+						Ask me when an unpaired device wants to sync
+					</label>
+				{/key}
+				<p class="muted small">Off: such requests are refused without asking. Pairing with a code and paired devices aren’t affected.</p>
+				<h5>Blocked</h5>
+				{#if desktop.blocked.length === 0}
+					<p class="muted small">No device blocked.</p>
+				{:else}
+					<ul aria-label="Blocked devices">
+						{#each desktop.blocked as b (b.id)}
+							<li>
+								<span class="name">{b.name}</span>
+								<span class="state">{b.kind === 'phone' ? 'Phone' : 'PC'}</span>
+								<button type="button" onclick={() => void act(() => desktop.unblock(b.id))}>Unblock</button>
+							</li>
+						{/each}
+					</ul>
+					<p class="muted small">A phone is recognized by its app’s id: one whose app data was cleared can ask again.</p>
+				{/if}
+			</details>
+		</div>
 	{:else if phone}
-		{#if STATUS[phone.status]}<p class="muted" aria-live="polite">{STATUS[phone.status]}</p>{/if}
-		{#if phone.status !== 'connected' && phone.status !== 'other-tab' && phone.problem}<p class="muted small">{phone.problem}</p>{/if}
+		{#if STATUS[phone.status]}<p class="muted lead" aria-live="polite">{STATUS[phone.status]}</p>{/if}
+		{#if phone.status !== 'connected' && phone.status !== 'other-tab' && phone.problem}<p class="muted small lead">{phone.problem}</p>{/if}
 		{#if phone.fromKeel}
-			<p class="ok" role="status">
+			<p class="ok lead" role="status">
 				Keel on {phone.fromKeel.from}{phone.fromKeel.added.length ? ` added ${phone.fromKeel.added.join(', ')}` : ''}{phone.fromKeel.added.length && phone.fromKeel.removed.length
 					? ' and'
 					: ''}{phone.fromKeel.removed.length ? ` removed ${phone.fromKeel.removed.length} PC${phone.fromKeel.removed.length === 1 ? '' : 's'}` : ''}{!phone.fromKeel.added.length &&
@@ -508,94 +518,124 @@
 			</p>
 		{/if}
 
-		<h4>PCs</h4>
-		{#if phone.pairings.length === 0}
-			<p class="muted">No PCs paired.</p>
-		{:else}
-			<ul>
-				{#each phone.pairings as p (p.pcId)}
-					<li>
-						<span class="name">{p.name}</span>
-						<span class="state" class:on={connected.has(p.pcId)}>{p.refused ? 'Refused this device' : !p.token ? 'Not accepted yet' : stateOf(p.pcId)}</span>
-						{#if p.refused}<button type="button" disabled={!canChange} onclick={() => void act(() => phone.askAgain(p.pcId))}>Ask again</button>{/if}
-						<button type="button" aria-expanded={open === p.pcId} aria-controls="details-{p.pcId}" onclick={() => toggle(p.pcId)}>Details</button>
-						<button type="button" class:danger={confirming === p.pcId} disabled={!canChange} onclick={() => remove(p.pcId)}>{confirming === p.pcId ? 'Remove for good' : 'Remove'}</button>
-						{@render problem(p.pcId)}
-						{#if open === p.pcId}{@render details(p.pcId, p.name, phoneRows(p.pcId), phone.connectedTo === p.pcId ? phone.connectedAddress : null, p.waitingAddress)}{/if}
-					</li>
-				{/each}
-			</ul>
-		{/if}
+		<h4 class="group-label">PCs</h4>
+		<div class="card">
+			{#if phone.pairings.length === 0}
+				<p class="muted empty">No PCs paired.</p>
+			{:else}
+				<ul class="rows">
+					{#each phone.pairings as p (p.pcId)}
+						<li>
+							<span class="name">{p.name}</span>
+							<span class="state" class:on={connected.has(p.pcId)}>{p.refused ? 'Refused this device' : !p.token ? 'Not accepted yet' : stateOf(p.pcId)}</span>
+							{#if p.refused}<button type="button" disabled={!canChange} onclick={() => void act(() => phone.askAgain(p.pcId))}>Ask again</button>{/if}
+							<button type="button" aria-expanded={open === p.pcId} aria-controls="details-{p.pcId}" onclick={() => toggle(p.pcId)}>Details</button>
+							<button type="button" class:danger={confirming === p.pcId} disabled={!canChange} onclick={() => remove(p.pcId)}>{confirming === p.pcId ? 'Remove for good' : 'Remove'}</button>
+							{@render problem(p.pcId)}
+							{#if open === p.pcId}{@render details(p.pcId, p.name, phoneRows(p.pcId), phone.connectedTo === p.pcId ? phone.connectedAddress : null, p.waitingAddress)}{/if}
+						</li>
+					{/each}
+				</ul>
+			{/if}
 
-		{#if canChange && phone.enabled && phone.status !== 'connected' && phone.pairings.some((p) => p.token && !p.refused)}
-			<button type="button" class="retry" onclick={() => phone.retryNow()}>Connect now</button>
-		{/if}
-		{#if !canChange}
-			<p class="muted small">Change devices in the tab that syncs.</p>
-		{:else if scanning}
-			<QrScanner {appName} accept={(text) => parsePairingCode(text, codePrefix) !== null} onfound={pairWith} />
-			<button type="button" onclick={() => (scanning = false)}>Cancel</button>
-		{:else}
-			<p class="muted small">The code is on the PC under Settings → Sync → “Pair a phone”.</p>
-			<button type="button" class="primary" disabled={pairing || !enabled} onclick={() => ((scanning = true), (failure = null), (message = null))}>
-				{pairing ? 'Pairing…' : 'Pair with a PC'}
-			</button>
-			<details>
-				<summary>Enter the code instead</summary>
-				<form
-					class="typed"
-					onsubmit={(e) => {
-						e.preventDefault();
-						pairWith(typed);
-					}}
-				>
-					<input type="text" autocomplete="off" spellcheck="false" aria-label="Pairing code" placeholder="{codePrefix}|…" bind:value={typed} />
-					<button type="submit" disabled={pairing || !enabled || !typed.trim()}>Pair</button>
-				</form>
-			</details>
-		{/if}
+			{#if canChange && phone.enabled && phone.status !== 'connected' && phone.pairings.some((p) => p.token && !p.refused)}
+				<button type="button" class="retry" onclick={() => phone.retryNow()}>Connect now</button>
+			{/if}
+			{#if !canChange}
+				<p class="muted small">Change devices in the tab that syncs.</p>
+			{:else if scanning}
+				<QrScanner {appName} accept={(text) => parsePairingCode(text, codePrefix) !== null} onfound={pairWith} />
+				<button type="button" class="retry" onclick={() => (scanning = false)}>Cancel</button>
+			{:else}
+				<button type="button" class="add-row" disabled={pairing || !enabled} onclick={() => ((scanning = true), (failure = null), (message = null))}>
+					{#if pairing}Pairing…{:else}<span aria-hidden="true">+</span> Pair with a PC{/if}
+				</button>
+				<details>
+					<summary>Enter the code instead</summary>
+					<form
+						class="typed"
+						onsubmit={(e) => {
+							e.preventDefault();
+							pairWith(typed);
+						}}
+					>
+						<input type="text" autocomplete="off" spellcheck="false" aria-label="Pairing code" placeholder="{codePrefix}|…" bind:value={typed} />
+						<button type="submit" disabled={pairing || !enabled || !typed.trim()}>Pair</button>
+					</form>
+				</details>
+			{/if}
+		</div>
+		{#if canChange && !scanning}<p class="muted note">The code is on the PC under Settings → Sync → “Pair a phone”.</p>{/if}
 	{/if}
 
-	{#if failure}<p class="error" role="alert">{failure}</p>{/if}
-	{#if message}<p class="ok" role="status">{message}</p>{/if}
+	{#if failure}<p class="error lead" role="alert">{failure}</p>{/if}
+	{#if message}<p class="ok lead" role="status">{message}</p>{/if}
 
-	<h4>This device</h4>
-	<form class="rename" onsubmit={rename}>
-		<label for="device-name">Name</label>
-		<input id="device-name" type="text" autocomplete="off" maxlength="64" disabled={!canChange} bind:value={name} />
-		<button type="submit" disabled={!canChange}>Save</button>
-	</form>
-	{#if desktop?.enabled && desktop.info?.addresses?.length}
-		<p class="muted small">Addresses now: {desktop.info.addresses.map(ipOf).join(', ')}</p>
-	{/if}
-	{#if !desktop?.viaKeel}<div class="startup">
-		<span class="label">Sync when {appName} starts</span>
-		{#key failures}<Segmented
-			label="Sync when {appName} starts"
-			options={[
-				{ value: 'on', label: 'On' },
-				{ value: 'off', label: 'Off' },
-				{ value: 'last', label: 'As last time' },
-			]}
-			disabled={!canChange}
-			bind:value={() => startup, (v) => setStartup(v)}
-		/>{/key}
-		<p class="muted small">On this device only.</p>
-	</div>{/if}
+	<h4 class="group-label">This device</h4>
+	<div class="card">
+		<form class="rename" onsubmit={rename}>
+			<label for="device-name">Name</label>
+			<input id="device-name" type="text" autocomplete="off" maxlength="64" disabled={!canChange} bind:value={name} />
+			<button type="submit" disabled={!canChange}>Save</button>
+		</form>
+		{#if desktop?.enabled && desktop.info?.addresses?.length}
+			<p class="muted small">Addresses now: {desktop.info.addresses.map(ipOf).join(', ')}</p>
+		{/if}
+		{#if !desktop?.viaKeel}<div class="startup">
+			<span class="label">Sync when {appName} starts</span>
+			{#key failures}<Segmented
+				label="Sync when {appName} starts"
+				options={[
+					{ value: 'on', label: 'On' },
+					{ value: 'off', label: 'Off' },
+					{ value: 'last', label: 'As last time' },
+				]}
+				disabled={!canChange}
+				bind:value={() => startup, (v) => setStartup(v)}
+			/>{/key}
+			<p class="muted small">On this device only.</p>
+		</div>{/if}
+	</div>
 </section>
 
 <style>
 	.devices {
 		display: grid;
-		gap: 0.6rem;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 0.75rem;
 	}
 	h3 {
 		margin: 0;
-		font-size: 1.1rem;
+		font-size: 1.5rem;
 	}
-	h4 {
-		margin: 0.75rem 0 0;
-		font-size: 1rem;
+	.group-label {
+		margin: 0.25rem 0.25rem -0.4rem;
+		font-size: 0.8rem;
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+		color: var(--muted);
+	}
+	.lead {
+		margin: 0 0.25rem;
+	}
+	.note {
+		margin: -0.35rem 0.25rem 0;
+		font-size: 0.85rem;
+	}
+	.card {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 0.6rem;
+		padding: 0.9rem 1rem;
+		background: var(--surface);
+		border: 1px solid var(--border);
+		border-radius: 0.75rem;
+	}
+	.card > button,
+	.card > details,
+	.card > .retry {
+		justify-self: start;
 	}
 	ul {
 		list-style: none;
@@ -604,11 +644,50 @@
 		display: grid;
 		gap: 0.35rem;
 	}
+	/* a card's list: rows edge to edge, hairlines between them */
+	ul.rows {
+		gap: 0;
+		margin: 0 -1rem;
+	}
+	/* (edge to edge only as the card's first content; a list after a button or heading keeps its gap) */
+	ul.rows:first-child {
+		margin-top: -0.9rem;
+	}
+	ul.rows:last-child {
+		margin-bottom: -0.9rem;
+	}
 	li {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.25rem 0.75rem;
+	}
+	ul.rows > li {
+		min-height: 3.1rem;
+		padding: 0.5rem 1rem;
+	}
+	ul.rows > li + li {
+		border-top: 1px solid var(--border);
+	}
+	/* (the row's own line under the list: the button below it) */
+	ul.rows:not(:last-child) {
+		border-bottom: 1px solid var(--border);
+	}
+	.empty {
+		font-size: 0.95rem;
+	}
+	.add-row {
+		border: none;
+		background: none;
+		padding-inline: 0;
+		color: var(--accent);
+		font-weight: 500;
+	}
+	.requests h5 {
+		margin-top: 0.4rem;
+	}
+	.details {
+		margin-top: 0.25rem;
 	}
 	.problem {
 		flex-basis: 100%;
@@ -620,6 +699,7 @@
 		flex: 1;
 		min-width: 0;
 		overflow-wrap: anywhere;
+		font-weight: 500;
 	}
 	/* (narrow: the name on a line of its own, its state and buttons below) */
 	@media (max-width: 30rem) {
@@ -632,7 +712,12 @@
 		font-size: 0.85rem;
 	}
 	.state.on {
+		font-weight: 600;
+		font-size: 0.8rem;
+		padding: 0.1rem 0.55rem;
+		border-radius: 999px;
 		color: var(--positive, var(--accent));
+		background: color-mix(in srgb, var(--positive, var(--accent)) 14%, transparent);
 	}
 	.muted {
 		color: var(--muted);
