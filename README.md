@@ -1005,6 +1005,10 @@ export default defineConfig(e2eConfig({ name: 'App', envPrefix: 'APP', port: 541
   `E2E_WORKERS=<n>` overrides it.
 - A test finds the servers with `e2eUrls(testInfo)`: `published` (the published build's URL),
   `updateServer` (this project's update server), `base`. `e2ePorts(port)` gives the ports.
+- `makeProfile(page, name?)` makes the first profile (a new install has none).
+  `chooseFile(page, open, files, { input? })` picks a file through the app's chooser (`open` makes
+  the app open it). Use it for every import: automated Firefox sometimes ignores a second file
+  chooser in one page, and the helper then sets the files on the input the app clicked.
 - More servers, projects or options: `defineConfig(e2eConfig({ … }), { webServer: …, projects: […] })`
   (Playwright adds the servers and merges `use` and projects by name). Options `viteConfig` (a Vite
   config file other than the default) and `root` (the Vite root, if not the app's folder) are for

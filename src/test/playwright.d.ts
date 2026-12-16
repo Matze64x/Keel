@@ -1,4 +1,4 @@
-import type { Page, PlaywrightTestConfig, TestInfo } from '@playwright/test';
+import type { Locator, Page, PlaywrightTestConfig, TestInfo } from '@playwright/test';
 
 /** The ports of an app's test servers, from its own range (see playwright.js) */
 export function e2ePorts(port: number): { dev: number; published: number; update: { firefox: number; iphone: number } };
@@ -12,3 +12,9 @@ export function e2eConfig(options: { name: string; envPrefix: string; port: numb
 export function e2eUrls(testInfo: TestInfo): { published: string; updateServer: string; base: string };
 /** Makes the first profile through keel/settings' `NoProfile` (a new install has none) and waits until the app's content shows */
 export function makeProfile(page: Page, name?: string): Promise<void>;
+/**
+ * Picks a file through the app's file chooser (`open` makes the app open it), also where automated
+ * Firefox ignores a second chooser in one page (see playwright.js). `input`: the app's file input if
+ * it has several.
+ */
+export function chooseFile(page: Page, open: () => Promise<unknown>, files: Parameters<Locator['setInputFiles']>[0], options?: { input?: Locator | string }): Promise<void>;

@@ -3,7 +3,7 @@
  * and export, clearing, data that can't be read, another tab.
  */
 import { expect, test, type Page } from '@playwright/test';
-import { makeProfile } from 'keel/test/playwright';
+import { chooseFile, makeProfile } from 'keel/test/playwright';
 import { readFileSync } from 'node:fs';
 
 const FILE = `{
@@ -234,4 +234,15 @@ test('on touch screens, export hands the file to the share sheet', async ({ page
 	expect(shared).toMatchObject({ name: 'mine.json', type: 'application/json' });
 	const { text } = shared as { text: string };
 	expect(text.replace(/^\{\n\t"profile": \{"id":"[0-9a-f]{32}","name":"Mine","renamedAt":\d+\},\n/, '{\n')).toBe(FILE);
+});
+
+test('keel/test/playwright’s chooseFile: several imports in one page through the file chooser', async ({ page }) => {
+	await page.goto('/?workspace=single');
+	await makeProfile(page);
+	for (const name of ['a.json', 'b.json', 'c.json']) {
+		await chooseFile(page, () => page.locator('input[type=file]').click(), { name, mimeType: 'application/json', buffer: Buffer.from(FILE) });
+		const preview = page.getByRole('region', { name: `Import “${name}”` });
+		await preview.getByRole('button', { name: 'Cancel' }).click();
+		await expect(preview).toBeHidden();
+	}
 });

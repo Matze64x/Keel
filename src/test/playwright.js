@@ -1,6 +1,6 @@
 // The apps' Playwright setup: plain JavaScript (with playwright.d.ts), since Playwright loads an
 // app's config through Node, which doesn't strip TypeScript inside node_modules.
-import { devices } from '@playwright/test';
+import { devices, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
 /**
@@ -127,4 +127,34 @@ export async function makeProfile(page, name = 'Mine') {
 	await prompt.getByRole('textbox', { name: 'Name' }).fill(name);
 	await prompt.getByRole('button', { name: 'Make' }).click();
 	await prompt.waitFor({ state: 'detached' });
+}
+
+/**
+ * Picks a file through the app's file chooser: `open` makes the app open it (e.g. clicks Import).
+ * Automated Firefox sometimes never finishes a chooser it opened (its cancel event doesn't come after
+ * the files are set) and then ignores the page's next `input.click()`, so a second import in one page
+ * hangs (found by CashGuard, 2026-12-16; real users close the picker themselves). There, once the app
+ * did click the input, the files are set on it directly; anywhere else a missing chooser fails.
+ * `input`: the app's file input, if it has more than one (default: the only `input[type=file]`).
+ * @param {import('@playwright/test').Page} page
+ * @param {() => Promise<unknown>} open
+ * @param {string | string[] | { name: string, mimeType: string, buffer: Buffer } | { name: string, mimeType: string, buffer: Buffer }[]} files
+ * @param {{ input?: import('@playwright/test').Locator | string }} [options]
+ */
+export async function chooseFile(page, open, files, { input = 'input[type=file]' } = {}) {
+	const field = typeof input === 'string' ? page.locator(input) : input;
+	await field.evaluate((el) => {
+		el.dataset['keelClicked'] = '';
+		el.addEventListener('click', () => (el.dataset['keelClicked'] = 'yes'), { once: true });
+	});
+	const firefox = page.context().browser()?.browserType().name() === 'firefox';
+	const chooser = page.waitForEvent('filechooser', firefox ? { timeout: 10_000 } : {}).catch((e) => {
+		if (firefox) return null;
+		throw e;
+	});
+	await open();
+	const opened = await chooser;
+	if (opened) return opened.setFiles(files);
+	await expect(field, 'the app opened no file chooser').toHaveAttribute('data-keel-clicked', 'yes');
+	await field.setInputFiles(files);
 }
