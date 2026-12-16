@@ -1,5 +1,7 @@
 <!--
-	One app copy's settings, in the side panel (a cell opened on the board), as cards: why it can't be
+	One app copy's settings, as cards (in a device's row opened on the board, or in the side panel for
+	a copy not on a device). Each card has a class by section (s-notice, s-alias, s-profile, s-sync,
+	s-updates, s-backup, s-message), so the board can line the same sections up across apps: why it can't be
 	changed now (if so), its profiles, Sync (Let Keel sync, its PCs and phones, pairing), Updates,
 	Backup. Shown always; changeable only while the copy is (Copy.locked says why not).
 -->
@@ -114,7 +116,7 @@
 </script>
 
 {#if copy.locked || cantRename(copy) || (setWhy && setWhy !== copy.locked)}
-	<div class="notice" role="note">
+	<div class="notice s-notice" role="note">
 		<span class="mark" aria-hidden="true">!</span>
 		<div>
 			{#if copy.locked}<p>{copy.locked}</p>{:else if cantRename(copy)}<p>{cantRename(copy)}</p>{/if}
@@ -124,7 +126,7 @@
 {/if}
 
 {#if deviceName === null}
-	<div class="card">
+	<div class="card s-name">
 		<h3>Name</h3>
 		<form
 			class="card-row"
@@ -138,10 +140,10 @@
 		</form>
 	</div>
 {:else if copy.name !== deviceName}
-	<p class="aside">Called “{copy.name}” in {appName}{pending ? `: renamed “${pending}” when it can be` : ''}.</p>
+	<p class="aside s-alias">Called “{copy.name}” in {appName}{pending ? `: renamed “${pending}” when it can be` : ''}.</p>
 {/if}
 
-<div class="card">
+<div class="card s-profile">
 	<h3>{managesProfiles || (copy.profiles?.length ?? 0) > 1 ? 'Profiles' : 'Profile'}</h3>
 	{#if managesProfiles}
 		<ul class="rows" aria-label="Profiles">
@@ -241,7 +243,7 @@
 	{/if}
 </div>
 
-<div class="card">
+<div class="card s-sync">
 	<h3>Sync</h3>
 	{#if copy.keelSyncs !== undefined && ctx.nets}
 		<label class="card-row" title="Keel syncs {appName} on this PC, also while it’s closed (while Connect is on)">
@@ -317,7 +319,7 @@
 	{/if}
 </div>
 
-<div class="card">
+<div class="card s-updates">
 	<h3>Updates</h3>
 	<div class="card-row">
 		<div class="grow">
@@ -359,7 +361,7 @@
 </div>
 
 {#if copy.kind === 'pc'}
-	<div class="card">
+	<div class="card s-backup">
 		<h3>Backup</h3>
 		<div class="card-row">
 			<div class="grow">
@@ -386,9 +388,9 @@
 	</div>
 {/if}
 
-{#if busy}<p class="aside" role="status">Changing…</p>{/if}
-{#if note}<p class="aside note" role="status">{note}</p>{/if}
-{#if failure}<p class="aside error" role="alert">{failure}</p>{/if}
+{#if busy}<p class="aside s-message" role="status">Changing…</p>{/if}
+{#if note}<p class="aside note s-message" role="status">{note}</p>{/if}
+{#if failure}<p class="aside error s-message" role="alert">{failure}</p>{/if}
 
 <style>
 	p {

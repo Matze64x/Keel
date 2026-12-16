@@ -1,8 +1,10 @@
 <!--
 	The devices × apps board: a column per app (scrolls sideways), a row per device, each cell a
-	copy's status in a word and one line under it. A cell opens the copy's settings in a side panel,
-	a device its own (name, backup of all apps, removal); an empty cell of a PC Keel can install on
-	offers Install. Below: the copies not on a device yet, each opened the same way (with "Assign to").
+	copy's status in a word and one line under it. A device (or one of its cells) opens below its row,
+	one at a time: the device's own settings (name, backup of all apps, removal), then each app's
+	copy as cards, the same sections side by side (subgrid). An empty cell of a PC Keel can install on
+	offers Install. Below: the copies not on a device yet, each opened in a side panel (with its
+	device choice).
 -->
 <script lang="ts">
 	import { errorMessage } from 'keel/ui';
@@ -16,8 +18,15 @@
 
 	let { grid, ctx, thisPcId }: { grid: Grid; ctx: Context; thisPcId: string | null } = $props();
 
-	/** What the side panel shows: a copy (by key) or a device (by id) */
-	let selected = $state<{ kind: 'copy'; key: string } | { kind: 'device'; id: string } | null>(null);
+	/** The device opened below its row (one at a time) */
+	let openDevice = $state<string | null>(null);
+	/** The copy not on a device that the side panel shows (by key) */
+	let selected = $state<string | null>(null);
+	const toggleDevice = (id: string) => (openDevice = openDevice === id ? null : id);
+	// (the opened device left the board: closed, so it doesn't open again by itself when it comes back)
+	$effect(() => {
+		if (openDevice !== null && !grid.rows.some((r) => r.device.id === openDevice)) openDevice = null;
+	});
 	let failures = $state<Record<string, string>>({});
 	/** The apps being installed, by `<device>/<identifier>` */
 	let installing = $state<Record<string, boolean>>({});
@@ -101,22 +110,17 @@
 	const pendingFor = (key: string) => ctx.store.pending(key)?.name ?? null;
 	const devicesOf = (kind: Copy['kind']) => grid.rows.map((r) => r.device).filter((d) => d.kind === kind);
 	const anyUnassigned = $derived(Object.values(grid.unassigned).some((l) => l.length > 0));
-	/** The copy or device the panel shows, as the grid has it now (gone: the panel closes) */
+	/** The copy not on a device that the panel shows, as the grid has it now (gone: the panel closes) */
 	const shownCopy = $derived.by(() => {
-		const s = selected;
-		if (s?.kind !== 'copy') return null;
-		for (const row of grid.rows) for (const copy of Object.values(row.cells)) if (copy.key === s.key) return { copy, row };
-		for (const list of Object.values(grid.unassigned)) for (const copy of list) if (copy.key === s.key) return { copy, row: null };
+		const key = selected;
+		for (const list of Object.values(grid.unassigned)) for (const copy of list) if (copy.key === key) return copy;
 		return null;
 	});
-	const shownRow = $derived.by(() => {
-		const s = selected;
-		return s?.kind === 'device' ? (grid.rows.find((r) => r.device.id === s.id) ?? null) : null;
-	});
 	const close = () => (selected = null);
-	// (what the panel showed left the board: closed, so it doesn't open again by itself when it comes back)
+	// (what the panel showed left the unassigned copies (e.g. it was assigned): closed, so it doesn't
+	// open again by itself when it comes back)
 	$effect(() => {
-		if (selected && !shownCopy && !shownRow) selected = null;
+		if (selected && !shownCopy) selected = null;
 	});
 </script>
 
@@ -131,15 +135,16 @@
 {/snippet}
 
 <div class="scroller">
-	<div class="board card" style:--apps={grid.columns.length} role="grid" aria-label="Devices and apps">
+	<div class="board card" class:wide={openDevice !== null && grid.rows.some((r) => r.device.id === openDevice)} style:--apps={grid.columns.length} role="grid" aria-label="Devices and apps">
 		<div class="head corner" role="columnheader">Device</div>
 		{#each grid.columns as column (column.identifier)}
 			<div class="head" role="columnheader">{column.name}</div>
 		{/each}
 
 		{#each grid.rows as row (row.device.id)}
-			<div class="device" role="rowheader">
-				<button type="button" class="device-button" aria-haspopup="dialog" onclick={() => (selected = { kind: 'device', id: row.device.id })}>
+			{@const opened = openDevice === row.device.id}
+			<div class="device" class:opened role="rowheader">
+				<button type="button" class="device-button" aria-expanded={opened} onclick={() => toggleDevice(row.device.id)}>
 					{@render deviceBadge(row.device.kind, !!row.here)}
 					<span class="names">
 						<span class="dname">{row.device.name}</span>
@@ -149,15 +154,14 @@
 			</div>
 			{#each grid.columns as column (column.identifier)}
 				{@const copy = row.cells[column.identifier]}
-				<div class="cell" role="gridcell">
+				<div class="cell" class:opened role="gridcell">
 					{#if copy}
 						<button
 							type="button"
 							class="summary"
-							class:selected={selected?.kind === 'copy' && selected.key === copy.key}
-							aria-haspopup="dialog"
+							aria-expanded={opened}
 							aria-label="{column.name} on {row.device.name}: {cellStatus(copy).text}, {cellStatus(copy).detail}"
-							onclick={() => (selected = { kind: 'copy', key: copy.key })}>{@render status(copy)}</button
+							onclick={() => (openDevice = row.device.id)}>{@render status(copy)}</button
 						>
 					{:else if row.device.kind === 'pc' && row.installs && (row.here || row.live) && !row.present?.includes(column.identifier)}
 						{@const key = `${row.device.id}/${column.identifier}`}
@@ -170,6 +174,55 @@
 					{/if}
 				</div>
 			{/each}
+			{#if opened}
+				{@const copies = Object.values(row.cells)}
+				<div class="expanded" role="row" aria-label="{row.device.name}’s settings">
+					<div class="device-col" role="gridcell">
+						<div class="card">
+							<h3>Name</h3>
+							<form
+								class="card-row"
+								onsubmit={(e) => {
+									e.preventDefault();
+									void rename(row.device, copies);
+								}}
+							>
+								<input class="grow" aria-label="Device name" value={names[row.device.id] ?? row.device.name} maxlength="64" oninput={(e) => (names = { ...names, [row.device.id]: e.currentTarget.value })} />
+								<button type="submit" class="small">Rename</button>
+							</form>
+							<p class="card-note">Renames it in every app on it (also with the same name: an app called otherwise takes it).</p>
+							{#if failures[row.device.id]}<p class="card-note note" role="status">{failures[row.device.id]}</p>{/if}
+						</div>
+						{#if row.device.id === thisPcId}
+							<div class="card">
+								<h3>Backup</h3>
+								<div class="card-row">
+									<div class="grow"><div class="label">All apps to one folder</div><div class="sub">Each app gets its own file there.</div></div>
+									<button type="button" class="small" onclick={() => void backUpAll(row.cells)}>Choose…</button>
+								</div>
+								{#if failures['backup-all']}<p class="card-note note" role="status">{failures['backup-all']}</p>{/if}
+							</div>
+						{/if}
+						{#if row.device.kind === 'phone'}
+							<div class="card">
+								<div class="card-row">
+									<div class="grow"><div class="label">Remove device</div><div class="sub">Its apps go back to “Not on a device yet”.</div></div>
+									<button type="button" class="small danger" class:confirm={confirming === row.device.id} onclick={() => removeDevice(row.device)}>{confirming === row.device.id ? 'Remove for good' : 'Remove'}</button>
+								</div>
+							</div>
+						{/if}
+					</div>
+					{#each grid.columns as column (column.identifier)}
+						{@const copy = row.cells[column.identifier]}
+						<div class="copy-col" role="gridcell" aria-label="{column.name} on {row.device.name}">
+							{#if copy}
+								<!-- (another copy of the app in this cell: its own settings, nothing carried over) -->
+								{#key copy.key}<CopySettings {copy} {grid} {ctx} deviceName={row.device.name} pending={pendingFor(copy.key)} appName={column.name} />{/key}
+							{/if}
+						</div>
+					{/each}
+				</div>
+			{/if}
 		{/each}
 	</div>
 
@@ -180,7 +233,7 @@
 			<div class="chips">
 				{#each grid.columns as column (column.identifier)}
 					{#each grid.unassigned[column.identifier] ?? [] as copy (copy.key)}
-						<button type="button" class="chip card" aria-haspopup="dialog" onclick={() => (selected = { kind: 'copy', key: copy.key })}>
+						<button type="button" class="chip card" aria-haspopup="dialog" onclick={() => (selected = copy.key)}>
 							{@render deviceBadge(copy.kind, false)}
 							<span class="names">
 								<span class="dname">{column.name} on “{copy.name}”</span>
@@ -195,77 +248,32 @@
 </div>
 
 {#if shownCopy}
-	{@const { copy, row } = shownCopy}
+	{@const copy = shownCopy}
 	{@const st = cellStatus(copy)}
 	{#key copy.key}
-		<Panel title={columnName(copy.identifier)} subtitle={row ? `${row.device.name}${row.here ? ' · This PC' : ''}` : `“${copy.name}” · not on a device`} onclose={close}>
+		<Panel title={columnName(copy.identifier)} subtitle="“{copy.name}” · not on a device" onclose={close}>
 			{#snippet badges()}
 				<span class="pill tone-{st.tone}"><span class="dot" aria-hidden="true"></span>{st.text}</span>
 				{#if copy.kind === 'phone'}<span class="pill">Phone</span>{/if}
 			{/snippet}
-			{#if !row}
-				<div class="card">
-					<h3>Device</h3>
-					<div class="card-row">
-						<select class="grow" aria-label="Assign {copy.name} to" value={assignTo[copy.key] ?? ''} onchange={(e) => (assignTo = { ...assignTo, [copy.key]: e.currentTarget.value })}>
-							<option value="">Put on a device…</option>
-							{#each devicesOf(copy.kind) as d (d.id)}<option value={d.id}>{d.name}</option>{/each}
-							<option value="new">New device…</option>
-						</select>
-						<button type="button" class="primary" disabled={!assignTo[copy.key]} onclick={() => assign(copy)}>Assign</button>
-					</div>
-					{#if assignTo[copy.key] === 'new'}
-						<div class="card-row">
-							<input class="grow" aria-label="New device’s name" value={newName[copy.key] ?? copy.name} maxlength="64" oninput={(e) => (newName = { ...newName, [copy.key]: e.currentTarget.value })} />
-						</div>
-					{/if}
-					{#if failures[copy.key]}<p class="card-note error" role="alert">{failures[copy.key]}</p>{/if}
-				</div>
-			{/if}
-			<CopySettings {copy} {grid} {ctx} deviceName={row ? row.device.name : null} pending={pendingFor(copy.key)} appName={columnName(copy.identifier)} />
-		</Panel>
-	{/key}
-{:else if shownRow}
-	{@const row = shownRow}
-	{@const copies = Object.values(row.cells)}
-	{#key row.device.id}
-		<Panel title={row.device.name} subtitle={row.device.kind === 'phone' ? 'Phone' : row.here ? 'This PC' : 'PC'} onclose={close}>
-			{#snippet badges()}
-				{#if !row.here}<span class="pill tone-{row.live ? 'ok' : 'off'}"><span class="dot" aria-hidden="true"></span>{row.status}</span>{/if}
-			{/snippet}
 			<div class="card">
-				<h3>Name</h3>
-				<form
-					class="card-row"
-					onsubmit={(e) => {
-						e.preventDefault();
-						void rename(row.device, copies);
-					}}
-				>
-					<input class="grow" aria-label="Device name" value={names[row.device.id] ?? row.device.name} maxlength="64" oninput={(e) => (names = { ...names, [row.device.id]: e.currentTarget.value })} />
-					<button type="submit">Rename</button>
-				</form>
-				<p class="card-note">Renames it in every app on it (also with the same name: an app called otherwise takes it).</p>
-				{#if failures[row.device.id]}<p class="card-note note" role="status">{failures[row.device.id]}</p>{/if}
+				<h3>Device</h3>
+				<div class="card-row">
+					<select class="grow" aria-label="Assign {copy.name} to" value={assignTo[copy.key] ?? ''} onchange={(e) => (assignTo = { ...assignTo, [copy.key]: e.currentTarget.value })}>
+						<option value="">Put on a device…</option>
+						{#each devicesOf(copy.kind) as d (d.id)}<option value={d.id}>{d.name}</option>{/each}
+						<option value="new">New device…</option>
+					</select>
+					<button type="button" class="primary" disabled={!assignTo[copy.key]} onclick={() => assign(copy)}>Assign</button>
+				</div>
+				{#if assignTo[copy.key] === 'new'}
+					<div class="card-row">
+						<input class="grow" aria-label="New device’s name" value={newName[copy.key] ?? copy.name} maxlength="64" oninput={(e) => (newName = { ...newName, [copy.key]: e.currentTarget.value })} />
+					</div>
+				{/if}
+				{#if failures[copy.key]}<p class="card-note error" role="alert">{failures[copy.key]}</p>{/if}
 			</div>
-			{#if row.device.id === thisPcId}
-				<div class="card">
-					<h3>Backup</h3>
-					<div class="card-row">
-						<div class="grow"><div class="label">All apps to one folder</div><div class="sub">Each app gets its own file there.</div></div>
-						<button type="button" onclick={() => void backUpAll(row.cells)}>Choose…</button>
-					</div>
-					{#if failures['backup-all']}<p class="card-note note" role="status">{failures['backup-all']}</p>{/if}
-				</div>
-			{/if}
-			{#if row.device.kind === 'phone'}
-				<div class="card">
-					<div class="card-row">
-						<div class="grow"><div class="label">Remove device</div><div class="sub">Its apps go back to “Not on a device yet”.</div></div>
-						<button type="button" class="danger" class:confirm={confirming === row.device.id} onclick={() => removeDevice(row.device)}>{confirming === row.device.id ? 'Remove for good' : 'Remove'}</button>
-					</div>
-				</div>
-			{/if}
+			<CopySettings {copy} {grid} {ctx} deviceName={null} pending={null} appName={columnName(copy.identifier)} />
 		</Panel>
 	{/key}
 {/if}
@@ -352,9 +360,69 @@
 		background: var(--surface-2);
 		border-color: var(--border);
 	}
-	.summary.selected {
-		border-color: var(--accent);
-		box-shadow: 0 0 0 3px var(--accent-soft);
+	.device.opened,
+	.cell.opened {
+		background: var(--surface-2);
+		border-bottom-color: transparent;
+	}
+	/* (an opened device's cards need room: wider columns, the board scrolls sideways) */
+	.board.wide {
+		grid-template-columns: minmax(14rem, 15rem) repeat(var(--apps), minmax(20rem, 1fr));
+		width: max(100%, calc(15rem + var(--apps) * 20rem));
+	}
+	/* the opened device's settings: a column per app, the same sections in the same rows */
+	.expanded {
+		grid-column: 1 / -1;
+		display: grid;
+		grid-template-columns: subgrid;
+		grid-template-rows: repeat(7, auto);
+		background: var(--surface-2);
+		border-bottom: 1px solid var(--border);
+		padding: 0.25rem 0 0.75rem;
+	}
+	.device-col {
+		grid-row: 1 / -1;
+		position: sticky;
+		left: 0;
+		z-index: 1;
+		background: var(--surface-2);
+		display: flex;
+		flex-direction: column;
+		gap: 0.75rem;
+		padding: 0 0.5rem 0 0.75rem;
+	}
+	.copy-col {
+		grid-row: 1 / -1;
+		display: grid;
+		grid-template-rows: subgrid;
+		align-content: start;
+		padding: 0 0.5rem;
+		min-width: 0;
+	}
+	.copy-col > :global(*) {
+		margin-bottom: 0.75rem;
+		min-width: 0;
+	}
+	.copy-col > :global(.s-notice) {
+		grid-row: 1;
+	}
+	.copy-col > :global(.s-alias) {
+		grid-row: 2;
+	}
+	.copy-col > :global(.s-profile) {
+		grid-row: 3;
+	}
+	.copy-col > :global(.s-sync) {
+		grid-row: 4;
+	}
+	.copy-col > :global(.s-updates) {
+		grid-row: 5;
+	}
+	.copy-col > :global(.s-backup) {
+		grid-row: 6;
+	}
+	.copy-col > :global(.s-message) {
+		grid-row: 7;
 	}
 	.device-button:focus-visible,
 	.summary:focus-visible,
