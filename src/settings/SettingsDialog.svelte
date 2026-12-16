@@ -78,13 +78,27 @@
 	// (the section open at first: later changes of the prop don't move the user)
 	let open = $state<string | null>(untrack(() => section));
 	let content = $state<HTMLElement>();
-	/** Opens a section or the main page; the focus goes to the back button, or back to the section's entry */
-	async function show(title: string | null) {
+	/**
+	 * Opens a section or the main page; the focus goes to the back button, or back to the section's
+	 * entry. Opened by a click or tap (`pointer`): without a focus ring there (some browsers show one
+	 * on a focus moved by script) until the keyboard is used.
+	 */
+	async function show(title: string | null, pointer = false) {
 		const from = open;
 		open = title;
 		await tick();
-		if (title !== null) content?.closest('dialog')?.querySelector<HTMLElement>('.settings-back')?.focus();
-		else [...(content?.querySelectorAll<HTMLElement>('.settings-entry') ?? [])].find((e) => e.dataset['title'] === from)?.focus();
+		const target =
+			title !== null
+				? content?.closest('dialog')?.querySelector<HTMLElement>('.settings-back')
+				: [...(content?.querySelectorAll<HTMLElement>('.settings-entry') ?? [])].find((e) => e.dataset['title'] === from);
+		if (!target) return;
+		if (pointer) {
+			target.dataset['quiet'] = '';
+			const loud = () => (delete target.dataset['quiet'], target.removeEventListener('keydown', loud), target.removeEventListener('blur', loud));
+			target.addEventListener('keydown', loud);
+			target.addEventListener('blur', loud);
+		}
+		target.focus({ focusVisible: !pointer } as FocusOptions);
 	}
 
 	/** What the menu's rows show on the right: the choices made, what's paired, the profile shown */
@@ -104,12 +118,12 @@
 		get open() {
 			return open;
 		},
-		show: (title) => void show(title),
+		show: (title, pointer) => void show(title, pointer),
 	});
 </script>
 
 {#snippet back()}
-	<button type="button" class="settings-back" onclick={() => void show(null)}><span aria-hidden="true">‹</span> Settings</button>
+	<button type="button" class="settings-back" onclick={(e) => void show(null, e.detail > 0)}><span aria-hidden="true">‹</span> Settings</button>
 {/snippet}
 
 <Modal title="Settings" top {onclose} lead={open !== null ? back : undefined} titleHidden={open !== null} style="background: var(--bg)">
@@ -164,5 +178,9 @@
 	.settings-back span {
 		font-size: 1.4rem;
 		line-height: 1;
+	}
+	/* (focused by a click or tap: no ring until the keyboard is used, see show) */
+	:global(.settings-back[data-quiet]:focus-visible, .settings-entry[data-quiet]:focus-visible) {
+		outline: none;
 	}
 </style>

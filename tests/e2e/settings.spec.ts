@@ -131,3 +131,17 @@ test('Data: profiles are made, shown, merged into another and deleted', async ({
 	await page.getByRole('button', { name: 'Close', exact: true }).click();
 	await expect(notes(page)).toHaveCount(2);
 });
+
+test('a pane opened by a click focuses its way back without a ring (until a key is pressed); opened by the keyboard, with one', async ({ page }) => {
+	const settings = await openSettings(page, 'Appearance');
+	const back = settings.getByRole('button', { name: 'Settings', exact: true });
+	await expect(back).toBeFocused();
+	await expect(back).toHaveCSS('outline-style', 'none');
+	await back.click();
+	const entry = settings.getByRole('button', { name: 'Appearance' });
+	await expect(entry).toBeFocused();
+	await expect(entry).toHaveCSS('outline-style', 'none');
+	await page.keyboard.press('Enter');
+	await expect(back).toBeFocused();
+	await expect(back).toHaveCSS('outline-style', 'solid');
+});

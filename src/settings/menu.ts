@@ -8,7 +8,8 @@ import { getContext, setContext } from 'svelte';
 export interface SettingsMenu {
 	/** The open section's title (null: the main page) */
 	readonly open: string | null;
-	show(title: string | null): void;
+	/** `pointer`: opened by a click or tap (the focus moves without a focus ring) */
+	show(title: string | null, pointer?: boolean): void;
 }
 
 const KEY = Symbol('keel-settings-menu');

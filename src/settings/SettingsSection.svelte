@@ -35,7 +35,7 @@
 </script>
 
 {#if menu && menu.open === null}
-	<button type="button" class="settings-entry" data-title={title} aria-label={title} aria-describedby={value ? `${id}-value` : undefined} onclick={() => menu.show(title)}>
+	<button type="button" class="settings-entry" data-title={title} aria-label={title} aria-describedby={value ? `${id}-value` : undefined} onclick={(e) => menu.show(title, e.detail > 0)}>
 		<span class="icon tone-{tone}" aria-hidden="true">
 			{#if icon}<svg viewBox="0 0 24 24">{@html icon}</svg>{:else}{title.charAt(0)}{/if}
 		</span>
