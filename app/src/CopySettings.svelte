@@ -7,7 +7,7 @@
 -->
 <script lang="ts">
 	import { errorMessage } from 'keel/ui';
-	import { addPcPairing, backupFileName, cantRename, cantSet, changeProfiles, removePairing, renameDataset, renameOne, setBackup, setUpdates, type Context } from './actions';
+	import { addPcPairing, backupFileName, cantRename, cantSet, cantWrite, changeProfiles, removePairing, renameDataset, renameOne, setBackup, setUpdates, writeBackup, type Context } from './actions';
 	import { chooseBackupFile } from './dialogs';
 	import { changeableNow, pairedName, pairingCandidates, seenText, type Copy, type Grid } from './model';
 
@@ -43,6 +43,7 @@
 	const renameLocked = $derived(cantRename(copy) !== '' || busy);
 	const setWhy = $derived(cantSet(copy, appName));
 	const setLocked = $derived(setWhy !== '' || busy);
+	const writeWhy = $derived(cantWrite(copy, appName, ctx));
 	/** Another PC's backup file is typed (its dialogs are there) */
 	// svelte-ignore state_referenced_locally
 	let typedPath = $state(copy.backup?.path ?? '');
@@ -374,6 +375,9 @@
 					<div class="sub">{copy.backup.writtenAt ? `Last written ${seenText(copy.backup.writtenAt).replace(/^Seen /, '').toLowerCase()}` : 'Not written yet.'}</div>
 				{/if}
 			</div>
+			{#if copy.place.at === 'here' && copy.backup?.path}
+				<button type="button" class="small" disabled={writeWhy !== '' || busy} title={writeWhy || undefined} onclick={() => void act(() => writeBackup(ctx, copy, appName))}>Write now</button>
+			{/if}
 			{#if copy.place.at !== 'peer'}
 				<button type="button" class="small" disabled={setLocked || copy.backup === null} onclick={() => void act(changeBackup)}>{copy.backup?.path ? 'Change…' : 'Choose…'}</button>
 			{/if}

@@ -15,8 +15,11 @@
  * Keel's desktop app on this PC (2026-12-12) is linked to the running app (the crate's
  * `sync::local`: event `keel-local`, command `keel_local_send`) and sends lines of JSON:
  *   to the app:    { t: 'connect', on }   Keel's Connect switch: the app's sync follows it
- *                  { t: 'settings', updates?, backupPath? }   changed in Keel
- *   to Keel:       { t: 'status', v: 1, enabled, updates, backupPath }   on connecting and after each change
+ *                  { t: 'settings', updates?, backupPath? }   changed in Keel (a new backup path: written at once)
+ *                  { t: 'backup', n }   "Write now" in Keel: every profile's backup file (2026-12-16)
+ *   to Keel:       { t: 'status', v: 1, enabled, updates, backupPath, backupNow }   on connecting and after each
+ *                  change (`backupNow`: it takes `backup`); the answer to `backup` adds `backupDone: n`
+ *                  (and `backupError` if it failed)
  */
 import { log } from '../log';
 import { keelLink, KeelUnavailableError, type KeelMode, type KeelTransport } from '../desktop/keel-link';
@@ -592,7 +595,7 @@ export class DesktopSync<D extends object, S> {
 			if (this.keelLinked) await this.#tellKeel();
 			return;
 		}
-		let message: { t?: unknown; on?: unknown; updates?: unknown; backupPath?: unknown };
+		let message: { t?: unknown; on?: unknown; updates?: unknown; backupPath?: unknown; n?: unknown };
 		try {
 			message = JSON.parse(text ?? '') as typeof message;
 		} catch {
@@ -627,7 +630,13 @@ export class DesktopSync<D extends object, S> {
 				} else if ((typeof message.backupPath === 'string' || message.backupPath === null) && settings?.setBackupPath && message.backupPath !== settings.backupPath) {
 					log.info('sync', `Keel sets the backup file: ${message.backupPath ?? 'none'}`);
 					await settings.setBackupPath(message.backupPath);
+					// (every profile's file goes to the new place at once, not only at its next change)
+					if (message.backupPath !== null) await this.#backupAll();
 				}
+			} else if (message.t === 'backup' && typeof message.n === 'number') {
+				log.info('sync', 'Keel asks to write the backup files');
+				const error = await this.#backupAll();
+				return await this.#tellKeel({ backupDone: message.n, ...(error ? { backupError: error } : {}) });
 			}
 		} catch (e) {
 			log.warn('sync', `Can’t do what Keel asked: ${errorMessage(e)}`);
@@ -635,11 +644,31 @@ export class DesktopSync<D extends object, S> {
 		await this.#tellKeel();
 	}
 
-	/** This app's state, for Keel's grid (nothing if Keel isn't linked) */
-	async #tellKeel(): Promise<void> {
+	/** Writes every profile's backup file; returns the failure, if any */
+	async #backupAll(): Promise<string | null> {
+		try {
+			await this.#options.workspace.backupAll?.();
+			return null;
+		} catch (e) {
+			const error = errorMessage(e);
+			log.warn('sync', `Can’t write the backup files: ${error}`);
+			return error;
+		}
+	}
+
+	/** This app's state, for Keel's grid (nothing if Keel isn't linked); `extra`: the answer to a request */
+	async #tellKeel(extra: Record<string, unknown> = {}): Promise<void> {
 		if (!this.keelLinked) return;
 		const settings = this.#options.settings;
-		const status = { t: 'status', v: 1, enabled: this.info?.enabled ?? false, updates: settings?.updates ?? null, backupPath: settings?.backupPath ?? null };
+		const status = {
+			t: 'status',
+			v: 1,
+			enabled: this.info?.enabled ?? false,
+			updates: settings?.updates ?? null,
+			backupPath: settings?.backupPath ?? null,
+			backupNow: typeof this.#options.workspace.backupAll === 'function',
+			...extra,
+		};
 		await invoke('keel_local_send', { text: JSON.stringify(status) }).catch(() => undefined);
 	}
 

@@ -114,7 +114,9 @@ for (const layout of ['single', 'records'] as const) {
 				expect(file.suggestedFilename()).toBe('notes.json');
 				const text = readFileSync(await file.path(), 'utf8');
 				expect(text).toContain('"title": "From a file"');
-				expect(text.match(/"id"/g)).toHaveLength(3);
+				// (the notes' three ids, and the profile's: the file says which profile it is)
+				expect(text.match(/"id"/g)).toHaveLength(4);
+				expect(JSON.parse(text)).toMatchObject({ profile: { name: 'Mine' } });
 				await expect(page.getByRole('status').filter({ hasNotText: 'Imported' })).toHaveText('Exported.');
 			}
 
@@ -228,5 +230,8 @@ test('on touch screens, export hands the file to the share sheet', async ({ page
 	await page.getByRole('button', { name: 'Export' }).click();
 	await expect(page.getByRole('status').filter({ hasNotText: 'Imported' })).toHaveText('Exported.');
 	const shared = await page.evaluate(() => (window as unknown as { shared: unknown }).shared);
-	expect(shared).toEqual({ name: 'mine.json', type: 'application/json', text: FILE });
+	// (the app's text as it was, its profile first)
+	expect(shared).toMatchObject({ name: 'mine.json', type: 'application/json' });
+	const { text } = shared as { text: string };
+	expect(text.replace(/^\{\n\t"profile": \{"id":"[0-9a-f]{32}","name":"Mine","renamedAt":\d+\},\n/, '{\n')).toBe(FILE);
 });

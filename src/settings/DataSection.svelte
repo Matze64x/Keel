@@ -111,6 +111,25 @@
 			() => workspace.chooseBackupFile(),
 		);
 	}
+
+	/** "Write now": writing, or written a moment ago */
+	let writing = $state<'writing' | 'written' | null>(null);
+	let writtenTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => () => clearTimeout(writtenTimer));
+
+	function writeBackup() {
+		failure = null;
+		writing = 'writing';
+		clearTimeout(writtenTimer);
+		void attempt(
+			(text) => ((failure = text), (writing = null)),
+			async () => {
+				await workspace.backupAll();
+				writing = 'written';
+				writtenTimer = setTimeout(() => (writing = null), 3000);
+			},
+		);
+	}
 </script>
 
 <SettingsSection title="Data" cards {value}>
@@ -166,7 +185,8 @@
 	<h4 class="group-label">File</h4>
 	<div class="card">
 		<div class="button-row">
-			<button type="button" disabled={busy || workspace.showFailed || !workspace.hasProfile} title={shortcuts ? displayKeys('Mod+o') : undefined} onclick={onimport}>Import</button>
+			<!-- (also with no profile: a file makes its profile) -->
+			<button type="button" disabled={busy || workspace.showFailed} title={shortcuts ? displayKeys('Mod+o') : undefined} onclick={onimport}>Import</button>
 			<button type="button" disabled={busy || workspace.showFailed || !workspace.hasProfile} title={shortcuts ? displayKeys('Mod+s') : undefined} onclick={onexport}>Export</button>
 			<!-- (only data that can't be read: anything else is a profile, deleted everywhere) -->
 			{#if loadFailed}<button type="button" class="danger" disabled={syncing} onclick={() => (confirmingClear = true)}>Clear data…</button>{/if}
@@ -180,6 +200,7 @@
 			{#if workspace.backupPath}
 				<code class="path copyable">{workspace.backupPath}</code>
 				<div class="button-row">
+					<button type="button" disabled={writing === 'writing'} onclick={writeBackup}>{writing === 'written' ? 'Written' : 'Write now'}</button>
 					<button type="button" onclick={chooseBackup}>Change…</button>
 					<button type="button" onclick={() => void workspace.setBackupPath(null)}>Turn off</button>
 				</div>

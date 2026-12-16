@@ -4,6 +4,7 @@
  * change between two copies (a pairing) is made on both sides: the side that must accept first
  * (the one that's dialed) before the side that dials, and undone there if the second fails.
  */
+import { log } from 'keel/log';
 import type { Links } from './links.svelte';
 import type { NetHub } from './nets.svelte';
 import type { AppUpdates } from './app-updates.svelte';
@@ -258,16 +259,42 @@ export async function setUpdates(ctx: Context, copy: Copy, appName: string, upda
 	else throw new Error(copy.locked || 'It can’t be changed from here.');
 }
 
-/** Sets (or, with null, turns off) a PC copy's backup file: the app writes it at its next start */
+/** Sets (or, with null, turns off) a PC copy's backup file: written at once where it can be (the running app, or Keel in a closed app's place), else at the app's next start */
 export async function setBackup(ctx: Context, copy: Copy, appName: string, path: string | null): Promise<void> {
 	const why = cantSet(copy, appName);
 	if (why) throw new Error(why);
 	const place = copy.place;
 	if (path !== null && !path.trim()) throw new Error('Choose a file.');
 	if (place.at === 'here' && place.linked && ctx.links) await ctx.links.setSettings(copy.identifier, { backupPath: path });
-	else if (place.at === 'here') await ctx.invoke('keel_set_settings', { identifier: copy.identifier, updates: null, backupPath: path, backupOff: path === null });
-	else if (place.at === 'peer') await ctx.net.request(place.peer.id, { t: 'edit', identifier: copy.identifier, backup: { path } });
+	else if (place.at === 'here') {
+		await ctx.invoke('keel_set_settings', { identifier: copy.identifier, updates: null, backupPath: path, backupOff: path === null });
+		// (Keel syncs for the closed app: it writes the files in the new place, once it knows it; the
+		// path is set either way, a failure shows as the file not written)
+		if (path !== null && ctx.standIns?.running(copy.identifier)) {
+			await ctx.reload();
+			await ctx.standIns.backupAll(copy.identifier).catch((e: unknown) => log.warn('keel', `${appName}: can’t write the backup files: ${e instanceof Error ? e.message : String(e)}`));
+			await ctx.reload();
+		}
+	} else if (place.at === 'peer') await ctx.net.request(place.peer.id, { t: 'edit', identifier: copy.identifier, backup: { path } });
 	else throw new Error('Only a PC’s copy has a backup file.');
+}
+
+/** Why a copy's backup files can't be written from Keel now ('' if they can): this PC's only */
+export function cantWrite(copy: Copy, appName: string, ctx: Pick<Context, 'links' | 'standIns'>): string {
+	const place = copy.place;
+	if (place.at !== 'here' || !copy.backup?.path) return 'Only this PC’s backup can be written from here.';
+	if (place.linked) return ctx.links?.linked[copy.identifier]?.backupNow === false ? `Update ${appName} on this PC to write its backup from Keel.` : '';
+	return ctx.standIns?.running(copy.identifier) ? '' : `${appName} writes it when it next starts.`;
+}
+
+/** Writes this PC's copy's backup files now (every profile's): the running app, or Keel in the closed app's place */
+export async function writeBackup(ctx: Context, copy: Copy, appName: string): Promise<void> {
+	const why = cantWrite(copy, appName, ctx);
+	if (why) throw new Error(why);
+	if (copy.place.at === 'here' && copy.place.linked && ctx.links) await ctx.links.writeBackup(copy.identifier, appName);
+	else if (ctx.standIns) await ctx.standIns.backupAll(copy.identifier);
+	// (its "Last written")
+	await ctx.reload();
 }
 
 /** The file name an app's backup gets in a folder (as the apps suggest it: `<app>-backup.json`) */

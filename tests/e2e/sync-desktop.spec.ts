@@ -576,12 +576,17 @@ test('a device that synced before shows when', async ({ page }) => {
 test('Keel’s desktop app on this PC switches sync and sets the backup file; the app tells it its state', async ({ page }) => {
 	const calls = async () => (await fake(page)).calls.filter((c) => c.startsWith('keel ')).map((c) => JSON.parse(c.slice(5)) as Record<string, unknown>);
 	await emit(page, 'keel-local', { event: 'connected' });
-	await expect.poll(calls).toEqual([{ t: 'status', v: 1, enabled: false, updates: 'auto', backupPath: null }]);
+	await expect.poll(calls).toEqual([{ t: 'status', v: 1, enabled: false, updates: 'auto', backupPath: null, backupNow: true }]);
 	await emit(page, 'keel-local', { event: 'message', text: JSON.stringify({ t: 'connect', on: true }) });
 	await expect(syncSwitch(page)).toBeChecked();
 	await expect.poll(async () => (await calls()).at(-1)).toMatchObject({ t: 'status', enabled: true });
 	await emit(page, 'keel-local', { event: 'message', text: JSON.stringify({ t: 'settings', backupPath: '/home/me/Backups/demo.json' }) });
 	await expect.poll(async () => (await calls()).at(-1)).toMatchObject({ t: 'status', enabled: true, backupPath: '/home/me/Backups/demo.json' });
+	// ("Write now" in Keel: answered with the status, a failure in it)
+	const before = (await calls()).length;
+	await emit(page, 'keel-local', { event: 'message', text: JSON.stringify({ t: 'backup', n: 7 }) });
+	await expect.poll(async () => (await calls()).length).toBe(before + 1);
+	expect((await calls()).at(-1)).toMatchObject({ t: 'status', backupNow: true, backupDone: 7 });
 	// (turned off by the user in the app: Keel hears it)
 	await emit(page, 'keel-local', { event: 'message', text: JSON.stringify({ t: 'connect', on: false }) });
 	await expect(syncSwitch(page)).not.toBeChecked();
@@ -591,7 +596,7 @@ test('Keel’s desktop app on this PC switches sync and sets the backup file; th
 test('Keel linked before the window listened: the app tells it its state once it starts', async ({ page }) => {
 	await page.addInitScript(() => Object.assign(window, { __keelLinked: true }));
 	await page.reload();
-	await expect.poll(async () => (await fake(page)).calls.filter((c) => c.startsWith('keel ')).map((c) => JSON.parse(c.slice(5)) as Record<string, unknown>)).toEqual([{ t: 'status', v: 1, enabled: false, updates: 'auto', backupPath: null }]);
+	await expect.poll(async () => (await fake(page)).calls.filter((c) => c.startsWith('keel ')).map((c) => JSON.parse(c.slice(5)) as Record<string, unknown>)).toEqual([{ t: 'status', v: 1, enabled: false, updates: 'auto', backupPath: null, backupNow: true }]);
 	// (and takes only a whole path from Keel)
 	await emit(page, 'keel-local', { event: 'message', text: JSON.stringify({ t: 'settings', backupPath: 'backup.json' }) });
 	await expect.poll(async () => (await fake(page)).calls.filter((c) => c.startsWith('keel ')).length).toBe(2);

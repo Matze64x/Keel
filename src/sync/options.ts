@@ -35,6 +35,8 @@ export interface SyncWorkspace<D> extends SyncStore<D> {
 	onChange(listener: (peer: string | null) => void): () => void;
 	/** Forgets what was last agreed on with a device (it was unpaired) */
 	forgetPeer(peer: string): Promise<void>;
+	/** Desktop: writes every profile's backup file now (Keel's desktop app asked, or set the backup path) */
+	backupAll?(): Promise<void>;
 }
 
 /** The app's side of sync, built once (e.g. in its `lib/sync.ts`) and passed to `createSync` */

@@ -5,6 +5,8 @@ export interface DataWorkspace {
 	readonly backupError: string | null;
 	chooseBackupFile(): Promise<void>;
 	setBackupPath(path: string | null): Promise<void>;
+	/** Writes every profile's backup file now */
+	backupAll(): Promise<void>;
 	/** Which data set this is (null: none yet; it's made when the data first syncs) */
 	readonly dataset: { readonly name: string } | null;
 	renameDataset(name: string): Promise<void>;

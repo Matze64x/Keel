@@ -5,8 +5,9 @@
  * Keel turns on the sync of each linked app once it told its state (the app may start listening
  * after Keel linked), and off again only in the apps it turned on (one the user switched on stays on).
  * The messages (keel/sync's DesktopSync):
- *   to the app:    { t: 'connect', on }, { t: 'settings', updates?, backupPath? }
- *   from the app:  { t: 'status', v: 1, enabled, updates, backupPath }
+ *   to the app:    { t: 'connect', on }, { t: 'settings', updates?, backupPath? }, { t: 'backup', n } (write now)
+ *   from the app:  { t: 'status', v: 1, enabled, updates, backupPath, backupNow? } (the answer to
+ *                  `backup`: with `backupDone: n`, and `backupError` if it failed)
  */
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen as tauriListen } from '@tauri-apps/api/event';
@@ -20,7 +21,12 @@ export interface AppStatus {
 	readonly enabled: boolean;
 	readonly updates: 'auto' | 'ask' | null;
 	readonly backupPath: string | null;
+	/** It writes its backup files when asked (`writeBackup`; older versions don't) */
+	readonly backupNow: boolean;
 }
+
+/** How long a running app may take to write its backup files */
+const WRITE_BACKUP_MS = 60_000;
 
 interface LinkEvent {
 	identifier: string;
@@ -103,6 +109,34 @@ export class Links {
 		await this.send(identifier, { t: 'settings', ...settings });
 	}
 
+	/** Waiting for each app's answer to a `backup` request (by its number) */
+	readonly #nextStatus = new Map<string, Set<(m: { backupDone?: unknown; backupError?: unknown } | null) => void>>();
+	#requests = 0;
+
+	/** Asks a running app to write its backup files now; throws its failure (or if it can't) */
+	async writeBackup(identifier: string, appName: string): Promise<void> {
+		const status = this.linked[identifier];
+		if (!status) throw new Error(`${appName} isn’t linked to Keel.`);
+		if (!status.backupNow) throw new Error(`Update ${appName} on this PC to write its backup from Keel.`);
+		const n = ++this.#requests;
+		let resolve!: (m: { backupError?: unknown } | null) => void;
+		const answer = new Promise<{ backupError?: unknown } | null>((r) => (resolve = r));
+		// (another status, e.g. after a Connect change meanwhile, isn't the answer)
+		const done = (m: { backupDone?: unknown; backupError?: unknown } | null) => (m === null || m.backupDone === n) && resolve(m);
+		const waiting = this.#nextStatus.get(identifier) ?? new Set();
+		this.#nextStatus.set(identifier, waiting.add(done));
+		const timer = setTimeout(() => resolve(null), WRITE_BACKUP_MS);
+		try {
+			await this.send(identifier, { t: 'backup', n });
+			const m = await answer;
+			if (m === null) throw new Error(`${appName} didn’t answer.`);
+			if (typeof m.backupError === 'string') throw new Error(m.backupError);
+		} finally {
+			clearTimeout(timer);
+			waiting.delete(done);
+		}
+	}
+
 	isLinked(identifier: string): boolean {
 		return this.#numbers.has(identifier);
 	}
@@ -131,6 +165,7 @@ export class Links {
 		}
 		if (this.#numbers.get(e.identifier) !== e.link) return;
 		if (e.event === 'closed') {
+			for (const done of this.#nextStatus.get(e.identifier) ?? []) done(null);
 			this.#numbers.delete(e.identifier);
 			this.#switchedOn.delete(e.identifier);
 			const { [e.identifier]: _, ...rest } = this.linked;
@@ -138,7 +173,7 @@ export class Links {
 			return;
 		}
 		try {
-			const m = JSON.parse(e.text ?? '') as { t?: unknown; enabled?: unknown; updates?: unknown; backupPath?: unknown };
+			const m = JSON.parse(e.text ?? '') as { t?: unknown; enabled?: unknown; updates?: unknown; backupPath?: unknown; backupNow?: unknown; backupDone?: unknown; backupError?: unknown };
 			if (m.t !== 'status') return;
 			const first = this.linked[e.identifier] === null;
 			this.linked = {
@@ -147,8 +182,10 @@ export class Links {
 					enabled: m.enabled === true,
 					updates: m.updates === 'auto' || m.updates === 'ask' ? m.updates : null,
 					backupPath: typeof m.backupPath === 'string' ? m.backupPath : null,
+					backupNow: m.backupNow === true,
 				},
 			};
+			for (const done of this.#nextStatus.get(e.identifier) ?? []) done(m);
 			// (it listens now: an app opened while Keel is connected syncs too)
 			if (first && this.#connect && m.enabled !== true) void this.#turnOn(e.identifier).catch(() => undefined);
 		} catch {

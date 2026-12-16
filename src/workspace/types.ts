@@ -82,6 +82,8 @@ export interface RecordsLayout<D> {
 export interface BackupPathSetting {
 	get(): string | null;
 	set(path: string | null): void;
+	/** The path changed while the app was closed (e.g. Keel's desktop app set it): the start writes every profile's file */
+	changedWhileClosed?(): boolean;
 }
 
 export interface WorkspaceOptions<D extends object, Plan extends { readonly next: D }, N> {
@@ -121,7 +123,7 @@ export interface ImportSource<D> {
 	readonly fileName: string;
 	/** The data the plan was made from; applying is refused if the data changed since */
 	readonly from: D;
-	/** Another profile it goes into than the one shown (a profile's backup file; missing: the one shown) */
+	/** The profile it goes into (the file belongs to one; missing: the one shown) */
 	readonly profile?: ImportProfile;
 }
 
@@ -129,6 +131,10 @@ export interface ImportSource<D> {
 export interface ImportProfile {
 	readonly pid: string | null;
 	readonly name: string;
+	/** A profile here that the file names otherwise: the file's name (`applyImport`'s `name: 'file'` takes it) */
+	readonly nameInFile?: string;
+	/** A new profile's data set, the file's (missing: a new one) */
+	readonly dataset?: Dataset;
 }
 
 export type ImportCandidate<D, Plan> =

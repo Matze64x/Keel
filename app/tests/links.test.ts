@@ -56,7 +56,7 @@ describe('Keel linked to the running apps', () => {
 		b.tell('a.app', { t: 'status', v: 1, enabled: false, updates: 'ask', backupPath: '/b.json' });
 		await settle();
 		expect(b.sent).toEqual([{ identifier: 'a.app', message: { t: 'connect', on: true } }]);
-		expect(links.linked['a.app']).toEqual({ enabled: false, updates: 'ask', backupPath: '/b.json' });
+		expect(links.linked['a.app']).toEqual({ enabled: false, updates: 'ask', backupPath: '/b.json', backupNow: false });
 		// (an app the user switched on already: left as it is, also when Connect goes off)
 		await links.sync([app('a.app', 'running'), app('b.app', 'running')]);
 		b.tell('b.app', { t: 'status', v: 1, enabled: true, updates: 'auto', backupPath: null });
@@ -68,6 +68,37 @@ describe('Keel linked to the running apps', () => {
 		await links.setConnect(false);
 		expect(b.sent.at(-1)).toEqual({ identifier: 'a.app', message: { t: 'connect', on: false } });
 		expect(b.sent.filter((s) => s.identifier === 'b.app')).toEqual([]);
+	});
+
+	it('asks a running app to write its backup files and waits for its answer; an older version can’t', async () => {
+		const b = backend();
+		const links = new Links(b.backend);
+		await links.start();
+		await links.sync([app('a.app', 'running'), app('old.b', 'running')]);
+		b.tell('old.b', { t: 'status', v: 1, enabled: true, updates: 'auto', backupPath: '/b.json' });
+		b.tell('a.app', { t: 'status', v: 1, enabled: true, updates: 'auto', backupPath: '/a.json', backupNow: true });
+		await settle();
+		await expect(links.writeBackup('old.b', 'B')).rejects.toThrow(/Update B/);
+		const status = { t: 'status', v: 1, enabled: true, updates: 'auto', backupPath: '/a.json', backupNow: true };
+		let answered = false;
+		const written = links.writeBackup('a.app', 'A').then(() => (answered = true));
+		await settle();
+		const n = b.sent.at(-1)!.message['n'];
+		expect(b.sent.at(-1)).toEqual({ identifier: 'a.app', message: { t: 'backup', n } });
+		// (a status for something else meanwhile isn't the answer)
+		b.tell('a.app', status);
+		await settle();
+		expect(answered).toBe(false);
+		b.tell('a.app', { ...status, backupDone: n });
+		await written;
+		const failed = links.writeBackup('a.app', 'A');
+		await settle();
+		b.tell('a.app', { ...status, backupDone: b.sent.at(-1)!.message['n'], backupError: 'Permission denied' });
+		await expect(failed).rejects.toThrow('Permission denied');
+		const gone = links.writeBackup('a.app', 'A');
+		await settle();
+		b.closed('a.app');
+		await expect(gone).rejects.toThrow(/didn’t answer/);
 	});
 
 	it('drops the link of an app that closed (or whose link ended)', async () => {

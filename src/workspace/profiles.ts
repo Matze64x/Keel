@@ -132,3 +132,54 @@ export function profileBackupPath(path: string, datasetId: string | null): strin
 export function backupFileProfile(fileName: string): string | null {
 	return new RegExp(`\\(([0-9a-f]{${BACKUP_ID_LENGTH}})\\)(\\.[^.]*)?$`).exec(fileName)?.[1] ?? null;
 }
+
+/**
+ * The key Keel adds to a file's top-level JSON object: the profile it belongs to (2026-12-16), so a
+ * backup or export is self-contained (importing it goes into that profile, or makes it). The app's
+ * own data stays as it is; its format must never use this key. Older app versions warn about it and
+ * drop it ("Unknown key").
+ */
+export const PROFILE_KEY = 'profile';
+
+/**
+ * The file text with the profile block put first in its top-level object, inserted as text so the
+ * app's own text stays byte for byte (its indentation is followed). Text that isn't a JSON object,
+ * or already has the key, is returned as it is.
+ */
+export function withProfileBlock(text: string, dataset: Dataset): string {
+	let value: unknown;
+	try {
+		value = JSON.parse(text);
+	} catch {
+		return text;
+	}
+	if (!value || typeof value !== 'object' || Array.isArray(value) || PROFILE_KEY in value) return text;
+	const open = text.indexOf('{');
+	const rest = text.slice(open + 1);
+	const space = /^\s*/.exec(rest)![0];
+	const block = `${JSON.stringify(PROFILE_KEY)}:${space ? ' ' : ''}${JSON.stringify({ id: dataset.id, name: dataset.name, renamedAt: dataset.renamedAt })}`;
+	const empty = rest.trimStart().startsWith('}');
+	// (an empty object: its closing brace on the line the block's indentation came from)
+	return `${text.slice(0, open + 1)}${space}${block}${empty ? '' : ','}${empty ? space.replace(/[^\n]*$/, '') : space}${rest.slice(space.length)}`;
+}
+
+/**
+ * A file's profile block, and the text without it (as the app reads it: re-serialized without the
+ * key; values are what JSON.parse gives either way). No valid block: the text as it is, profile null.
+ */
+export function takeProfileBlock(text: string): { readonly text: string; readonly profile: Dataset | null } {
+	let value: unknown;
+	try {
+		value = JSON.parse(text);
+	} catch {
+		return { text, profile: null };
+	}
+	if (!value || typeof value !== 'object' || Array.isArray(value) || !(PROFILE_KEY in value)) return { text, profile: null };
+	const { [PROFILE_KEY]: block, ...rest } = value as Record<string, unknown>;
+	const b = block && typeof block === 'object' ? (block as Record<string, unknown>) : null;
+	const id = b?.['id'];
+	if (typeof id !== 'string' || id.trim() === '' || id.length > 128) return { text, profile: null };
+	const name = typeof b?.['name'] === 'string' ? b['name'].trim().slice(0, 64) : '';
+	const renamedAt = typeof b?.['renamedAt'] === 'number' && Number.isFinite(b['renamedAt']) && b['renamedAt'] >= 0 ? b['renamedAt'] : 0;
+	return { text: JSON.stringify(rest, null, '\t'), profile: { id, name, renamedAt } };
+}

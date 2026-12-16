@@ -1,14 +1,15 @@
 <!--
 	Shown in place of the app's content while there's no profile (`workspace.hasProfile` false: a new
 	install, or every profile was deleted): data is always kept in a profile, so the user makes one,
-	or syncs with another device, which brings its profiles (Settings stays reachable for that).
+	syncs with another device, which brings its profiles (Settings stays reachable for that), or
+	imports a backup or export, which brings its profile (`onimport`: the app's Import).
 
-	The app: `{#if workspace.hasProfile} …its content… {:else} <NoProfile {workspace} /> {/if}`.
+	The app: `{#if workspace.hasProfile} …its content… {:else} <NoProfile {workspace} onimport={importFile} /> {/if}`.
 -->
 <script lang="ts">
 	import { attempt } from '../ui/attempt';
 
-	let { workspace }: { workspace: { createProfile(name: string): Promise<string> } } = $props();
+	let { workspace, onimport }: { workspace: { createProfile(name: string): Promise<string> }; onimport?: () => void } = $props();
 
 	let name = $state('');
 	let making = $state(false);
@@ -41,7 +42,11 @@
 		<button type="submit" class="primary" disabled={name.trim() === '' || making}>Make</button>
 	</form>
 	{#if failure}<p class="error" role="alert">{failure}</p>{/if}
-	<p class="muted">Or sync with another device to get its profiles.</p>
+	{#if onimport}
+		<p class="muted">Or <button type="button" class="link" onclick={onimport}>import a backup</button>, or sync with another device to get its profiles.</p>
+	{:else}
+		<p class="muted">Or sync with another device to get its profiles.</p>
+	{/if}
 </section>
 
 <style>
@@ -73,5 +78,16 @@
 	}
 	p {
 		margin: 0;
+	}
+	.link {
+		display: inline;
+		min-height: 0;
+		padding: 0;
+		border: none;
+		background: none;
+		color: var(--accent);
+		font: inherit;
+		text-decoration: underline;
+		cursor: pointer;
 	}
 </style>

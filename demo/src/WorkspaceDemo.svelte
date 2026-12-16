@@ -18,6 +18,12 @@
 	let message = $state<string | null>(null);
 	let failure = $state<string | null>(null);
 	let candidate = $state.raw<ImportCandidate | null>(null);
+	/** The import's profile name: the one here, or the file's */
+	let keepName = $state<'here' | 'file'>('here');
+	$effect(() => {
+		void candidate;
+		keepName = 'here';
+	});
 	let newNote = $state('');
 	let title = $state('');
 	let settingsOpen = $state(false);
@@ -72,7 +78,7 @@
 		const input = event.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
 		input.value = '';
-		if (file) candidate = workspace.planImport(file.name, await file.text());
+		if (file) candidate = await workspace.planImportFile(file.name, await file.text());
 	}
 
 	const chooseBackup = () => workspace.chooseBackupFile();
@@ -104,7 +110,7 @@
 	{/if}
 
 	{#if workspace.ready && !workspace.hasProfile}
-		<NoProfile {workspace} />
+		<NoProfile {workspace} onimport={isDesktop ? () => void act(async () => (candidate = await workspace.chooseImport())) : undefined} />
 	{/if}
 	{#if workspace.ready && workspace.hasProfile}
 		<form onsubmit={(e) => (e.preventDefault(), void act(() => workspace.edit('Set the title', (d) => setTitle(d, title))))}>
@@ -161,12 +167,24 @@
 		<section aria-label="Import “{candidate.fileName}”">
 			{#if candidate.ok}
 				{@const plan = candidate.plan}
+				{@const into = candidate.profile}
+				{#if into}
+					<p>{into.pid === null ? `Into a new profile “${into.name}”` : `Merge into “${into.name}”`}</p>
+					{#if into.nameInFile}
+						<fieldset>
+							<legend>Name</legend>
+							<label><input type="radio" bind:group={keepName} value="here" /> {into.name}</label>
+							<label><input type="radio" bind:group={keepName} value="file" /> {into.nameInFile}</label>
+						</fieldset>
+					{/if}
+				{/if}
 				<p>{plan.added + plan.updated === 0 ? 'Nothing new' : `${plan.added} new, ${plan.updated} updated`}</p>
 				<button
 					onclick={() => {
 						const c = candidate;
+						const name = keepName;
 						candidate = null;
-						if (c?.ok) void act(() => workspace.applyImport(c));
+						if (c?.ok) void act(() => workspace.applyImport(c, { name }));
 					}}>Apply import</button
 				>
 			{:else}

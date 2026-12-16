@@ -434,3 +434,53 @@ test.describe('dialogs', () => {
 		await expect(page.getByRole('dialog', { name: 'Settings' })).toContainText('Data folder (portable): /home/me/Demo-data');
 	});
 });
+
+test('a backup carries its profile: written now on request, imported into it (either name kept), or as the profile again once deleted', async ({ page }) => {
+	await installFakeTauri(page);
+	await page.goto('/?workspace=single');
+	await makeProfile(page);
+	await importFile(page);
+	await page.getByRole('button', { name: 'Settings' }).click();
+	const settings = page.getByRole('dialog', { name: 'Settings' });
+	const data = settings.getByRole('region', { name: 'Data' });
+	await onFake(page, 'fake.dialogPath = arg', BACKUP);
+	await data.getByRole('button', { name: 'Choose…' }).click();
+	await expect.poll(() => notesIn(page, BACKUP)).toBe(3);
+	const { writes, disk } = await fakeState(page);
+	const path = writes.findLast((p) => PROFILE_BACKUP.test(p))!;
+	const file = JSON.parse(disk[path]!) as { profile: { id: string; name: string }; notes: unknown[] };
+	expect(file.profile).toMatchObject({ name: 'Mine' });
+	expect(path).toContain(`(${file.profile.id.slice(0, 12)})`);
+	// (the profile block comes first, the app's own data after it as it was)
+	expect(Object.keys(file)[0]).toBe('profile');
+
+	// written now, also unchanged
+	const count = (await fakeState(page)).writes.filter((p) => p === path).length;
+	await data.getByRole('button', { name: 'Write now' }).click();
+	await expect(data.getByRole('button', { name: 'Written' })).toBeVisible();
+	expect((await fakeState(page)).writes.filter((p) => p === path).length).toBe(count + 1);
+
+	// renamed here (a copy of the backup kept: the backup follows the new name): importing it asks which name to keep
+	await onFake(page, 'fake.disk["/home/user/mine.json"] = arg', disk[path]!);
+	await data.getByRole('textbox', { name: 'Profile', exact: true }).fill('Renamed');
+	await data.getByRole('button', { name: 'Rename' }).click();
+	await page.getByRole('button', { name: 'Close', exact: true }).click();
+	await onFake(page, 'fake.dialogPath = arg', '/home/user/mine.json');
+	await page.getByRole('button', { name: 'Import…' }).click();
+	const preview = page.getByRole('region', { name: 'Import “mine.json”' });
+	await expect(preview).toContainText('Merge into “Renamed”');
+	await preview.getByRole('radio', { name: 'Mine' }).check();
+	await preview.getByRole('button', { name: 'Apply import' }).click();
+	await expect(preview).toBeHidden();
+	await page.getByRole('button', { name: 'Settings' }).click();
+	await expect(data.getByRole('textbox', { name: 'Profile', exact: true })).toHaveValue('Mine');
+
+	// deleted (it never comes back as it was): imported from the empty start as a new profile of its name
+	await data.getByRole('button', { name: 'Delete…' }).click();
+	await page.getByRole('dialog', { name: 'Delete “Mine”?' }).getByRole('button', { name: 'Delete', exact: true }).click();
+	await page.getByRole('button', { name: 'Close', exact: true }).click();
+	await page.getByRole('region', { name: 'New profile' }).getByRole('button', { name: 'import a backup' }).click();
+	await expect(preview).toContainText('Into a new profile “Mine”');
+	await preview.getByRole('button', { name: 'Apply import' }).click();
+	await expect(notes(page)).toHaveCount(3);
+});

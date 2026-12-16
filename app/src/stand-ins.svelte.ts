@@ -343,6 +343,13 @@ export class StandIns {
 		(await this.#apps.get(identifier)?.ready)?.manager.setProblem(peerId, reason);
 	}
 
+	/** Writes the app's backup files now (every profile's), in its place; throws if Keel doesn't sync for it */
+	async backupAll(identifier: string): Promise<void> {
+		const standIn = await this.#apps.get(identifier)?.ready;
+		if (!standIn) throw new Error('Keel doesn’t sync for this app on this PC.');
+		await standIn.workspace.backupAll();
+	}
+
 	/** Whether the app's stand-in runs now (Keel can change its profiles) */
 	running(identifier: string): boolean {
 		return this.states[identifier]?.running === true;

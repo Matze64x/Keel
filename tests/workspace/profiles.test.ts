@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { addNote } from '../../demo/src/notes';
-import { backupFileProfile, profileBackupPath, profileKey, profilePrefix, readIndex } from '../../src/workspace/profiles';
+import { backupFileProfile, profileBackupPath, profileKey, profilePrefix, readIndex, takeProfileBlock, withProfileBlock } from '../../src/workspace/profiles';
 import type { NotesData } from '../../demo/src/notes';
 import { dump, seed, started, text, until, workspace, type App } from './helpers';
 
@@ -60,10 +60,10 @@ describe('importing a profile’s backup file', () => {
 		expect(w.profiles.find((p) => p.current)?.pid).toBe(ours);
 		expect(texts(w)).toEqual(['ours']);
 
-		// (Mine's own, while Mine is shown: as planImport)
+		// (Mine's own, while Mine is shown: into it)
 		await w.switchProfile('');
 		const own = await w.planImportFile(`notes-backup (${mine.id.slice(0, 12)}).json`, backup);
-		expect(own.profile).toBeUndefined();
+		expect(own.profile).toEqual({ pid: '', name: 'Mine' });
 
 		// (a profile that isn't here: a new one, which shows the file's data)
 		const gone = await w.planImportFile('notes-backup (aaaaaaaaaaaa).json', backup);
@@ -85,6 +85,106 @@ describe('importing a profile’s backup file', () => {
 		expect(w.backupPath).toBe(`/b/notes-backup (${own12}).json`);
 		await w.setBackupPath('/b/notes-backup (Ours).json');
 		expect(w.backupPath).toBe(`/b/notes-backup (Ours) (${own12}).json`);
+	});
+});
+
+describe('a file’s profile block', () => {
+	const ds = { id: '3f2a9c1b5e07d4e8a9b0c1d2e3f40516', name: 'Mine', renamedAt: 5 };
+	const block = '"profile": {"id":"3f2a9c1b5e07d4e8a9b0c1d2e3f40516","name":"Mine","renamedAt":5}';
+	it('goes first in the top-level object, the app’s text kept as it is', () => {
+		expect(withProfileBlock('{\n\t"version": 1,\n\t"notes": []\n}', ds)).toBe(`{\n\t${block},\n\t"version": 1,\n\t"notes": []\n}`);
+		expect(withProfileBlock('{\n  "a": 1\n}\n', ds)).toBe(`{\n  ${block},\n  "a": 1\n}\n`);
+		expect(withProfileBlock('{"a":1}', ds)).toBe(`{${block.replace(': ', ':')},"a":1}`);
+		expect(JSON.parse(withProfileBlock('{\n}', ds))).toEqual({ profile: ds });
+		expect(JSON.parse(withProfileBlock('{}', ds))).toEqual({ profile: ds });
+		// (not an object, or the key is taken: as it is)
+		for (const t of ['[1]', 'not json', '{"profile": 1}']) expect(withProfileBlock(t, ds)).toBe(t);
+	});
+
+	it('is taken off as the app reads it; a missing or broken one leaves the text', () => {
+		const taken = takeProfileBlock(withProfileBlock('{\n\t"version": 1,\n\t"notes": []\n}', ds));
+		expect(taken.profile).toEqual(ds);
+		expect(JSON.parse(taken.text)).toEqual({ version: 1, notes: [] });
+		for (const t of ['{"version": 1}', 'not json', '{"profile": {"id": " ", "name": "a", "renamedAt": 1}}', '{"profile": 3}']) expect(takeProfileBlock(t)).toEqual({ text: t, profile: null });
+		expect(takeProfileBlock('{"profile": {"id": "abcdef12", "renamedAt": -1}}').profile).toEqual({ id: 'abcdef12', name: '', renamedAt: 0 });
+	});
+});
+
+describe('importing a file with its profile', () => {
+	const withProfile = (w: { data: NotesData; dataset: { id: string; name: string; renamedAt: number } | null }) => withProfileBlock(text(w.data), w.dataset!);
+
+	it('merges into the profile with its data set, either name kept; one not here is made with the file’s data set', async () => {
+		const a = workspace('Discipline');
+		await a.load();
+		await a.edit('Add', (d, now) => addNote(d, 'mine', now));
+		await a.renameDataset('Mine');
+		const file = withProfile(a);
+		const mine = a.dataset!;
+
+		// (the same profile here, named otherwise now)
+		await a.renameDataset('Renamed');
+		const into = await a.planImportFile('anything.json', file);
+		expect(into.profile).toEqual({ pid: '', name: 'Renamed', nameInFile: 'Mine' });
+		if (!into.ok) throw new Error('not planned');
+		await a.applyImport(into, { name: 'file' });
+		expect(a.dataset).toMatchObject({ id: mine.id, name: 'Mine' });
+
+		// (another device without it: a new profile, the same data set)
+		const b = workspace('Cogito');
+		await b.load();
+		await b.edit('Add', (d, now) => addNote(d, 'theirs', now));
+		await b.renameDataset('Theirs');
+		const fresh = await b.planImportFile('x.json', file);
+		expect(fresh.profile).toEqual({ pid: null, name: 'Mine', dataset: mine });
+		if (!fresh.ok) throw new Error('not planned');
+		await b.applyImport(fresh);
+		expect(b.profiles).toHaveLength(2);
+		expect(b.dataset).toEqual(mine);
+		expect(texts(b)).toEqual(['mine']);
+	});
+
+	it('makes the first profile when there’s none; a deleted one comes back with a new data set', async () => {
+		const a = workspace('Discipline');
+		await a.load();
+		await a.edit('Add', (d, now) => addNote(d, 'mine', now));
+		await a.renameDataset('Mine');
+		const file = withProfile(a);
+		const mine = a.dataset!;
+		await a.deleteProfile('');
+		expect(a.hasProfile).toBe(false);
+
+		const back = await a.planImportFile('x.json', file);
+		expect(back.profile).toEqual({ pid: null, name: 'Mine' });
+		if (!back.ok) throw new Error('not planned');
+		await a.applyImport(back);
+		expect(a.hasProfile).toBe(true);
+		expect(a.dataset?.name).toBe('Mine');
+		expect(a.dataset?.id).not.toBe(mine.id);
+		expect(texts(a)).toEqual(['mine']);
+
+		// (no profile, a file of none: a new one)
+		const c = workspace('Cogito', { noProfile: true });
+		await c.load();
+		const plain = await c.planImportFile('x.json', text(a.data));
+		expect(plain.profile).toEqual({ pid: null, name: 'Imported' });
+	});
+
+	it('is planned anew if its data set came meanwhile', async () => {
+		const a = workspace('Discipline');
+		await a.load();
+		await a.edit('Add', (d, now) => addNote(d, 'mine', now));
+		await a.renameDataset('Mine');
+		const file = withProfile(a);
+		const b = workspace('Cogito');
+		await b.load();
+		await b.edit('Add', (d, now) => addNote(d, 'theirs', now));
+		const planned = await b.planImportFile('x.json', file);
+		if (!planned.ok) throw new Error('not planned');
+		const first = await b.planImportFile('x.json', file);
+		if (!first.ok) throw new Error('not planned');
+		await b.applyImport(first);
+		await expect(b.applyImport(planned)).rejects.toThrow(/changed in the meantime/);
+		expect(b.profiles).toHaveLength(2);
 	});
 });
 

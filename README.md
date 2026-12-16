@@ -376,10 +376,22 @@ The workspace (reactive: `ready`, `unreadable`, `revision`, `backupError`, `data
   isn't from a newer version), `load()`, `settled()` (for `keel/updates`' `start`).
 - `edit(label, (data, now) => data, { undoable? })`, `undo()`, `redo()` (the label, or null).
 - `planImport(fileName, text)` → `ImportCandidate` (`ok` with `plan` and `warnings`, or `errors`),
-  `chooseImport()` (desktop), `applyImport(candidate)` (refused if the data changed since),
+  `planImportFile(fileName, text)` (the profile the file belongs to: `candidate.profile`, see below),
+  `chooseImport()` (desktop), `applyImport(candidate, { name? })` (refused if the data changed since),
   `undoImport()`, `keepImport()` (no longer undoable, e.g. the banner dismissed), `exportFile()`
   (call right from the click).
-- `backupPath` (the backup file, null: none), `chooseBackupFile()` (the dialog, suggesting the current file or one in the Documents folder), `setBackupPath(path | null)`, `backupNow()`, `flushBackup()`.
+- `backupPath` (the backup file, null: none), `chooseBackupFile()` (the dialog, suggesting the current file or one in the Documents folder), `setBackupPath(path | null)` (writes every profile's file at once), `backupNow()`, `backupAll()` (every profile's file, also unchanged: Settings' "Write now"), `flushBackup()`. A path Keel's desktop app set while the app was closed (`BackupPathSetting.changedWhileClosed`, `KeelSettings` has it): the start writes every profile's file. A rename, also by sync, rewrites the file (it names the profile).
+- **A file belongs to its profile** (2026-12-16): exports and backup files carry a top-level
+  `"profile": { "id", "name", "renamedAt" }` first, inserted by Keel (the app's own text stays as
+  it is; an app's format must never use the key `profile`; older versions warn "Unknown key" and
+  drop it). `planImportFile` takes it off before the app parses: a profile here with that data set
+  → `profile: { pid, name, nameInFile? }` (merged into it, shown when applied; `nameInFile` when the
+  file names it otherwise: the dialog asks which to keep, `applyImport(c, { name: 'file' })` takes
+  the file's); none → `profile: { pid: null, name, dataset? }`, a new profile with the file's data
+  set (the same profile on every device), or a new data set if that one was deleted. A file
+  without the block: the start of the id in a backup file's name (older backups), else into the
+  profile shown; with no profile, a new one ("Imported"). The app shows Import also while there's
+  no profile (`NoProfile`'s `onimport`).
 - `clear()`: no undo; forgets every peer's base (only while sync is off); the backup file keeps
   the last data. If the data was `unreadable`, the app reloads the page afterward.
 - Sync (`SyncStore`): `current()`, `transact(peer, change)`, `onChange(listener)`, `forgetPeer(peer)`,
@@ -841,8 +853,10 @@ copies aren't found); the apps' identifiers are in `keel::known::APPS`, Keel's o
   prove the token with HMAC, it's never sent). Keel sends `{ t: 'connect', on }` (Keel's Connect switch: Keel turns on the app's
   sync once the app told its state, and off again only where it turned it on) and
   `{ t: 'settings', updates?, backupPath? }` (the grid changes a running app's Updates choice and
-  backup file through the link; a backup path must be whole). The app answers
-  `{ t: 'status', v: 1, enabled, updates, backupPath }` (keel/sync's DesktopSync).
+  backup file through the link; a backup path must be whole; a new one is written at once) and
+  `{ t: 'backup', n }` ("Write now": every profile's file). The app answers
+  `{ t: 'status', v: 1, enabled, updates, backupPath, backupNow }` (keel/sync's DesktopSync;
+  `backupNow`: it takes `backup`, its answer adds `backupDone: n` and `backupError` if it failed).
 - **A copy is changed only while it's connected**: this PC's while its app is closed; another PC's
   while its Keel is connected and the app is closed there (that Keel changes it); a phone's while
   it's connected to this Keel (keel/sync's `keel` message). Everything else is shown as Keel saw it
@@ -852,7 +866,8 @@ copies aren't found); the apps' identifiers are in `keel::known::APPS`, Keel's o
   side that's dialed accepts first; a phone gets the PC with a new token that PC accepts; a PC that
   can't be changed now is only handed over, as Keel last saw it, and asks with a code the first time), the
   Updates choice and a PC copy's backup file (its keel-settings.json, `KeelSettings`: the app takes
-  it at its next start; "All apps to one folder" in this PC's panel gives each app
+  it at its next start, or Keel writes it at once while it syncs for the closed app; "Write now"
+  writes this PC's files through the running app or Keel; "All apps to one folder" in this PC's panel gives each app
   `<folder>/<app>-backup.json`).
   app/src/actions.ts.
 - Keel ↔ Keel messages: app/src/net.svelte.ts.

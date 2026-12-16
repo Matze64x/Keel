@@ -100,6 +100,7 @@ export class KeelSettings {
 			const backupPath = typeof file['backupPath'] === 'string' && file['backupPath'] !== '' ? file['backupPath'] : file['backupPath'] === null ? null : this.backupPath;
 			if (updates !== this.updates || backupPath !== this.backupPath) {
 				log.info('settings', `Keel’s settings changed while the app was closed: updates ${updates}, backup ${backupPath ?? 'off'}`);
+				if (backupPath !== this.backupPath) this.#backupChangedWhileClosed = true;
 				this.updates = updates;
 				this.backupPath = backupPath;
 				this.#own.set({ updates, backupPath });
@@ -148,10 +149,14 @@ export class KeelSettings {
 		};
 	}
 
+	/** The backup path changed while the app was closed (Keel's desktop app set it) */
+	#backupChangedWhileClosed = false;
+
 	/** keel/workspace's `backupPath` option */
 	readonly backupPathSetting = {
 		get: (): string | null => this.backupPath,
 		set: (path: string | null): void => void this.setBackupPath(path),
+		changedWhileClosed: (): boolean => this.#backupChangedWhileClosed,
 	};
 
 	async #changed(): Promise<void> {
