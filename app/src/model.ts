@@ -314,7 +314,17 @@ export function buildGrid(input: GridInput): Grid {
 		// (this PC first, the others by name)
 		.sort((a, b) => Number(b.device.id === thisPc?.id) - Number(a.device.id === thisPc?.id) || a.device.name.localeCompare(b.device.name, undefined, { sensitivity: 'base' }) || a.device.id.localeCompare(b.device.id));
 	for (const list of Object.values(unassigned)) list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-	return { columns: known, rows, unassigned };
+	return { columns: orderColumns(known, rows, unassigned), rows, unassigned };
+}
+
+/**
+ * The apps by name, the ones in use (a copy on any device Keel knows, or installed on a PC) before
+ * the unused ones (user, 2026-12-16)
+ */
+function orderColumns(known: readonly KnownApp[], rows: readonly Row[], unassigned: Readonly<Record<string, readonly Copy[]>>): KnownApp[] {
+	const used = (id: string) => rows.some((r) => r.cells[id] !== undefined || r.present?.includes(id)) || (unassigned[id]?.length ?? 0) > 0;
+	const byName = (a: KnownApp, b: KnownApp) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.identifier.localeCompare(b.identifier);
+	return [...known].sort((a, b) => Number(used(b.identifier)) - Number(used(a.identifier)) || byName(a, b));
 }
 
 function away(kind: Kind, connected: boolean): string {

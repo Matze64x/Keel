@@ -16,6 +16,11 @@
 	import Panel from './Panel.svelte';
 	import type { PhysicalDevice } from './store.svelte';
 
+	// each app's own icon (its favicon.svg), by identifier
+	const appIcons: Record<string, string> = Object.fromEntries(
+		Object.entries(import.meta.glob<string>('./app-icons/*.svg', { eager: true, query: '?url', import: 'default' })).map(([path, url]) => [path.slice('./app-icons/'.length, -'.svg'.length), url]),
+	);
+
 	let { grid, ctx, thisPcId }: { grid: Grid; ctx: Context; thisPcId: string | null } = $props();
 
 	/** The device opened below its row (one at a time) */
@@ -138,7 +143,10 @@
 	<div class="board card" class:wide={openDevice !== null && grid.rows.some((r) => r.device.id === openDevice)} style:--apps={grid.columns.length} role="grid" aria-label="Devices and apps">
 		<div class="head corner" role="columnheader">Device</div>
 		{#each grid.columns as column (column.identifier)}
-			<div class="head" role="columnheader">{column.name}</div>
+			<div class="head" role="columnheader">
+				{#if appIcons[column.identifier]}<img class="app-icon" src={appIcons[column.identifier]} alt="" />{/if}
+				<span>{column.name}</span>
+			</div>
 		{/each}
 
 		{#each grid.rows as row (row.device.id)}
@@ -282,7 +290,10 @@
 	.scroller {
 		height: 100%;
 		overflow: auto;
-		padding: 1rem 1.5rem 2rem;
+		/* (the sticky header and device column stick to its edges, not inside this padding) */
+		--pad-top: 1rem;
+		--pad-side: 1.5rem;
+		padding: var(--pad-top) var(--pad-side) 2rem;
 	}
 	.board {
 		display: grid;
@@ -294,7 +305,11 @@
 	}
 	.head {
 		position: sticky;
-		top: 0;
+		/* (flush with the scroller's top, not below its padding: nothing shows above it when scrolled) */
+		top: calc(-1 * var(--pad-top));
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
 		z-index: 2;
 		padding: 0.7rem 0.9rem;
 		background: var(--surface-2);
@@ -305,9 +320,20 @@
 		text-transform: uppercase;
 		color: var(--muted);
 	}
+	.app-icon {
+		width: 1.25rem;
+		height: 1.25rem;
+		flex: none;
+		border-radius: 0.3rem;
+	}
+	.head span {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
 	.corner {
 		position: sticky;
-		left: 0;
+		left: calc(-1 * var(--pad-side));
 		z-index: 3;
 	}
 	.device,
@@ -320,7 +346,7 @@
 	}
 	.device {
 		position: sticky;
-		left: 0;
+		left: calc(-1 * var(--pad-side));
 		z-index: 1;
 		background: var(--surface);
 		padding: 0.4rem 0.5rem;
@@ -383,7 +409,7 @@
 	.device-col {
 		grid-row: 1 / -1;
 		position: sticky;
-		left: 0;
+		left: calc(-1 * var(--pad-side));
 		z-index: 1;
 		background: var(--surface-2);
 		display: flex;
