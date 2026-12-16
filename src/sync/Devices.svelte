@@ -563,9 +563,9 @@
 						<button type="submit" disabled={pairing || !enabled || !typed.trim()}>Pair</button>
 					</form>
 				</details>
+				<p class="muted note">The code is on the PC under Settings → Sync → “Pair a phone”.</p>
 			{/if}
 		</div>
-		{#if canChange && !scanning}<p class="muted note">The code is on the PC under Settings → Sync → “Pair a phone”.</p>{/if}
 	{/if}
 
 	{#if failure}<p class="error lead" role="alert">{failure}</p>{/if}
@@ -620,7 +620,7 @@
 		margin: 0 0.25rem;
 	}
 	.note {
-		margin: -0.35rem 0.25rem 0;
+		margin: 0;
 		font-size: 0.85rem;
 	}
 	.card {
@@ -682,6 +682,11 @@
 		padding-inline: 0;
 		color: var(--accent);
 		font-weight: 500;
+	}
+	/* (gray, not a faded accent, while it can't be used: a light accent faded nearly vanished) */
+	.add-row:disabled {
+		color: var(--muted);
+		opacity: 1;
 	}
 	.requests h5 {
 		margin-top: 0.4rem;
