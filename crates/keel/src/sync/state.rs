@@ -52,6 +52,10 @@ pub struct PairedPc {
     /// The `at` of the last `Reach` it told that was applied here (since 2026-12-15)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reach_at: Option<u64>,
+    /// Its addresses a user removed (here or on another device, told in `known`), so devices
+    /// forget them (since 2026-12-16)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gone: Vec<super::net::Gone>,
 }
 
 fn is_empty(addresses: &Addresses) -> bool {
@@ -60,18 +64,175 @@ fn is_empty(addresses: &Addresses) -> bool {
 
 impl PairedPc {
     pub fn new(id: String, name: String, fingerprint: String, paired_at: u64) -> Self {
-        PairedPc { id, name, fingerprint, paired_at, addresses: Addresses::default(), waiting_address: None, last_address: None, refused_at: None, reach_at: None }
+        PairedPc { id, name, fingerprint, paired_at, addresses: Addresses::default(), waiting_address: None, last_address: None, refused_at: None, reach_at: None, gone: Vec::new() }
     }
 
-    /// How it wants to be reached, if newer than the one applied last (`keep`: the address it's
-    /// connected over, never forgotten); whether anything changed
+    /// How it wants to be reached, told by itself (its Keel's setting), if newer than the one
+    /// applied last (`keep`: the address it's connected over, never forgotten); whether anything
+    /// changed
     pub fn apply_reach(&mut self, reach: &super::net::Reach, port: u16, now: u64, keep: Option<std::net::SocketAddr>) -> bool {
         if self.reach_at.is_some_and(|at| at >= reach.at) {
             return false;
         }
-        self.addresses.apply_reach(reach, port, now, keep);
+        let kept: Vec<_> = self.addresses.0.iter().filter(|a| a.socket_addr().is_some_and(|s| Some(s) == keep)).cloned().collect();
+        let reach = self.reach_with_gone(reach);
+        for a in kept {
+            if !self.addresses.0.iter().any(|b| b.address == a.address) {
+                self.addresses.0.push(a);
+            }
+        }
+        self.addresses.apply_reach(&reach, port, now, keep);
         self.reach_at = Some(reach.at);
         true
+    }
+
+    /// A `Reach` with the removed addresses: its `removed` ones become removed ones like any other
+    /// (at its time); a listed one removed at or after its time isn't taken; listing one undoes an
+    /// older removal. (A tie goes to the removal.)
+    fn reach_with_gone(&mut self, reach: &super::net::Reach) -> super::net::Reach {
+        for ip in &reach.removed {
+            self.note_gone(ip, reach.at / 1000);
+        }
+        let mut reach = reach.clone();
+        let removed_after = |g: &super::net::Gone| g.at.saturating_mul(1000) >= reach.at;
+        reach.addresses.retain(|a| !self.gone.iter().any(|g| g.ip == a.ip.trim() && removed_after(g)));
+        let listed: Vec<String> = reach.addresses.iter().map(|a| a.ip.trim().to_string()).collect();
+        self.gone.retain(|g| !listed.contains(&g.ip) || removed_after(g));
+        reach
+    }
+
+    /// A user removed its address `ip` at `at` (Unix seconds): kept as removed (the newest
+    /// `MAX_GONE`), and forgotten unless it was seen there later (also when the removal is too old
+    /// to be kept)
+    pub fn note_gone(&mut self, ip: &str, at: u64) -> bool {
+        let Some(ip) = ip.trim().parse::<std::net::IpAddr>().ok().filter(|ip| super::net::kind(*ip).is_some()) else { return false };
+        let ip = ip.to_string();
+        let changed = match self.gone.iter_mut().find(|g| g.ip == ip) {
+            Some(g) if g.at >= at => false,
+            Some(g) => {
+                g.at = at;
+                true
+            }
+            None => {
+                self.gone.push(super::net::Gone { ip: ip.clone(), at });
+                self.gone.sort_by_key(|g| std::cmp::Reverse(g.at));
+                self.gone.truncate(super::net::MAX_GONE);
+                true
+            }
+        };
+        let before = self.addresses.0.len();
+        self.addresses.0.retain(|a| a.socket_addr().is_none_or(|s| s.ip().to_string() != ip || a.last_seen > at));
+        changed || self.addresses.0.len() != before
+    }
+
+    /// The user removed this address here ("ip:port"): forgotten, and told as removed
+    pub fn remove_address(&mut self, address: &str, now: u64) {
+        if let Ok(a) = address.parse::<std::net::SocketAddr>() {
+            self.note_gone(&a.ip().to_string(), now);
+        }
+        self.addresses.remove(address);
+    }
+
+    /// The user added `address` ("ip:port") here, in place of `replaced` (one it had): the old
+    /// one counts as removed, an older removal of the new one is undone
+    pub fn put_address(&mut self, address: &str, replaced: Option<&str>, now: u64) {
+        let ip_of = |a: &str| a.parse::<std::net::SocketAddr>().ok().map(|s| s.ip().to_string());
+        let ip = ip_of(address);
+        if let Some(old) = replaced.and_then(ip_of).filter(|old| Some(old) != ip.as_ref()) {
+            self.note_gone(&old, now);
+        }
+        self.gone.retain(|g| Some(&g.ip) != ip.as_ref());
+    }
+
+    /// The user changed the order or pins here, or added an address (`now_ms`): told to the other
+    /// devices as the newest order
+    pub fn edited(&mut self, now_ms: u64) {
+        self.reach_at = Some(now_ms.max(self.reach_at.map_or(0, |at| at + 1)));
+    }
+
+    /// What this device tells others about this PC (`known`)
+    pub fn tell(&self) -> super::net::KnownEntry {
+        use super::net::{KnownIp, MAX_ADDRESSES, MAX_GONE};
+        let mut ips: Vec<KnownIp> = Vec::new();
+        for a in &self.addresses.0 {
+            let Some(s) = a.socket_addr() else { continue };
+            let ip = s.ip().to_string();
+            match ips.iter_mut().find(|k| k.ip == ip) {
+                Some(k) => k.seen = k.seen.max(a.last_seen),
+                None => ips.push(KnownIp { ip, seen: a.last_seen, gone: None }),
+            }
+        }
+        ips.retain(|k| k.seen > 0);
+        ips.truncate(MAX_ADDRESSES);
+        for k in &mut ips {
+            k.gone = self.gone.iter().find(|g| g.ip == k.ip).map(|g| g.at);
+        }
+        let mut gone = self.gone.clone();
+        gone.sort_by_key(|g| std::cmp::Reverse(g.at));
+        for g in gone.iter().take(MAX_GONE) {
+            if !ips.iter().any(|k| k.ip == g.ip) {
+                ips.push(KnownIp { ip: g.ip.clone(), seen: 0, gone: Some(g.at) });
+            }
+        }
+        super::net::KnownEntry { id: self.id.clone(), ips, reach: self.reach_at.map(|at| self.addresses.as_reach(at)) }
+    }
+
+    /// What another device knows about this PC (`known`; `keep`: the address a connection to it
+    /// runs over, never forgotten); whether anything changed. The same rules as keel/sync's
+    /// `mergeKnown` (addresses.ts), so phones and PCs end up with the same.
+    pub fn merge_known(&mut self, entry: &super::net::KnownEntry, now: u64, keep: Option<std::net::SocketAddr>) -> bool {
+        use super::net::FUTURE_S;
+        let before = self.clone();
+        let port = self.addresses.known_port();
+        // (a time further ahead than a day is a wrong clock: not taken)
+        let time = |t: u64| (t <= now.saturating_add(FUTURE_S)).then_some(t);
+        // 1. removed: the newest removal; addresses not seen since forgotten
+        for k in &entry.ips {
+            if let Some(gone) = k.gone.and_then(time) {
+                // (an address in the order set here after that removal stays: listing undoes an
+                // older removal, as in `reach_with_gone`)
+                let listed_after = self.reach_at.is_some_and(|r| gone.saturating_mul(1000) < r) && self.addresses.0.iter().any(|a| a.socket_addr().is_some_and(|s| s.ip().to_string() == k.ip));
+                if listed_after {
+                    continue;
+                }
+                let kept: Vec<_> = self.addresses.0.iter().filter(|a| a.socket_addr().is_some_and(|s| Some(s) == keep)).cloned().collect();
+                self.note_gone(&k.ip, gone);
+                for a in kept {
+                    if !self.addresses.0.iter().any(|b| b.address == a.address) {
+                        self.addresses.0.push(a);
+                    }
+                }
+            }
+        }
+        // 2. seen: raised, or a new address (where there's room, or fresher than the least recent)
+        let seen_of = |ip: &str| entry.ips.iter().find(|k| k.ip == ip).and_then(|k| time(k.seen)).unwrap_or(0);
+        for k in &entry.ips {
+            let seen = seen_of(&k.ip);
+            let removed = self.gone.iter().find(|g| g.ip == k.ip).map_or(0, |g| g.at);
+            if seen == 0 || seen <= removed {
+                continue;
+            }
+            if let (Some(port), Ok(ip)) = (port, k.ip.parse()) {
+                self.addresses.offer(std::net::SocketAddr::new(ip, port), seen);
+            }
+        }
+        // 3. order and pins: the newest. A listed address that's new here counts as seen when the
+        // telling device saw it (not now: being listed isn't being seen)
+        if let (Some(reach), Some(port)) = (&entry.reach, port)
+            && self.reach_at.is_none_or(|at| reach.at > at)
+            && reach.at <= now.saturating_add(FUTURE_S).saturating_mul(1000)
+        {
+            let mut reach = self.reach_with_gone(reach);
+            for a in &reach.addresses {
+                if let Ok(ip) = a.ip.trim().parse() {
+                    self.addresses.offer(std::net::SocketAddr::new(ip, port), seen_of(&ip.to_string()));
+                }
+            }
+            reach.addresses.retain(|a| a.ip.trim().parse().is_ok_and(|ip| self.addresses.0.iter().any(|k| k.socket_addr() == Some(std::net::SocketAddr::new(ip, port)))));
+            self.addresses.apply_reach(&reach, port, now, keep);
+            self.reach_at = Some(reach.at);
+        }
+        *self != before
     }
 
     /// Learns an address it has (see `Addresses::learn`); true if anything changed
@@ -265,6 +426,26 @@ fn computer_name() -> Option<String> {
 }
 
 impl SyncState {
+    /// What this device tells `to` about its paired PCs (`known`; not about `to` itself)
+    pub fn tell_known(&self, to: &str) -> Vec<super::net::KnownEntry> {
+        self.pcs.iter().filter(|pc| pc.id != to).take(super::net::MAX_KNOWN_DEVICES).map(PairedPc::tell).collect()
+    }
+
+    /// What device `from` knows about the PCs paired here (`known`, as told; `keep`: the address
+    /// a connection to a PC runs over); whether anything changed
+    pub fn merge_known(&mut self, known: &serde_json::Value, from: &str, now: u64, keep: impl Fn(&str) -> Option<std::net::SocketAddr>) -> bool {
+        let mut changed = false;
+        for entry in super::net::read_known(known) {
+            if entry.id == from || entry.id == self.device_id {
+                continue;
+            }
+            if let Some(pc) = self.pcs.iter_mut().find(|pc| pc.id == entry.id) {
+                changed |= pc.merge_known(&entry, now, keep(&entry.id));
+            }
+        }
+        changed
+    }
+
     /// A new identity; `port`: the app's default port (`Config::default_port`), for UDP and TCP.
     fn create(certificate: &[u8], private_key: &[u8], port: u16) -> Self {
         SyncState {
@@ -447,6 +628,167 @@ pub fn state_path(data_dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pc_at(addresses: &[(&str, u64)]) -> PairedPc {
+        let mut pc = PairedPc::new("00000000000000c3".into(), "Desk".into(), "ab".repeat(32), 1);
+        for (a, seen) in addresses {
+            pc.addresses.used(a.parse().unwrap(), *seen);
+        }
+        pc
+    }
+
+    fn ips(pc: &PairedPc) -> Vec<String> {
+        let mut list: Vec<String> = pc.addresses.0.iter().map(|a| a.address.clone()).collect();
+        list.sort();
+        list
+    }
+
+    #[test]
+    fn known_addresses_and_removals_spread_and_converge_whatever_the_order() {
+        // two devices know the same PC: one saw a Tailscale address, the other's user removed an old one
+        let mut x = pc_at(&[("192.168.1.5:47680", 100), ("100.64.0.7:47680", 200)]);
+        let mut y = pc_at(&[("192.168.1.5:47681", 100), ("192.168.1.9:47681", 50)]);
+        y.remove_address("192.168.1.9:47681", 300);
+        let (tx, ty) = (x.tell(), y.tell());
+        // (each adds its own port of that PC; removals by IP)
+        assert!(y.merge_known(&tx, 1000, None));
+        assert!(x.merge_known(&ty, 1000, None));
+        assert_eq!(ips(&y), ["100.64.0.7:47681", "192.168.1.5:47681"]);
+        assert_eq!(ips(&x), ["100.64.0.7:47680", "192.168.1.5:47680"]);
+        assert_eq!(x.gone, y.gone);
+        // telling again changes nothing
+        assert!(!y.merge_known(&x.tell(), 1000, None) && !x.merge_known(&y.tell(), 1000, None));
+        // a third device that still has the removed one forgets it
+        let mut z = pc_at(&[("192.168.1.9:47682", 250)]);
+        z.merge_known(&x.tell(), 1000, None);
+        assert_eq!(ips(&z), ["100.64.0.7:47682", "192.168.1.5:47682"]);
+        // seen there after it was removed (it's really the PC's): it's back everywhere
+        let mut w = pc_at(&[("192.168.1.9:47683", 400)]);
+        x.merge_known(&w.tell(), 1000, None);
+        assert!(x.addresses.0.iter().any(|a| a.address == "192.168.1.9:47680"));
+        // (and w doesn't forget it on hearing the older removal)
+        w.merge_known(&y.tell(), 1000, None);
+        assert!(w.addresses.0.iter().any(|a| a.address == "192.168.1.9:47683"));
+    }
+
+    #[test]
+    fn known_entries_keep_the_connected_address_and_refuse_far_future_times() {
+        let mut pc = pc_at(&[("192.168.1.5:47680", 100)]);
+        let mut other = pc_at(&[]);
+        other.note_gone("192.168.1.5", 200);
+        // the address a connection runs over isn't forgotten
+        pc.merge_known(&other.tell(), 1000, Some("192.168.1.5:47680".parse().unwrap()));
+        assert_eq!(ips(&pc), ["192.168.1.5:47680"]);
+        // a time more than a day ahead is a wrong clock: not taken (within a day it is, as told)
+        let ahead = pc_at(&[("100.64.0.7:1", 1000 + 86_401), ("100.64.0.8:1", 1000 + 86_400)]);
+        pc.merge_known(&ahead.tell(), 1000, None);
+        assert_eq!(ips(&pc), ["100.64.0.8:47680", "192.168.1.5:47680"]);
+        assert_eq!(pc.addresses.0.iter().find(|a| a.address.starts_with("100.")).unwrap().last_seen, 1000 + 86_400);
+    }
+
+    #[test]
+    fn the_newest_order_and_pins_win_wherever_they_were_set() {
+        let mut x = pc_at(&[("192.168.1.5:47680", 100), ("100.64.0.7:47680", 100)]);
+        let mut y = x.clone();
+        // the user puts Tailscale first on x
+        x.addresses.order(&["100.64.0.7:47680".into(), "192.168.1.5:47680".into()]);
+        x.addresses.set("100.64.0.7:47680", Some(10), true);
+        x.edited(5_000);
+        assert!(y.merge_known(&x.tell(), 10, None));
+        let first = y.addresses.0.iter().min_by_key(|a| a.effective_priority()).unwrap();
+        assert_eq!((first.address.as_str(), first.pinned), ("100.64.0.7:47680", true));
+        assert_eq!(y.reach_at, Some(5_000));
+        // an older order (e.g. the PC's own Keel setting from before) doesn't undo it
+        let old = super::super::net::Reach { at: 4_000, addresses: vec![], removed: vec![] };
+        assert!(!y.apply_reach(&old, 47680, 10, None));
+        // a manually added address spreads (pinned, in the order), even one removed before
+        y.note_gone("192.168.1.77", 3);
+        let added = y.addresses.put("192.168.1.77", None, 6).unwrap();
+        y.put_address(&added, None, 6);
+        y.edited(6_000);
+        assert!(y.gone.is_empty());
+        let mut z = pc_at(&[("192.168.1.5:47681", 100)]);
+        z.note_gone("192.168.1.77", 3);
+        z.merge_known(&y.tell(), 10, None);
+        assert!(z.addresses.0.iter().any(|a| a.address == "192.168.1.77:47681" && a.pinned), "{:?}", z.addresses);
+    }
+
+    #[test]
+    fn an_order_listing_a_removed_address_doesnt_bring_it_back_whatever_the_order() {
+        // X has an order (from before) listing I; Y's user removed I later
+        let mut x = pc_at(&[("192.168.1.5:47680", 100), ("192.168.1.9:47680", 100)]);
+        x.edited(150_000);
+        let mut y = pc_at(&[("192.168.1.5:47680", 100), ("192.168.1.9:47680", 100)]);
+        y.remove_address("192.168.1.9:47680", 200);
+        let (tx, ty) = (x.tell(), y.tell());
+        let mut first = pc_at(&[("192.168.1.5:47681", 100)]);
+        first.merge_known(&tx, 1000, None);
+        // (listed, it counts as seen when X saw it, not now)
+        assert_eq!(first.addresses.0.iter().find(|a| a.address == "192.168.1.9:47681").unwrap().last_seen, 100);
+        first.merge_known(&ty, 1000, None);
+        let mut second = pc_at(&[("192.168.1.5:47681", 100)]);
+        second.merge_known(&ty, 1000, None);
+        second.merge_known(&tx, 1000, None);
+        assert_eq!(ips(&first), ["192.168.1.5:47681"]);
+        assert_eq!(ips(&second), ips(&first));
+        assert_eq!(first.tell(), second.tell());
+    }
+
+    #[test]
+    fn replacing_an_address_removes_the_old_one_everywhere_and_a_known_ip_on_another_port_is_one() {
+        let mut x = pc_at(&[("192.168.1.5:47680", 100), ("192.168.1.9:47680", 100)]);
+        let added = x.addresses.put("192.168.1.10", Some("192.168.1.9:47680"), 300).unwrap();
+        x.put_address(&added, Some("192.168.1.9:47680"), 300);
+        x.edited(300_000);
+        let mut y = pc_at(&[("192.168.1.5:47681", 100), ("192.168.1.9:47681", 100), ("192.168.1.5:5000", 50)]);
+        y.merge_known(&x.tell(), 1000, None);
+        assert_eq!(ips(&y), ["192.168.1.10:47681", "192.168.1.5:47681", "192.168.1.5:5000"]);
+    }
+
+    #[test]
+    fn an_address_added_back_by_hand_survives_the_older_removal_arriving_later() {
+        let mut x = pc_at(&[("192.168.1.5:47680", 100), ("192.168.1.77:47680", 50)]);
+        x.remove_address("192.168.1.77:47680", 100);
+        let mut y = pc_at(&[("192.168.1.5:47681", 100)]);
+        y.merge_known(&x.tell(), 1000, None);
+        let added = y.addresses.put("192.168.1.77", None, 200).unwrap();
+        y.put_address(&added, None, 200);
+        y.edited(200_000);
+        assert!(!y.merge_known(&x.tell(), 1000, None));
+        assert_eq!(ips(&y), ["192.168.1.5:47681", "192.168.1.77:47681"]);
+        // and X takes it back with Y's order
+        x.merge_known(&y.tell(), 1000, None);
+        assert!(x.addresses.0.iter().any(|a| a.address == "192.168.1.77:47680") && x.gone.is_empty());
+    }
+
+    #[test]
+    fn a_told_known_is_checked_and_capped() {
+        use super::super::net::{read_known, MAX_GONE, MAX_KNOWN_DEVICES};
+        let many: Vec<serde_json::Value> = (0..40).map(|i| serde_json::json!({ "id": format!("{i:016x}"), "ips": [] })).collect();
+        assert_eq!(read_known(&serde_json::Value::Array(many)).len(), MAX_KNOWN_DEVICES);
+        let gone: Vec<serde_json::Value> = (0..30).map(|i| serde_json::json!({ "ip": format!("10.0.0.{i}"), "gone": 5 })).collect();
+        let present: Vec<serde_json::Value> = (0..12).map(|i| serde_json::json!({ "ip": format!("10.0.1.{i}"), "seen": 5 })).collect();
+        let bad = vec![serde_json::json!({ "ip": "8.8.8.8", "seen": 5 }), serde_json::json!({ "ip": "nonsense", "seen": 5 }), serde_json::json!({ "ip": "10.0.2.1" })];
+        let all: Vec<serde_json::Value> = [gone, present, bad].concat();
+        let entry = serde_json::json!([{ "id": "a", "ips": all }, { "id": "" }, 7]);
+        let read = read_known(&entry);
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0].ips.iter().filter(|k| k.gone.is_some()).count(), MAX_GONE);
+        assert_eq!(read[0].ips.iter().filter(|k| k.gone.is_none()).count(), super::super::net::MAX_ADDRESSES);
+        assert!(read_known(&serde_json::json!("x")).is_empty());
+    }
+
+    #[test]
+    fn sync_json_from_before_shared_addresses_loads_and_keeps_its_removals() {
+        let mut pc = pc_at(&[("192.168.1.5:47680", 100)]);
+        let old = serde_json::to_value(&pc).unwrap();
+        assert!(old.get("gone").is_none(), "nothing written while there's nothing removed");
+        let loaded: PairedPc = serde_json::from_value(old).unwrap();
+        assert!(loaded.gone.is_empty());
+        pc.note_gone("192.168.1.9", 7);
+        let text = serde_json::to_string(&pc).unwrap();
+        assert!(text.contains(r#""gone":[{"ip":"192.168.1.9","at":7}]"#), "{text}");
+    }
 
     #[test]
     fn a_pcs_reach_is_applied_once_per_change_and_kept_in_sync_json_but_never_its_own() {

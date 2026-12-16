@@ -12,7 +12,7 @@
  */
 import { Reassembler, splitFrames } from './framing';
 import type { SyncNames } from './options';
-import { splitAddress } from './addresses';
+import { splitAddress, type KnownEntry } from './addresses';
 import type { PcAddress } from './pairing-code';
 
 /** Messages carry the whole data (e.g. about 3 MB for 10 habits over 10 years of daily entries, 5 MB at 20 000 transactions) */
@@ -24,10 +24,12 @@ const DISCONNECTED_MS = 5_000;
 const HIGH_WATER = 1024 * 1024;
 const LOW_WATER = 256 * 1024;
 
-export type FirstMessage = { t: 'pair'; secret: string; id: string; name: string } | { t: 'auth'; id: string; token: string; name: string } | { t: 'ask'; id: string; name: string };
+/** `known` (auth and ask, since 2026-12-16): what this device knows of its other PCs' addresses (addresses.ts `KnownEntry`) */
+export type FirstMessage = { t: 'pair'; secret: string; id: string; name: string } | { t: 'auth'; id: string; token: string; name: string; known?: readonly KnownEntry[] } | { t: 'ask'; id: string; name: string; known?: readonly KnownEntry[] };
 /** `refusal` (to a phone that asked, since 2026-12-11): "refused" by the user, "removed" earlier, "busy".
- * `addresses` (since 2026-12-13): where the PC can be reached ("ip:port", home network and Tailscale) */
-export type Reply = { t: 'ok'; id: string; name: string; token?: string; addresses?: unknown; via?: unknown; reach?: unknown } | { t: 'denied'; reason: string; refusal?: string };
+ * `addresses` (since 2026-12-13): where the PC can be reached ("ip:port", home network and Tailscale).
+ * `known` (since 2026-12-16): what the PC knows of its other PCs' addresses (addresses.ts `readKnown`) */
+export type Reply = { t: 'ok'; id: string; name: string; token?: string; addresses?: unknown; via?: unknown; reach?: unknown; known?: unknown } | { t: 'denied'; reason: string; refusal?: string };
 
 /** How long the PC's user has to answer a phone asking (the PC waits 120 s) */
 const ASK_TIMEOUT_MS = 130_000;
@@ -37,8 +39,42 @@ const ASK_TIMEOUT_MS = 130_000;
  * e.g. by Keel's desktop app): it asks to sync, and the PC's user accepts once both show the same
  * code (since 2026-12-11)
  */
-export function askMessage(id: string, name: string): FirstMessage {
-	return { t: 'ask', id, name };
+export function askMessage(id: string, name: string, known: readonly KnownEntry[] = []): FirstMessage {
+	return fitted({ t: 'ask', id, name, ...(known.length ? { known } : {}) });
+}
+
+/** What every PC's version reads of a first message (the crate's `AUTH_MESSAGE_LIMIT`, also before `known`) */
+const FIRST_MESSAGE_LIMIT = 4 * 1024;
+
+/**
+ * A first message cut to what every PC reads: the oldest removed addresses in `known` go first,
+ * then whole entries from the end (the crate's `pcs::fitted` does the same for PCs)
+ */
+export function fitted<M extends FirstMessage>(message: M): M {
+	if (!('known' in message) || !message.known) return message;
+	const budget = FIRST_MESSAGE_LIMIT - 256;
+	const known = message.known.map((e) => ({ ...e, ips: [...e.ips] }));
+	const size = () => new TextEncoder().encode(JSON.stringify({ ...message, known })).length;
+	while (known.length > 0 && size() > budget) {
+		let found: { at: number; entry: { ips: unknown[] }; i: number } | null = null;
+		for (const entry of known) {
+			for (const [i, ip] of entry.ips.entries()) if (ip.gone !== undefined && (!found || ip.gone < found.at)) found = { at: ip.gone, entry, i };
+		}
+		// (a present address keeps its place, only its older removal goes)
+		if (found) {
+			const ip = found.entry.ips[found.i] as { seen: number; gone?: number };
+			if (ip.seen > 0) {
+				const { gone: _, ...rest } = ip;
+				found.entry.ips[found.i] = rest;
+			} else found.entry.ips.splice(found.i, 1);
+		}
+		else known.pop();
+	}
+	if (known.length === 0) {
+		const { known: _, ...rest } = message;
+		return rest as M;
+	}
+	return { ...message, known };
 }
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
@@ -57,8 +93,8 @@ export function pairMessage(secret: string, id: string, name: string): FirstMess
 }
 
 /** The first message of a paired phone: the token the PC gave it when pairing */
-export function authMessage(id: string, token: string, name: string): FirstMessage {
-	return { t: 'auth', id, token, name };
+export function authMessage(id: string, token: string, name: string, known: readonly KnownEntry[] = []): FirstMessage {
+	return fitted({ t: 'auth', id, token, name, ...(known.length ? { known } : {}) });
 }
 
 export interface PcLink {

@@ -298,6 +298,40 @@ async fn write_frame<W: AsyncWrite + Unpin>(writer: &mut W, text: &str) -> io::R
 }
 
 /// A small JSON message (skipping keepalives), within the handshake time.
+/// A first message (hello, ok) cut to what every version reads (`FIRST_MESSAGE_LIMIT`, also in
+/// versions before `known`): the oldest removals in `known` go first, then whole entries
+/// from the end
+fn fitted(mut message: Value) -> Value {
+    let budget = FIRST_MESSAGE_LIMIT - 256;
+    while message.to_string().len() > budget {
+        let Some(known) = message.get_mut("known").and_then(Value::as_array_mut) else { break };
+        // (the oldest removal of any entry)
+        let oldest = known
+            .iter()
+            .enumerate()
+            .flat_map(|(e, entry)| entry["ips"].as_array().into_iter().flatten().enumerate().filter_map(move |(i, ip)| Some((ip["gone"].as_u64()?, e, i))))
+            .min();
+        match oldest {
+            // (a present address keeps its place, only its older removal goes)
+            Some((_, e, i)) => {
+                if let Some(ips) = known[e]["ips"].as_array_mut() {
+                    match ips[i].as_object_mut() {
+                        Some(ip) if ip.get("seen").and_then(Value::as_u64).unwrap_or(0) > 0 => {
+                            ip.remove("gone");
+                        }
+                        _ => {
+                            ips.remove(i);
+                        }
+                    }
+                }
+            }
+            None if known.pop().is_some() => {}
+            None => break,
+        }
+    }
+    message
+}
+
 async fn read_json<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<Value> {
     timeout(HANDSHAKE_TIMEOUT, async {
         loop {
@@ -445,6 +479,27 @@ impl Shared {
     /// How this PC wants to be reached (`net::Reach`; null: not set), told with its addresses
     fn told_reach(&self) -> Value {
         self.state.lock().unwrap().reach.as_ref().and_then(|r| serde_json::to_value(r).ok()).unwrap_or(Value::Null)
+    }
+
+    /// What this PC tells `to` about its other paired PCs (`net::KnownEntry`)
+    fn told_known(&self, to: &str) -> Value {
+        serde_json::to_value(self.state.lock().unwrap().tell_known(to)).unwrap_or(Value::Null)
+    }
+
+    /// What PC `from` knows about the other PCs paired here (`known`, from its message)
+    fn learn_known(&self, from: &str, known: &Value) {
+        if !known.is_array() {
+            return;
+        }
+        let now = now_seconds();
+        let dialed: Vec<(String, SocketAddr)> = self.conns.lock().unwrap().values().filter(|c| c.dialed_here).map(|c| (c.peer_id.clone(), c.address)).collect();
+        let keep = |id: &str| dialed.iter().find(|(p, _)| p == id).map(|(_, a)| *a);
+        let changed = self.state.lock().unwrap().clone().merge_known(known, from, now, keep);
+        if changed {
+            let _ = self.update_state(|s| {
+                s.merge_known(known, from, now, keep);
+            });
+        }
     }
 
     /// Learns where a paired PC can be reached: the addresses it told (`told`, from its message),
@@ -981,6 +1036,7 @@ async fn incoming(shared: Arc<Shared>, tcp: TcpStream, source: IpAddr, pending: 
             }
             // where it can be reached: the addresses it told, and the one it came from (with its port)
             shared.learn_addresses(&id, &first["addresses"], told_port(&first).map(|p| SocketAddr::new(source, p)), false, &first["reach"], told_port(&first));
+            shared.learn_known(&id, &first["known"]);
             if known.is_some_and(|(_, old)| old != name) {
                 let _ = shared.update_state(|s| {
                     if let Some(p) = s.pc_mut(&id) {
@@ -988,7 +1044,7 @@ async fn incoming(shared: Arc<Shared>, tcp: TcpStream, source: IpAddr, pending: 
                     }
                 });
             }
-            if write_json(&mut tls, json!({ "t": "ok", "id": shared.self_id, "name": shared.name(), "addresses": shared.told_addresses(), "reach": shared.told_reach() })).await.is_err() {
+            if write_json(&mut tls, fitted(json!({ "t": "ok", "id": shared.self_id, "name": shared.name(), "addresses": shared.told_addresses(), "reach": shared.told_reach(), "known": shared.told_known(&id) }))).await.is_err() {
                 return;
             }
             drop(pending);
@@ -1182,7 +1238,7 @@ async fn dial(shared: Arc<Shared>, pc: PairedPc, dialing: Dialing, below: Option
         }
         // (`ask`: a PC that doesn't know this one yet asks its user instead of refusing)
         // (`replace`: over a better address than the connection there is, which it replaces)
-        let hello = json!({ "t": "sync", "id": shared.self_id, "name": shared.name(), "port": shared.port, "ask": true, "replace": below.is_some(), "addresses": shared.told_addresses(), "reach": shared.told_reach() });
+        let hello = fitted(json!({ "t": "sync", "id": shared.self_id, "name": shared.name(), "port": shared.port, "ask": true, "replace": below.is_some(), "addresses": shared.told_addresses(), "reach": shared.told_reach(), "known": shared.told_known(&pc.id) }));
         if write_json(&mut tls, hello).await.is_err() {
             failures.push(format!("{address}: the connection ended"));
             continue;
@@ -1198,6 +1254,7 @@ async fn dial(shared: Arc<Shared>, pc: PairedPc, dialing: Dialing, below: Option
             "ok" if text(&reply, "id") == pc.id => {
                 let name = clean_name(&text(&reply, "name"));
                 shared.learn_addresses(&pc.id, &reply["addresses"], Some(address), true, &reply["reach"], Some(address.port()));
+                shared.learn_known(&pc.id, &reply["known"]);
                 if pc.name != name {
                     let _ = shared.update_state(|s| {
                         if let Some(p) = s.pc_mut(&pc.id) {
@@ -2060,6 +2117,51 @@ mod tests {
         // after the pause, by itself
         std::thread::sleep(IGNORE_PAUSE.max(ASK_COOLDOWN));
         asked(&b);
+    }
+
+    #[test]
+    fn a_first_message_stays_readable_by_every_version() {
+        let entry = |i: usize| json!({ "id": format!("{i:016x}"), "ips": (0..24).map(|j| json!({ "ip": format!("192.168.{i}.{j}"), "seen": if j < 8 { 100 } else { 0 }, "gone": if j < 8 { Value::Null } else { json!(j) } })).collect::<Vec<_>>() });
+        let message = fitted(json!({ "t": "sync", "id": "00000000000000d1", "known": (0..32).map(entry).collect::<Vec<_>>() }));
+        assert!(message.to_string().len() <= FIRST_MESSAGE_LIMIT);
+        // (removals go before addresses: what's left has no removal)
+        let known = message["known"].as_array().unwrap();
+        assert!(!known.is_empty() && known.iter().all(|e| e["ips"].as_array().unwrap().iter().all(|ip| ip["gone"].is_null())));
+        let small = json!({ "t": "ok", "known": [entry(1)] });
+        assert!(fitted(small.clone())["known"][0]["ips"].as_array().unwrap().len() >= 8);
+    }
+
+    #[test]
+    fn they_tell_each_other_what_they_know_about_their_other_pcs() {
+        let rt = runtime();
+        let a = Pc::start(&rt, "00000000000000d1", "Alpha");
+        let b = Pc::start(&rt, "00000000000000d2", "Beta");
+        let c = "00000000000000d3";
+        // A knows a Tailscale address of C, and its user removed C's old one; B knows only that old one
+        let mut a_c = paired(c, "Gamma", "cd".repeat(32), Some("127.0.0.9:47000".into()));
+        a_c.learn("100.64.0.3:47000".parse().unwrap(), 50, false);
+        a_c.remove_address("127.0.0.9:47000", 60);
+        let b_c = paired(c, "Gamma", "cd".repeat(32), Some("127.0.0.9:47001".into()));
+        a.state.lock().unwrap().pair_pc(a_c);
+        b.state.lock().unwrap().pair_pc(b_c);
+        a.state.lock().unwrap().pair_pc(paired(b.id.clone(), "Beta", b.net.shared.fingerprint.clone(), Some(b.net.local_addr().to_string())));
+        b.state.lock().unwrap().pair_pc(paired(a.id.clone(), "Alpha", a.net.shared.fingerprint.clone(), None));
+        a.net.shared.wake_dialer.notify_one();
+        a.connected();
+        // B learned the Tailscale address (on its own port of C) and forgot the removed one
+        let wait = Instant::now();
+        loop {
+            let state = b.state.lock().unwrap().clone();
+            let pc = state.pc(c).unwrap();
+            if pc.addresses.0.iter().map(|k| k.address.as_str()).collect::<Vec<_>>() == ["100.64.0.3:47001"] {
+                assert_eq!(pc.gone.iter().map(|g| g.ip.as_str()).collect::<Vec<_>>(), ["127.0.0.9"]);
+                break;
+            }
+            assert!(wait.elapsed() < Duration::from_secs(10), "{:?}", pc.addresses);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // (neither is told about itself)
+        assert!(a.state.lock().unwrap().pc(&a.id).is_none() && b.state.lock().unwrap().pc(&b.id).is_none());
     }
 
     /// Two loopback addresses stand in for the home network and Tailscale (Linux and Windows route

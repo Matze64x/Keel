@@ -177,8 +177,9 @@ pub fn stun_usernames(packet: &[u8]) -> Option<(String, String)> {
 #[derive(Deserialize)]
 #[serde(tag = "t", rename_all = "lowercase")]
 enum Hello {
-    Pair { secret: String, id: String, name: String },
-    Auth { id: String, token: String, name: String },
+    /// `known`: what the phone knows about its paired PCs (`net::KnownEntry`; since 2026-12-16)
+    Pair { secret: String, id: String, name: String, #[serde(default)] known: serde_json::Value },
+    Auth { id: String, token: String, name: String, #[serde(default)] known: serde_json::Value },
     /// A phone that has this PC's address and key but no token asks to sync (since 2026-12-11)
     Ask { id: String, name: String },
 }
@@ -199,6 +200,9 @@ enum Reply<'a> {
         /// How this PC wants to be reached (`net::Reach`, set in Keel's desktop app; since 2026-12-15)
         #[serde(skip_serializing_if = "Option::is_none")]
         reach: Option<super::net::Reach>,
+        /// What this PC knows about its paired PCs (`net::KnownEntry`; since 2026-12-16)
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        known: Vec<super::net::KnownEntry>,
     },
     /// `refusal`: why, for a phone that asked ("refused" by the user, "removed" earlier, "busy")
     Denied { reason: &'a str, #[serde(skip_serializing_if = "Option::is_none")] refusal: Option<&'a str> },
@@ -206,6 +210,15 @@ enum Reply<'a> {
     Ask { id: &'a str, name: &'a str, commit: String },
     /// Then the number itself, once the phone sent its own
     Reveal { nonce: String },
+}
+
+/// What a phone knows about the PCs paired here (`known`): merged and saved (not saving it is
+/// harmless: the phone tells it again)
+fn learn_known(state: &mut SyncState, known: &serde_json::Value, save: &SaveState) {
+    let mut next = state.clone();
+    if next.merge_known(known, "", now_seconds(), |_| None) && save(&next).is_ok() {
+        *state = next;
+    }
 }
 
 fn valid_phone_id(id: &str) -> bool {
@@ -684,7 +697,7 @@ impl Endpoint {
         let state = Arc::clone(&self.config.state);
         let mut state = state.lock().unwrap();
         let (phone_id, phone_name, token) = match hello {
-            Hello::Pair { secret, id, name } => {
+            Hello::Pair { secret, id, name, known } => {
                 let open = self.pairing.as_ref().is_some_and(|(expected, until)| Instant::now() < *until && constant_time_eq(&secret, expected));
                 if !open || !valid_phone_id(&id) {
                     drop(state);
@@ -707,6 +720,7 @@ impl Endpoint {
                     return self.deny(i, "The PC couldn't save the pairing. Try again.", format!("{} wants to pair (saving failed)", clean_name(&name)));
                 }
                 *state = next;
+                learn_known(&mut state, &known, &self.config.save);
                 // a pairing code works once
                 self.pairing = None;
                 (self.events)(EndpointEvent::Paired { phone_id: id.clone(), phone_name: name.clone() });
@@ -755,7 +769,7 @@ impl Endpoint {
                 s.asking = Some(Asking::Committed { phone_id: id, name, nonce });
                 return;
             }
-            Hello::Auth { id, token, name } => {
+            Hello::Auth { id, token, name, known: told } => {
                 let known = state.phone(&id).is_some_and(|p| constant_time_eq(&sha256_hex(&token), &p.token_hash));
                 if !known {
                     let why = format!("{} ({id}) {}", clean_name(&name), if state.phone(&id).is_some() { "is paired, but its token is wrong" } else { "isn't paired" });
@@ -773,6 +787,7 @@ impl Endpoint {
                         *state = next;
                     }
                 }
+                learn_known(&mut state, &told, &self.config.save);
                 (id, name, None)
             }
         };
@@ -795,8 +810,11 @@ impl Endpoint {
         let device_id = self.config.device_id.clone();
         let addresses = self.addresses();
         let via = self.sessions[i].via.to_string();
-        let reach = self.config.state.lock().unwrap().reach.clone();
-        self.reply(i, &Reply::Ok { id: &device_id, name: &pc_name, token, addresses, via, reach });
+        let (reach, known) = {
+            let state = self.config.state.lock().unwrap();
+            (state.reach.clone(), state.tell_known(""))
+        };
+        self.reply(i, &Reply::Ok { id: &device_id, name: &pc_name, token, addresses, via, reach, known });
         let s = &mut self.sessions[i];
         s.phone = Some(phone_id.clone());
         s.phone_name = Some(phone_name.clone());
@@ -1204,12 +1222,20 @@ mod tests {
         // (with how the user wants this PC reached, set in Keel: told, and a removed address isn't told)
         let reach = crate::sync::net::Reach { at: 7, addresses: vec![crate::sync::net::ReachAddress { ip: "100.64.0.9".into(), pinned: true }], removed: vec![server.address.ip().to_string()] };
         server.state.lock().unwrap().reach = Some(reach.clone());
+        // (and they tell each other what they know about the PCs both have: here C, at 100.64.0.3;
+        // this PC's user removed C's old address)
+        let mut pc_c = crate::sync::state::PairedPc::new("00000000000000c3".into(), "Gamma".into(), "cd".repeat(32), 1);
+        pc_c.learn("192.168.1.30:47000".parse().unwrap(), 5, true);
+        pc_c.remove_address("192.168.1.31:47000", 6);
+        server.state.lock().unwrap().pcs.push(pc_c);
         let mut again = Phone::connect(&server, server.fingerprint.clone());
-        again.send(&format!(r#"{{"t":"auth","id":"0123456789abcdef","token":"{token}","name":"Test phone"}}"#));
+        again.send(&format!(r#"{{"t":"auth","id":"0123456789abcdef","token":"{token}","name":"Test phone","known":[{{"id":"00000000000000c3","ips":[{{"ip":"100.64.0.3","seen":7}}]}},{{"id":"00000000000000aa","ips":[{{"ip":"100.64.0.1","seen":7}}]}}]}}"#));
         let ok = reply(&mut again);
         assert_eq!(ok["t"], "ok");
         assert_eq!(crate::sync::net::Reach::from_value(&ok["reach"]), Some(reach));
         assert_eq!(ok["addresses"], serde_json::json!([]));
+        assert_eq!(ok["known"], serde_json::json!([{ "id": "00000000000000c3", "ips": [{ "ip": "192.168.1.30", "seen": 5 }, { "ip": "100.64.0.3", "seen": 7 }, { "ip": "192.168.1.31", "seen": 0, "gone": 6 }] }]));
+        assert!(server.state.lock().unwrap().pc("00000000000000c3").unwrap().addresses.0.iter().any(|a| a.address == "100.64.0.3:47000"));
         let mut seen = Vec::new();
         again.run_until(|_| { while let Ok(e) = server.events.try_recv() { seen.push(e); } seen.len() >= 2 }, 5);
         assert!(seen.contains(&EndpointEvent::Closed { conn }), "{seen:?}");

@@ -890,6 +890,7 @@ impl SyncNet {
                 if !pc.addresses.set(&address, priority, pinned) {
                     return Err("That address isn't known any more.".into());
                 }
+                pc.edited(now_ms());
                 pc.make_room(net::now_seconds());
                 Ok(())
             })?;
@@ -908,12 +909,18 @@ impl SyncNet {
     }
     /// The user's address of a paired PC, by its IP (new, or in place of `replacing`): see `Addresses::put`
     pub fn pc_address_put(&self, peer_id: String, ip: String, replacing: Option<String>) -> Result<String, String> {
-        self.change_addresses(&peer_id, |pc| pc.addresses.put(&ip, replacing.as_deref(), net::now_seconds()))
+        self.change_addresses(&peer_id, |pc| {
+            let address = pc.addresses.put(&ip, replacing.as_deref(), net::now_seconds())?;
+            pc.put_address(&address, replacing.as_deref(), net::now_seconds());
+            pc.edited(now_ms());
+            Ok(address)
+        })
     }
     /// The order a paired PC's addresses are dialed in (the user's)
     pub fn pc_addresses_order(&self, peer_id: String, addresses: Vec<String>) -> Result<(), String> {
         self.change_addresses(&peer_id, |pc| {
             pc.addresses.order(&addresses);
+            pc.edited(now_ms());
             Ok(())
         })
     }
@@ -937,8 +944,9 @@ impl SyncNet {
         with_inner(self, |inner| {
             change_state(inner, |s| {
                 let pc = s.pc_mut(&peer_id).ok_or("That PC isn't paired any more.")?;
-                // (it comes back if the PC tells it again: then it's really one of its addresses)
-                pc.addresses.remove(&address);
+                // (it comes back if the PC tells it again: then it's really one of its addresses;
+                // the other devices forget it too, `PairedPc::gone`)
+                pc.remove_address(&address, net::now_seconds());
                 pc.make_room(net::now_seconds());
                 Ok(())
             })?;
@@ -1150,6 +1158,11 @@ pub fn sync_set_refuse_requests(service: State<'_, SyncService>, refuse: bool) -
 #[tauri::command(async)]
 pub fn sync_set_startup(service: State<'_, SyncService>, startup: String) -> Result<SyncInfo, String> {
     service.net.set_startup(startup)
+}
+
+/// ms since 1970
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 #[cfg(test)]

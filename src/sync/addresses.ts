@@ -197,3 +197,193 @@ export function dialOrder(list: readonly KnownAddress[]): { address: string; ip:
 }
 
 export const nowSeconds = (): number => Math.floor(Date.now() / 1000);
+
+/**
+ * Shared knowledge of the PCs' addresses (since 2026-12-16): every device tells the devices it
+ * connects to what it knows of the other PCs they may share, so an address learned (or removed) on
+ * one device reaches all. Per PC and IP two max-registers: `seen`, when the PC was last known to
+ * have it (only direct observation sets it), and `gone`, when a user removed it (present iff seen >
+ * gone); per PC one last-writer-wins order and pins (`reach`, the PC's own Keel setting or a user's
+ * edit anywhere). Merged in any order, every device ends up with the same. IPs only: each device
+ * adds the port it knows that PC by (the crate's `net.rs` does the same on a PC).
+ */
+export interface KnownEntry {
+	/** The PC's device id */
+	readonly id: string;
+	/** Unix seconds; `seen` 0: not known to have it (only a tombstone) */
+	readonly ips: readonly { readonly ip: string; readonly seen: number; readonly gone?: number }[];
+	/** Its order and pins, if anyone set them */
+	readonly reach?: Reach;
+}
+
+/** An address a user removed (`at`: Unix seconds), kept so the removal reaches the other devices */
+export interface Gone {
+	readonly ip: string;
+	readonly at: number;
+}
+
+/** At most this many PCs are told */
+export const MAX_KNOWN_DEVICES = 32;
+/** At most this many removed addresses are kept and told per PC (the newest) */
+export const MAX_GONE = 16;
+/** Times further ahead than this are a wrong clock: not taken */
+const FUTURE_S = 86_400;
+
+const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+/** Told knowledge (`known` in a connect message or reply): the valid entries, each PC once */
+export function readKnown(value: unknown): KnownEntry[] {
+	const out: KnownEntry[] = [];
+	for (const raw of Array.isArray(value) ? value : []) {
+		if (out.length >= MAX_KNOWN_DEVICES) break;
+		if (!raw || typeof raw !== 'object') continue;
+		const e = raw as { id?: unknown; ips?: unknown; reach?: unknown };
+		if (typeof e.id !== 'string' || e.id === '' || e.id.length > 64 || out.some((o) => o.id === e.id)) continue;
+		const ips: { ip: string; seen: number; gone?: number }[] = [];
+		let present = 0;
+		let removed = 0;
+		for (const a of Array.isArray(e.ips) ? e.ips : []) {
+			if (!a || typeof a !== 'object') continue;
+			const { ip, seen, gone } = a as { ip?: unknown; seen?: unknown; gone?: unknown };
+			if (typeof ip !== 'string' || !addressKind(ip) || ips.some((o) => o.ip === ip)) continue;
+			const s = isTime(seen) ? seen : 0;
+			const g = isTime(gone) ? gone : undefined;
+			if (s === 0 && g === undefined) continue;
+			const isPresent = g === undefined || s > g;
+			if (isPresent ? present >= MAX_ADDRESSES : removed >= MAX_GONE) continue;
+			if (isPresent) present++;
+			else removed++;
+			ips.push({ ip, seen: s, ...(g !== undefined ? { gone: g } : {}) });
+		}
+		const reach = readReach(e.reach);
+		out.push({ id: e.id, ips, ...(reach ? { reach } : {}) });
+	}
+	return out;
+}
+
+/** The newest `MAX_GONE` tombstones, one per IP */
+function capGone(gone: readonly Gone[]): Gone[] {
+	return [...gone].sort((x, y) => y.at - x.at).slice(0, MAX_GONE);
+}
+
+/** What this device tells of one paired PC: its addresses' IPs, the removed ones, its order and pins (only once someone set them: `reachAt`) */
+export function tellKnown(id: string, list: readonly KnownAddress[], gone: readonly Gone[] = [], reachAt?: number): KnownEntry {
+	const seen = new Map<string, number>();
+	for (const a of list) {
+		const ip = splitAddress(a.address)?.ip;
+		if (ip && addressKind(ip)) seen.set(ip, Math.max(seen.get(ip) ?? 0, a.lastSeen));
+	}
+	const ips: { ip: string; seen: number; gone?: number }[] = [...seen].filter(([, s]) => s > 0).slice(0, MAX_ADDRESSES).map(([ip, s]) => {
+		const g = gone.find((x) => x.ip === ip);
+		return { ip, seen: s, ...(g ? { gone: g.at } : {}) };
+	});
+	for (const g of capGone(gone)) if (!ips.some((a) => a.ip === g.ip)) ips.push({ ip: g.ip, seen: 0, gone: g.at });
+	let reach: Reach | undefined;
+	if (reachAt !== undefined) {
+		const addresses: { ip: string; pinned: boolean }[] = [];
+		for (const d of dialOrder(list)) {
+			if (addresses.some((a) => a.ip === d.ip)) continue;
+			addresses.push({ ip: d.ip, pinned: list.find((a) => a.address === d.address)?.pinned === true });
+		}
+		reach = { at: reachAt, addresses: addresses.slice(0, MAX_ADDRESSES), removed: [] };
+	}
+	return { id, ips, ...(reach ? { reach } : {}) };
+}
+
+/** A user edited the order or pins here (ms): newer than anything applied before, so it wins everywhere */
+export function editedReachAt(reachAt: number | undefined, nowMs: number = Date.now()): number {
+	return Math.max(nowMs, (reachAt ?? 0) + 1);
+}
+
+/** The tombstones with `ip` removed at `at` (Unix seconds; an older one replaced, a newer one kept) */
+export function addGone(gone: readonly Gone[], ip: string, at: number): Gone[] {
+	const old = gone.find((g) => g.ip === ip);
+	if (old && old.at >= at) return [...gone];
+	return capGone([...gone.filter((g) => g.ip !== ip), { ip, at }]);
+}
+
+/**
+ * A PC's `reach` with the tombstones: its removed IPs become tombstones at its time; a listed IP
+ * with a tombstone at or after its time isn't taken (removed later); a listed one drops older ones
+ */
+export function reachWithGone(reach: Reach, gone: readonly Gone[]): { reach: Reach; gone: Gone[] } {
+	const atS = Math.floor(reach.at / 1000);
+	let next = [...gone];
+	for (const ip of reach.removed) if (addressKind(ip.trim())) next = addGone(next, ip.trim(), atS);
+	// (a tie goes to the removal)
+	const addresses = reach.addresses.filter((a) => !next.some((g) => g.ip === a.ip.trim() && g.at * 1000 >= reach.at));
+	next = next.filter((g) => !(addresses.some((a) => a.ip.trim() === g.ip) && g.at * 1000 < reach.at));
+	return { reach: { ...reach, addresses }, gone: next };
+}
+
+/**
+ * One PC's addresses with what another device told of it (`entry`), on `port` (the port this
+ * device knows that PC by); `now` Unix seconds; `keep`: the address a connection runs over (never
+ * forgotten). `changed`: anything to save.
+ */
+export function mergeKnown(
+	list: readonly KnownAddress[],
+	gone: readonly Gone[],
+	reachAt: number | undefined,
+	entry: KnownEntry,
+	port: number,
+	now: number,
+	keep: string | null = null,
+): { list: KnownAddress[]; gone: Gone[]; reachAt: number | undefined; changed: boolean } {
+	let next = [...list];
+	let tombs = [...gone];
+	const ipOf = (address: string) => splitAddress(address)?.ip;
+	// (a time further ahead than a day is a wrong clock: not taken)
+	const time = (t: number | undefined) => (t !== undefined && t <= now + FUTURE_S ? t : undefined);
+	const seenOf = (ip: string) => time(entry.ips.find((a) => a.ip === ip)?.seen) ?? 0;
+	// 1. removed: the newest removal; addresses not seen since forgotten (also when the removal is too old to be kept)
+	for (const a of entry.ips) {
+		const removedAt = time(a.gone);
+		if (removedAt === undefined) continue;
+		// (an address in the order set here after that removal stays: listing undoes an older removal, as in `reachWithGone`)
+		if (reachAt !== undefined && removedAt * 1000 < reachAt && next.some((k) => ipOf(k.address) === a.ip)) continue;
+		tombs = addGone(tombs, a.ip, removedAt);
+		next = next.filter((k) => ipOf(k.address) !== a.ip || k.lastSeen > removedAt || k.address === keep);
+	}
+	// 2. seen: raised, or a new address (where there's room, or fresher than the least recently used unpinned one)
+	const offer = (ip: string, seen: number) => {
+		if (next.some((k) => ipOf(k.address) === ip)) {
+			next = next.map((k) => (ipOf(k.address) === ip && k.lastSeen < seen ? { ...k, lastSeen: seen } : k));
+			return;
+		}
+		const address = `${ip}:${port}`;
+		if (!splitAddress(address)) return;
+		const after = afterOrder(next);
+		const added: KnownAddress = { address, ...(after !== undefined ? { priority: after } : {}), lastUsed: 0, lastSeen: seen };
+		if (next.length < MAX_ADDRESSES) {
+			next.push(added);
+			return;
+		}
+		const fresh = (k: KnownAddress) => Math.max(k.lastUsed, k.lastSeen);
+		let oldest = -1;
+		next.forEach((k, i) => {
+			if (!k.pinned && (oldest < 0 || fresh(k) < fresh(next[oldest]!))) oldest = i;
+		});
+		if (oldest >= 0 && fresh(next[oldest]!) < seen) next[oldest] = added;
+	};
+	for (const a of entry.ips) {
+		const seen = seenOf(a.ip);
+		const t = tombs.find((g) => g.ip === a.ip);
+		if (seen <= 0 || (t && t.at >= seen)) continue;
+		offer(a.ip, seen);
+	}
+	// 3. order and pins: the newest. A listed address that's new here counts as seen when the telling
+	// device saw it (not now: being listed isn't being seen)
+	let at = reachAt;
+	const told = entry.reach;
+	if (told && (at === undefined || told.at > at) && told.at <= (now + FUTURE_S) * 1000) {
+		const r = reachWithGone(told, tombs);
+		tombs = r.gone;
+		for (const a of r.reach.addresses) if (addressKind(a.ip.trim())) offer(a.ip.trim(), seenOf(a.ip.trim()));
+		const addresses = r.reach.addresses.filter((a) => next.some((k) => k.address === `${a.ip.trim()}:${port}`));
+		next = applyReach(next, { ...r.reach, addresses }, port, now, keep);
+		at = told.at;
+	}
+	const changed = at !== reachAt || JSON.stringify(next) !== JSON.stringify(list) || JSON.stringify(tombs) !== JSON.stringify(gone);
+	return { list: next, gone: tombs, reachAt: at, changed };
+}

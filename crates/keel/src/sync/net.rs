@@ -164,6 +164,79 @@ impl Reach {
     }
 }
 
+/// A user removed this address of a paired device (`ip`), at `at` (Unix seconds): devices forget
+/// it unless the device was seen with it later (since 2026-12-16)
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gone {
+    pub ip: String,
+    pub at: u64,
+}
+
+/// Removed addresses kept per device (the newest)
+pub const MAX_GONE: usize = 16;
+/// Devices told about in one `known`
+pub const MAX_KNOWN_DEVICES: usize = 32;
+/// A told time (Unix seconds) further ahead than this is a wrong clock: not taken
+pub const FUTURE_S: u64 = 86_400;
+
+/// What a device knows about one of its paired PCs, told to every device it connects to (`known`,
+/// since 2026-12-16), so all of the user's devices share where each PC can be reached: its addresses
+/// (IPs: each device adds the port it knows), when it was last known to have each (`seen`, Unix
+/// seconds), the ones a user removed (`gone`), and the order and pins last set for it (`reach`, by
+/// its Keel or a user anywhere; the newest `at` wins). Merging is order-free: the latest `seen` and
+/// `gone` per address win, an address is there while `seen > gone`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownEntry {
+    pub id: String,
+    #[serde(default)]
+    pub ips: Vec<KnownIp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach: Option<Reach>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownIp {
+    pub ip: String,
+    /// 0: only removed (`gone`)
+    #[serde(default)]
+    pub seen: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gone: Option<u64>,
+}
+
+/// A told `known` (anything not valid is left out)
+pub fn read_known(value: &serde_json::Value) -> Vec<KnownEntry> {
+    let Some(list) = value.as_array() else { return Vec::new() };
+    let mut out: Vec<KnownEntry> = Vec::new();
+    for item in list {
+        if out.len() >= MAX_KNOWN_DEVICES {
+            break;
+        }
+        let id = item.get("id").and_then(|v| v.as_str()).unwrap_or_default();
+        if id.is_empty() || id.len() > 64 || out.iter().any(|e| e.id == id) {
+            continue;
+        }
+        let mut ips: Vec<KnownIp> = Vec::new();
+        for ip in item.get("ips").and_then(|v| v.as_array()).map(Vec::as_slice).unwrap_or_default() {
+            let Some(text) = ip.get("ip").and_then(|v| v.as_str()) else { continue };
+            let Some(parsed) = text.trim().parse::<IpAddr>().ok().filter(|ip| kind(*ip).is_some()) else { continue };
+            let seen = ip.get("seen").and_then(|v| v.as_u64()).unwrap_or(0);
+            let gone = ip.get("gone").and_then(|v| v.as_u64());
+            if (seen > 0 || gone.is_some()) && !ips.iter().any(|k| k.ip == parsed.to_string()) {
+                ips.push(KnownIp { ip: parsed.to_string(), seen, gone });
+            }
+        }
+        // (at most MAX_ADDRESSES there and MAX_GONE removed)
+        let (mut present, mut removed): (Vec<KnownIp>, Vec<KnownIp>) = ips.into_iter().partition(|k| k.gone.is_none_or(|g| k.seen > g));
+        present.truncate(MAX_ADDRESSES);
+        removed.truncate(MAX_GONE);
+        present.extend(removed);
+        let reach = item.get("reach").and_then(Reach::from_value);
+        out.push(KnownEntry { id: id.to_string(), ips: present, reach });
+    }
+    out
+}
+
 /// An address remembered for a paired device
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -281,6 +354,66 @@ impl Addresses {
         *self != before
     }
 
+    /// Another device knows the device had this address at `seen` (Unix seconds; told in
+    /// `known`): a known one's `last_seen` rises to it; a new one is kept if there's room or it's
+    /// fresher than the least recently used unpinned one (it waits for no room). Whether anything
+    /// changed.
+    pub fn offer(&mut self, address: SocketAddr, seen: u64) -> bool {
+        if kind(address.ip()).is_none() || address.port() == 0 {
+            return false;
+        }
+        // (known by its IP, also on another port: that one is raised)
+        let same_ip: Vec<&mut KnownAddress> = self.0.iter_mut().filter(|a| a.socket_addr().is_some_and(|s| s.ip() == address.ip())).collect();
+        if !same_ip.is_empty() {
+            let mut changed = false;
+            for known in same_ip {
+                if known.last_seen < seen {
+                    known.last_seen = seen;
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+        let entry = KnownAddress { address: address.to_string(), priority: self.after_order(), pinned: false, last_used: 0, last_seen: seen };
+        if self.0.len() < MAX_ADDRESSES {
+            self.0.push(entry);
+            return true;
+        }
+        match self.0.iter().enumerate().filter(|(_, a)| !a.pinned).min_by_key(|(_, a)| a.freshness()) {
+            Some((oldest, a)) if a.freshness() < seen => {
+                self.0[oldest] = entry;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The port the device is reached on: of the most recently used address (the first of those
+    /// used last); None while none is known
+    pub fn known_port(&self) -> Option<u16> {
+        self.0
+            .iter()
+            .filter_map(|a| Some((a.last_used, a.socket_addr()?.port())))
+            .fold(None, |best: Option<(u64, u16)>, (used, port)| if best.is_none_or(|(b, _)| used > b) { Some((used, port)) } else { best })
+            .map(|(_, port)| port)
+    }
+
+    /// The order and pins as a `Reach` (dialing order, the kind's default for ones without one)
+    pub fn as_reach(&self, at: u64) -> Reach {
+        // (as keel/sync's `tellKnown`: by priority, then the most recently used; each IP once)
+        let mut list: Vec<(u8, &KnownAddress)> = self.0.iter().filter_map(|a| Some((a.effective_priority()?, a))).collect();
+        list.sort_by_key(|(p, a)| (*p, std::cmp::Reverse(a.last_used)));
+        let mut addresses: Vec<ReachAddress> = Vec::new();
+        for (_, a) in list {
+            let Some(s) = a.socket_addr() else { continue };
+            if !addresses.iter().any(|r| r.ip == s.ip().to_string()) {
+                addresses.push(ReachAddress { ip: s.ip().to_string(), pinned: a.pinned });
+            }
+        }
+        addresses.truncate(MAX_ADDRESSES);
+        Reach { at, addresses, removed: Vec::new() }
+    }
+
     /// A connection over this address worked
     pub fn used(&mut self, address: SocketAddr, now: u64) -> Learned {
         let learned = self.learn(address, now);
@@ -330,12 +463,7 @@ impl Addresses {
         }
         let port = match old {
             Some(i) => self.0[i].socket_addr().map(|a| a.port()),
-            None => self
-                .0
-                .iter()
-                .filter_map(|a| Some((a.last_used, a.socket_addr()?.port())))
-                .fold(None, |best: Option<(u64, u16)>, (used, port)| if best.is_none_or(|(b, _)| used > b) { Some((used, port)) } else { best })
-                .map(|(_, port)| port),
+            None => self.known_port(),
         }
         .ok_or("Its port isn't known yet: let it connect once first.")?;
         let address = SocketAddr::new(ip, port).to_string();

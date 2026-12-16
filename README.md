@@ -418,6 +418,10 @@ in the order they're tried, moved up and down, changed or added by IP, Keep, Rem
 recently used unpinned one is replaced) and tries them in that order: by default home network
 addresses first, all at once, then Tailscale (a PC gives each group a 750 ms head start over the
 next, and moves to a better address once it answers); once the user ordered them, new ones go last.
+Devices also share what they know (`known`, since 2026-12-16): on connecting, each tells the other
+its addresses of the PCs it's paired with, when each was last seen, the ones a user removed, and
+the newest order and pins, so an address learned, removed or reordered on one device reaches all of
+them in that app (the newest wins; IPs only, each device adds its own port of that PC).
 User-facing texts never name Tailscale ("your own networks"). A paired device is accepted from any address (its key or token
 decides); pairing and asking to sync only from the home network or Tailscale. A device asking to
 sync gets Accept, Ignore (it may ask again later) or Block (refused until unblocked). The desktop app's

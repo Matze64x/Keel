@@ -269,3 +269,40 @@ it("a PC that can't be reached: the message names the app", async () => {
 		vi.useRealTimers();
 	}
 });
+
+it('tells a PC what it knows of its other PCs, learns what that PC knows of them, and a removal travels too', async () => {
+	const LAPTOP = '00000000000000bb';
+	const laptop = { ...storedPairing, ip: '192.168.1.21', pcId: LAPTOP, name: 'Laptop', token: 'cd'.repeat(32), addresses: [{ address: '192.168.1.21:47690', lastUsed: 5, lastSeen: 5 }, { address: '192.168.1.99:47690', lastUsed: 0, lastSeen: 3 }], port: 47690 };
+	pc.idFor = (answer) => (answer.includes(' 192.168.1.21 ') ? LAPTOP : PC_ID);
+	pc.unreachableIps.add('192.168.1.21');
+	pc.unreachableIps.add('192.168.1.99');
+	pc.unreachableIps.add('100.64.0.8');
+	pc.reply = () => ({ t: 'ok', id: PC_ID, name: 'Desk', known: [{ id: LAPTOP, ips: [{ ip: '100.64.0.8', seen: 9 }, { ip: '192.168.1.99', seen: 0, gone: 4 }] }, { id: PC_ID, ips: [{ ip: '10.9.9.9', seen: 9 }] }] });
+	await set(APP_NAMES.Discipline.storageKey, { device: { id: PHONE_ID, name: 'My iPhone' }, pairings: [laptop, storedPairing] });
+	const { phone } = await phoneOf('Discipline');
+	// the user removed an address of the laptop here: a tombstone, told to the PCs
+	await phone.removeAddress(LAPTOP, '192.168.1.21:47690');
+	expect(phone.pairings[0]!.gone).toEqual([{ ip: '192.168.1.21', at: NOW / 1000 }]);
+	phone.setEnabled(true);
+	await vi.waitFor(() => expect(phone.connectedTo).toBe(PC_ID), { timeout: 5000 });
+	const first = JSON.parse(pc.connections.find((c) => c.answer?.includes(' 192.168.1.20 '))!.messages[0]!) as { known: unknown };
+	expect(first.known).toEqual([
+		{
+			id: LAPTOP,
+			ips: [
+				{ ip: '192.168.1.99', seen: 3 },
+				{ ip: '192.168.1.21', seen: 0, gone: NOW / 1000 },
+			],
+		},
+	]);
+	// Desk knew the laptop's Tailscale address (on the laptop's port here) and that one was removed; what it says of itself is ignored
+	await vi.waitFor(() => expect(phone.pairings[0]!.addresses!.map((a) => a.address)).toEqual(['100.64.0.8:47690']));
+	expect(phone.pairings[0]!.gone).toEqual([
+		{ ip: '192.168.1.21', at: NOW / 1000 },
+		{ ip: '192.168.1.99', at: 4 },
+	]);
+	expect(phone.pairings[1]!.addresses!.map((a) => a.address)).toEqual(['192.168.1.20:47680']);
+	// a user's order here is newer than anything before: told with the knowledge
+	await phone.orderAddresses(LAPTOP, ['100.64.0.8:47690']);
+	expect(phone.pairings[0]!.reachAt).toBe(NOW);
+});
