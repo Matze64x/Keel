@@ -375,8 +375,9 @@ export function mergeKnown(
 		}
 		const address = `${ip}:${port}`;
 		if (!splitAddress(address)) return;
-		// (already stale: it would only take a place and go again)
-		if (seen + STALE_S < newest(next, now)) return;
+		// (already stale: it would only take a place and go again; one without a time, a user's own
+		// in someone's order, is never stale)
+		if (seen > 0 && seen + STALE_S < newest(next, now)) return;
 		const after = afterOrder(next);
 		const added: KnownAddress = { address, ...(after !== undefined ? { priority: after } : {}), lastUsed: 0, lastSeen: seen };
 		if (next.length < MAX_ADDRESSES) {

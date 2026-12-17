@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addGone, authMessage, editedReachAt, expireAddresses as expire, learnAddress as learn, MAX_GONE, MAX_KNOWN_DEVICES, mergeKnown, readKnown, tellKnown, type Gone, type KnownAddress, type KnownEntry } from 'keel/sync';
+import { addGone, authMessage, editedReachAt, expireAddresses as expire, learnAddress as learn, putAddress as put, MAX_GONE, MAX_KNOWN_DEVICES, mergeKnown, readKnown, tellKnown, type Gone, type KnownAddress, type KnownEntry } from 'keel/sync';
 
 const PORT = 47680;
 const NOW = 1_000_000;
@@ -236,6 +236,11 @@ describe('expire, edge cases', () => {
 		const told = { id: 'pc', ips: [{ ip: '100.64.0.1', seen: T }] };
 		expect(ips(mergeKnown(list, [], undefined, told, PORT, T, `192.168.1.2:${PORT}`).list)).toEqual(['100.64.0.1', '192.168.1.2']);
 		expect(ips(mergeKnown(list, [], undefined, told, PORT, T).list)).toEqual(['100.64.0.1']);
+	});
+	it('an address a user typed (no time) reaches the others through the order, also when the PC was seen long after', () => {
+		const typed = tellKnown('pc', put([at('192.168.1.2', T)], '192.168.1.77', null), [], T * 1000);
+		const merged = mergeKnown([at('192.168.1.2', T)], [], undefined, typed, PORT, T);
+		expect(merged.list.find((a) => a.address === `192.168.1.77:${PORT}`)).toMatchObject({ pinned: true, lastSeen: 0 });
 	});
 	it('a time from a wrong clock far ahead doesn’t stop learning', () => {
 		const list = [at('192.168.1.2', T + 365 * day)];

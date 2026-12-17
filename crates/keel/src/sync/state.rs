@@ -743,6 +743,13 @@ mod tests {
         let mut kept = pc_at(&[("192.168.1.2:47680", 100)]);
         kept.merge_known(&told("100.64.0.1", t), t, Some("192.168.1.2:47680".parse().unwrap()));
         assert_eq!(ips(&kept), ["100.64.0.1:47680", "192.168.1.2:47680"]);
+        // an address a user typed (no time) reaches the others through the order
+        let mut typer = pc_at(&[("192.168.1.2:47680", t)]);
+        typer.addresses.put("192.168.1.77", None, t).unwrap();
+        typer.edited(t * 1000);
+        let mut other = pc_at(&[("192.168.1.2:47680", t)]);
+        other.merge_known(&typer.tell(), t, None);
+        assert!(other.addresses.0.iter().any(|a| a.address == "192.168.1.77:47680" && a.pinned && a.last_seen == 0), "{:?}", other.addresses);
         // a time from a wrong clock far ahead doesn't stop learning
         let mut ahead = pc_at(&[("192.168.1.2:47680", t + 365 * day)]);
         ahead.learn("192.168.1.3:47680".parse().unwrap(), t, false);

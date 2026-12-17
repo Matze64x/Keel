@@ -381,8 +381,9 @@ impl Addresses {
             }
             return changed;
         }
-        // (already stale: it would only take a place and go again)
-        if seen.saturating_add(STALE_S) < self.newest(now) {
+        // (already stale: it would only take a place and go again; one without a time, a user's own
+        // in someone's order, is never stale)
+        if seen > 0 && seen.saturating_add(STALE_S) < self.newest(now) {
             return false;
         }
         let entry = KnownAddress { address: address.to_string(), priority: self.after_order(), pinned: false, last_used: 0, last_seen: seen };
