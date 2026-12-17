@@ -364,25 +364,27 @@
 {#if copy.kind === 'pc'}
 	<div class="card s-backup">
 		<h3>Backup</h3>
-		<div class="card-row">
-			<div class="grow">
-				{#if copy.backup === null}
-					<div class="sub">Not known.</div>
-				{:else if copy.backup.path === null}
-					<div class="label">Off</div>
-				{:else}
-					<div class="mono path" title={copy.backup.path}>{copy.backup.path}</div>
-					<div class="sub">{copy.backup.writtenAt ? `Last written ${seenText(copy.backup.writtenAt).replace(/^Seen /, '').toLowerCase()}` : 'Not written yet.'}</div>
-				{/if}
-			</div>
-			{#if copy.place.at === 'here' && copy.backup?.path}
-				<button type="button" class="small" disabled={writeWhy !== '' || busy} title={writeWhy || undefined} onclick={() => void act(() => writeBackup(ctx, copy, appName))}>Write now</button>
+		<div class="backup-info">
+			{#if copy.backup === null}
+				<div class="sub">Not known.</div>
+			{:else if copy.backup.path === null}
+				<div class="label">Off</div>
+			{:else}
+				<div class="mono path">{copy.backup.path}</div>
+				<div class="sub">{copy.backup.writtenAt ? `Last written ${seenText(copy.backup.writtenAt).replace(/^Seen /, '').toLowerCase()}` : 'Not written yet.'}</div>
 			{/if}
-			{#if copy.place.at !== 'peer'}
-				<button type="button" class="small" disabled={setLocked || copy.backup === null} onclick={() => void act(changeBackup)}>{copy.backup?.path ? 'Change…' : 'Choose…'}</button>
-			{/if}
-			{#if copy.backup?.path}<button type="button" class="small" disabled={setLocked} onclick={() => void act(() => setBackup(ctx, copy, appName, null))}>Turn off</button>{/if}
 		</div>
+		{#if copy.place.at !== 'peer' || copy.backup?.path}
+			<div class="card-row backup-actions">
+				{#if copy.place.at === 'here' && copy.backup?.path}
+					<button type="button" class="small" disabled={writeWhy !== '' || busy} title={writeWhy || undefined} onclick={() => void act(() => writeBackup(ctx, copy, appName))}>Write now</button>
+				{/if}
+				{#if copy.place.at !== 'peer'}
+					<button type="button" class="small" disabled={setLocked || copy.backup === null} onclick={() => void act(changeBackup)}>{copy.backup?.path ? 'Change…' : 'Choose…'}</button>
+				{/if}
+				{#if copy.backup?.path}<button type="button" class="small" disabled={setLocked} onclick={() => void act(() => setBackup(ctx, copy, appName, null))}>Turn off</button>{/if}
+			</div>
+		{/if}
 		{#if copy.place.at === 'peer' && copy.backup !== null}
 			<div class="card-row">
 				<input class="grow" aria-label="Backup file on {copy.place.peer.name}" bind:value={typedPath} placeholder="Path on {copy.place.peer.name}" disabled={setLocked} />
@@ -498,11 +500,27 @@
 		font-size: 0.85rem;
 		color: var(--muted);
 	}
-	.path {
+	.backup-info {
+		display: grid;
+		gap: 0.2rem;
+		padding: 0.6rem 1rem 0;
+	}
+	.backup-info .label {
+		font-weight: 500;
+	}
+	.backup-info .sub {
+		font-size: 0.8rem;
 		color: var(--muted);
+	}
+	.path {
+		overflow-wrap: anywhere;
+	}
+	.backup-actions {
+		flex-wrap: wrap;
+		gap: 0.5rem;
+	}
+	.backup-actions button {
 		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
 	}
 	.pairing {
 		display: grid;
