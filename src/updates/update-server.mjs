@@ -6,6 +6,8 @@
 // per browser project, so tests don't see each other's.
 // GET /publish/next/lag/<ms> publishes the next version, but its service worker script only after
 // <ms> (a CDN that still has the old sw.js while version.json is already new).
+// GET /publish/next/stall publishes the next version, but never answers a request for its service
+// worker script (a download that hangs, as seen on phones) until the next publish.
 //
 // Usage: keel-update-server <port> <base> <dir>   (an app gets it with Keel, e.g. `npx keel-update-server`)
 //   e.g. keel-update-server 5418 /Discipline/ dist-update
@@ -23,6 +25,12 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 let version = 'first';
 /** Until when sw.js still comes from the first version (ms since 1970) */
 let swLagUntil = 0;
+/** Requests for sw.js held unanswered (`stall`) */
+let stalled = /** @type {import('node:http').ServerResponse[]} */ ([]);
+const endStalled = () => {
+	for (const r of stalled) r.destroy();
+	stalled = [];
+};
 
 createServer((request, response) => {
 	const url = new URL(request.url ?? '/', 'http://localhost');
@@ -30,16 +38,24 @@ createServer((request, response) => {
 	if (publish) {
 		version = publish[1];
 		swLagUntil = 0;
+		endStalled();
 		return void response.writeHead(204).end();
 	}
 	const lagged = /^\/publish\/next\/lag\/(\d+)$/.exec(url.pathname);
 	if (lagged) {
 		version = 'next';
 		swLagUntil = Date.now() + Number(lagged[1]);
+		endStalled();
 		return void response.writeHead(204).end();
 	}
+	if (url.pathname === '/publish/next/stall') {
+		version = 'stall';
+		swLagUntil = 0;
+		return void response.writeHead(204).end();
+	}
+	if (version === 'stall' && url.pathname === `${BASE}sw.js`) return void stalled.push(response);
 	if (!url.pathname.startsWith(BASE)) return void response.writeHead(404).end();
-	const root = join(DIR, url.pathname === `${BASE}sw.js` && Date.now() < swLagUntil ? 'first' : version);
+	const root = join(DIR, url.pathname === `${BASE}sw.js` && Date.now() < swLagUntil ? 'first' : version === 'stall' ? 'next' : version);
 	let path = normalize(join(root, url.pathname.slice(BASE.length) || 'index.html'));
 	if (!path.startsWith(root) || !existsSync(path) || statSync(path).isDirectory()) path = join(root, 'index.html');
 	response.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });

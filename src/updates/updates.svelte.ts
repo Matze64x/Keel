@@ -49,6 +49,12 @@ const INSTALL_TIMEOUT_MS = 60_000;
 const RETRY_EVERY_MS = 3000;
 /** How long after the new version is active the page reloads anyway, without a controller change */
 const SWITCH_FALLBACK_MS = 3000;
+/** How long "Update" waits at most for the app's changes to be saved before switching */
+const SETTLE_TIMEOUT_MS = 30_000;
+/** How long a step of "Update" that can't hold it up for good (storing the policy) may take */
+const STEP_TIMEOUT_MS = 5000;
+/** How long the new version may take to take over after "Update"; then the page reloads anyway */
+const SWITCH_TIMEOUT_MS = 15_000;
 /** How long the switch to a new version waits at most for the log to be saved */
 const LOG_FLUSH_MS = 500;
 /** Desktop, in the background: how often a downloaded update asks whether it may install now */
@@ -82,6 +88,16 @@ export interface UpdatesOptions {
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+
+/** `promise`, or a rejection with `message` after `ms` */
+function within<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timeout = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(message)), Math.max(0, ms))));
+	return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+/** What "Update" says when the new version doesn't arrive: a browser can't download it again until the app restarts */
+const NOT_ARRIVED = 'the new version didn’t arrive. Try again, or close the app and open it again.';
 
 /**
  * Resolves with the registration's waiting worker once there is one; null after `timeout` ms, or as
@@ -192,7 +208,7 @@ export class Updates {
 				// out of sight: a good moment for an automatic update, unless something is being edited
 				if (this.#options.isAutomatic() && this.#registration?.waiting && !document.querySelector('dialog[open]')) {
 					log.info('updates', 'Switching to the new version (automatic, the app is in the background)');
-					void this.#switch();
+					void this.#switch().catch((e: unknown) => log.warn('updates', `Can’t switch now: ${errorText(e)}`));
 				}
 			} else {
 				this.#checkIfDue();
@@ -257,7 +273,9 @@ export class Updates {
 			log.info('updates', this.available ? `New version found: ${this.newVersion ?? 'installed, waiting'}` : `Up to date (${APP_VERSION})`);
 			Object.assign(updateStatus, { available: this.available, newVersion: this.newVersion });
 			// (automatic: lets the service worker download it now; else it refuses anyway)
-			if (this.available && this.#options.isAutomatic()) await this.#registration?.update();
+			// (a download that doesn't answer doesn't keep the app checking for good)
+			if (this.available && this.#options.isAutomatic() && this.#registration)
+				await within(this.#registration.update(), INSTALL_TIMEOUT_MS, 'the new version’s download doesn’t answer').catch((e: unknown) => log.warn('updates', errorText(e)));
 			this.checked = Date.now();
 		} catch (e) {
 			// offline or the server is unreachable: fine, the app keeps running as it is
@@ -325,21 +343,35 @@ export class Updates {
 		log.info('updates', `Updating to ${this.newVersion ?? 'the new version'}`);
 		try {
 			if (!registration.waiting) {
-				await this.#savePolicy(true);
+				// (a storage that doesn't answer doesn't hold it up: then the next steps say what's wrong)
+				await within(this.#savePolicy(true), STEP_TIMEOUT_MS, 'storing the update setting takes too long').catch((e: unknown) => log.warn('updates', errorText(e)));
 				// asks until it's there: the server may still have the old service worker for a while
 				// after a release, and a download can break off (each refused or failed try is gone)
 				const deadline = Date.now() + INSTALL_TIMEOUT_MS;
 				while (!registration.waiting) {
 					const left = deadline - Date.now();
-					if (left <= 0) throw new Error('the new version didn’t arrive. Try again later.');
+					if (left <= 0) throw new Error(NOT_ARRIVED);
 					const tried = Date.now();
-					await registration.update().catch(() => undefined);
+					// (a download that never answers holds up every later one in the browser, until the app
+					// restarts: it's waited for only until the deadline, as seen on phones)
+					const answered = await within(
+						registration.update().then(
+							() => true,
+							() => true,
+						),
+						left,
+						'',
+					).catch(() => false);
+					if (!answered) {
+						log.warn('updates', 'The new version’s download doesn’t answer');
+						throw new Error(NOT_ARRIVED);
+					}
 					// (a failed try ends early: still at most one every RETRY_EVERY_MS, each may download the whole app)
-					if (!(await waitingWorker(registration, Math.min(left, RETRY_EVERY_MS)))) await sleep(tried + RETRY_EVERY_MS - Date.now());
+					if (!(await waitingWorker(registration, Math.min(deadline - Date.now(), RETRY_EVERY_MS)))) await sleep(tried + RETRY_EVERY_MS - Date.now());
 				}
+				log.info('updates', 'The new version is installed');
 			}
-			if (!(await this.#switch())) throw new Error('no new version to switch to.');
-			log.info('updates', 'Switching to the new version (reload)');
+			if (!(await this.#switch(true))) throw new Error('no new version to switch to.');
 		} catch (e) {
 			this.failure = `Can’t update: ${e instanceof Error ? e.message : String(e)}`;
 			log.warn('updates', this.failure);
@@ -434,28 +466,66 @@ export class Updates {
 			return;
 		}
 		await this.#savePolicy(false);
-		if (auto && this.available) await this.#registration?.update();
+		if (auto && this.available && this.#registration) await within(this.#registration.update(), INSTALL_TIMEOUT_MS, 'the new version’s download doesn’t answer').catch((e: unknown) => log.warn('updates', errorText(e)));
 	}
 
-	/** Lets the waiting version take over; the page reloads then. False if there is none. */
-	async #switch(): Promise<boolean> {
+	/**
+	 * Lets the waiting version take over; the page reloads then (also if a newer version replaced it
+	 * and doesn't either; `asked`, after "Update": also if it doesn't take over in time). False if
+	 * there is none.
+	 */
+	async #switch(asked = false): Promise<boolean> {
 		// (a reload must not cut off a change being saved)
-		await this.#settled();
-		const waiting = this.#registration?.waiting;
-		if (!waiting) return false;
-		// reload once it's fully active (WebKit reports the new controller while it's still activating,
-		// and a reload then can still get the old version)
-		const activated = new Promise<void>((resolve) => {
-			const check = () => waiting.state === 'activated' && resolve();
-			waiting.addEventListener('statechange', check);
-			check();
-		});
-		const controlling = new Promise<void>((resolve) => navigator.serviceWorker.addEventListener('controllerchange', () => resolve(), { once: true }));
-		// (a page the old version never controlled, e.g. the first session after installing, sees no
-		// controllerchange: then shortly after the activation)
+		await within(this.#settled(), SETTLE_TIMEOUT_MS, 'the app’s changes aren’t saved yet. Try again in a moment.');
+		const registration = this.#registration;
+		const first = registration?.waiting;
+		if (!registration || !first) return false;
+		let reloading = false;
 		// (the reload ends the page: the log is saved first, briefly)
-		void Promise.race([Promise.all([activated, controlling]), activated.then(() => sleep(SWITCH_FALLBACK_MS))]).then(() => log.flushWithin(LOG_FLUSH_MS)).then(() => window.location.reload());
-		waiting.postMessage({ type: 'SKIP_WAITING' });
+		const reload = (why: string) => {
+			if (reloading) return;
+			reloading = true;
+			log.info('updates', why);
+			void log.flushWithin(LOG_FLUSH_MS).then(() => window.location.reload());
+		};
+		// reload once it's fully active and controls the page (WebKit reports the new controller while
+		// it's still activating, and a reload then can still get the old version); a page the old
+		// version never controlled, e.g. the first session after installing, sees no controllerchange:
+		// then shortly after the activation
+		let activated = false;
+		let controlled = false;
+		const ready = () => activated && controlled && reload('Switching to the new version (reload)');
+		navigator.serviceWorker.addEventListener(
+			'controllerchange',
+			() => {
+				controlled = true;
+				ready();
+			},
+			{ once: true },
+		);
+		const follow = (worker: ServiceWorker) => {
+			const onState = () => {
+				if (worker.state === 'activated' && !activated) {
+					activated = true;
+					ready();
+					setTimeout(() => reload('Switching to the new version (reload, no controller change)'), SWITCH_FALLBACK_MS);
+				} else if (worker.state === 'redundant') {
+					worker.removeEventListener('statechange', onState);
+					// (a newer version replaced it, e.g. two releases close together: that one takes over)
+					void waitingWorker(registration, SWITCH_FALLBACK_MS).then((next) => {
+						if (next && next !== worker) follow(next);
+						else reload('The new version was replaced: reloading');
+					});
+				}
+			};
+			worker.addEventListener('statechange', onState);
+			worker.postMessage({ type: 'SKIP_WAITING' });
+			onState();
+		};
+		// (after "Update": never "Updating…" for good, the browser may not activate it. Not for an
+		// automatic switch in the background: a page frozen there would reload once the user is back)
+		if (asked) setTimeout(() => reload('The new version didn’t take over in time: reloading anyway'), SWITCH_TIMEOUT_MS);
+		follow(first);
 		return true;
 	}
 
