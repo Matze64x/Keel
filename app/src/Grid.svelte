@@ -169,7 +169,7 @@
 							class="summary"
 							aria-expanded={opened}
 							aria-label="{column.name} on {row.device.name}: {cellStatus(copy).text}, {cellStatus(copy).detail}"
-							onclick={() => (openDevice = row.device.id)}>{@render status(copy)}</button
+							onclick={() => toggleDevice(row.device.id)}>{@render status(copy)}</button
 						>
 					{:else if row.device.kind === 'pc' && row.installs && (row.here || row.live) && !row.present?.includes(column.identifier)}
 						{@const key = `${row.device.id}/${column.identifier}`}
