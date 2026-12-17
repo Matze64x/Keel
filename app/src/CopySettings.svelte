@@ -9,7 +9,7 @@
 	import { errorMessage } from 'keel/ui';
 	import { addPcPairing, backupFileName, cancelWaiting, cantRename, describeChange, cantSet, cantWrite, changeProfiles, removePairing, renameDataset, renameOne, setBackup, setUpdates, writeBackup, type Context } from './actions';
 	import { chooseBackupFile } from './dialogs';
-	import { changeableNow, pairedName, pairingCandidates, seenText, type Copy, type Grid } from './model';
+	import { canWait, changeableNow, pairedName, pairingCandidates, seenText, type Copy, type Grid } from './model';
 
 	let { copy, grid, ctx, deviceName, pending, appName }: { copy: Copy; grid: Grid; ctx: Context; deviceName: string | null; pending: string | null; appName: string } = $props();
 
@@ -39,7 +39,8 @@
 	const installedHere = $derived(copy.place.at === 'here' ? copy.place.app : null);
 	const foundUpdate = $derived(installedHere ? (ctx.appUpdates?.newerFor(installedHere) ?? null) : null);
 	const updating = $derived(ctx.appUpdates?.installing.has(copy.identifier) ?? false);
-	const locked = $derived(copy.locked !== '' || busy);
+	/** Changes can't be made, nor wait for it */
+	const locked = $derived((copy.locked !== '' && !canWait(copy)) || busy);
 	const renameLocked = $derived(cantRename(copy) !== '' || busy);
 	const setWhy = $derived(cantSet(copy, appName));
 	const setLocked = $derived(setWhy !== '' || busy);
@@ -52,17 +53,16 @@
 		typedPath = shownPath;
 	});
 
-	async function changeBackup() {
+	async function changeBackup(): Promise<string | null> {
 		if (copy.place.at === 'here') {
 			const path = await chooseBackupFile(appName, copy.backup?.path ?? null, backupFileName(appName));
-			if (path) await setBackup(ctx, copy, appName, path);
-		} else {
-			await setBackup(ctx, copy, appName, typedPath.trim());
+			return path ? setBackup(ctx, copy, appName, path) : null;
 		}
+		return setBackup(ctx, copy, appName, typedPath.trim());
 	}
 	const candidates = $derived(pairingCandidates(grid, copy));
 	/** The changes waiting for this phone (made by the Keel it next connects to) */
-	const waiting = $derived(copy.kind === 'phone' ? (void ctx.store.data.pendingChanges, ctx.store.waiting(copy.key)) : []);
+	const waiting = $derived((void ctx.store.data.pendingChanges, ctx.store.waiting(copy.key)));
 	const allCopies = $derived([...grid.rows.map((r) => r.cells[copy.identifier]), ...(grid.unassigned[copy.identifier] ?? [])].filter((c): c is Copy => c !== undefined));
 	const findCopy = (id: string) => [...grid.rows.map((r) => r.cells[copy.identifier]), ...(grid.unassigned[copy.identifier] ?? [])].find((c) => c?.copyId === id) ?? null;
 
@@ -123,7 +123,7 @@
 	<div class="notice s-notice" role="note">
 		<span class="mark" aria-hidden="true">!</span>
 		<div>
-			{#if copy.locked}<p>{copy.locked}</p>{:else if cantRename(copy)}<p>{cantRename(copy)}</p>{/if}
+			{#if copy.locked}<p>{copy.locked}{#if canWait(copy)} Changes made here wait until then.{/if}</p>{:else if cantRename(copy)}<p>{cantRename(copy)}</p>{/if}
 			{#if setWhy && setWhy !== copy.locked}<p>{setWhy}</p>{/if}
 		</div>
 	</div>
@@ -141,7 +141,7 @@
 				<button type="button" class="small" disabled={busy} onclick={() => void act(() => cancelWaiting(ctx, copy, w.id, allCopies))}>Cancel</button>
 			</div>
 		{/each}
-		{#if copy.place.at !== 'peer-phone'}<p class="card-note">Made the next time it connects to Keel.</p>{/if}
+		{#if copy.kind === 'phone' && copy.place.at !== 'peer-phone'}<p class="card-note">Made the next time it connects to Keel.</p>{/if}
 	</div>
 {/if}
 
@@ -393,20 +393,20 @@
 				<div class="sub">{copy.backup.writtenAt ? `Last written ${seenText(copy.backup.writtenAt).replace(/^Seen /, '').toLowerCase()}` : 'Not written yet.'}</div>
 			{/if}
 		</div>
-		{#if copy.place.at !== 'peer' || copy.backup?.path}
+		{#if copy.place.at === 'here' || copy.backup?.path}
 			<div class="card-row backup-actions">
 				{#if copy.place.at === 'here' && copy.backup?.path}
 					<button type="button" class="small" disabled={writeWhy !== '' || busy} title={writeWhy || undefined} onclick={() => void act(() => writeBackup(ctx, copy, appName))}>Write now</button>
 				{/if}
-				{#if copy.place.at !== 'peer'}
+				{#if copy.place.at === 'here'}
 					<button type="button" class="small" disabled={setLocked || copy.backup === null} onclick={() => void act(changeBackup)}>{copy.backup?.path ? 'Change…' : 'Choose…'}</button>
 				{/if}
 				{#if copy.backup?.path}<button type="button" class="small" disabled={setLocked} onclick={() => void act(() => setBackup(ctx, copy, appName, null))}>Turn off</button>{/if}
 			</div>
 		{/if}
-		{#if copy.place.at === 'peer' && copy.backup !== null}
+		{#if copy.place.at !== 'here' && copy.backup !== null}
 			<div class="card-row">
-				<input class="grow" aria-label="Backup file on {copy.place.peer.name}" bind:value={typedPath} placeholder="Path on {copy.place.peer.name}" disabled={setLocked} />
+				<input class="grow" aria-label="Backup file on {copy.name}" bind:value={typedPath} placeholder="Path on {copy.name}" disabled={setLocked} />
 				<button type="button" disabled={setLocked || !typedPath.trim()} onclick={() => void act(changeBackup)}>Set</button>
 			</div>
 		{/if}

@@ -11,7 +11,7 @@
 	import { invoke } from '@tauri-apps/api/core';
 	import { listen } from '@tauri-apps/api/event';
 	import { untrack } from 'svelte';
-	import { cantRename, makeWaiting, renameOne, type Context } from './actions';
+	import { cantRename, makesWaiting, makeWaiting, renameOne, type Context } from './actions';
 	import { AppUpdates, CHECK_EVERY_MS } from './app-updates.svelte';
 	import { knownApps, listApps, type InstalledApp, type KnownApp } from './apps';
 	import Grid from './Grid.svelte';
@@ -289,7 +289,7 @@
 				if (copy.automatic && copy.device && store.data.assignments[copy.key]?.device !== copy.device) store.assign(copy.key, copy.device, 1);
 				// (only where it is: another Keel's view of it may be older)
 				if ((copy.place.at !== 'here' && copy.place.at !== 'phone') || copy.pcs === null) continue;
-				store.see({ identifier: copy.identifier, copyId: copy.copyId, kind: copy.kind, name: copy.name, dataset: copy.dataset, profiles: copy.profiles, pcs: copy.pcs, phones: copy.phones, updates: copy.updates, backup: copy.backup, address: copy.address ?? store.data.seen[copy.key]?.address ?? null, ...(copy.version ? { version: copy.version } : {}) });
+				store.see({ identifier: copy.identifier, copyId: copy.copyId, kind: copy.kind, name: copy.name, dataset: copy.dataset, profiles: copy.profiles, pcs: copy.pcs, phones: copy.phones, updates: copy.updates, backup: copy.backup, address: copy.address ?? store.data.seen[copy.key]?.address ?? null, ...(copy.version ? { version: copy.version } : {}), ...(copy.place.at === 'here' ? { waits: copy.waits === true } : {}) });
 			}
 		});
 	});
@@ -315,18 +315,18 @@
 		});
 	});
 
-	// the changes waiting for a phone (made while it wasn't connected here), once it connects here:
-	// in the order made, each tried once per connection (a failure waits for the next)
+	// the changes waiting for a copy (made while it couldn't be changed), once this Keel can make them
+	// (a phone connected here; this PC's copy, its app closed): in the order made
 	const tried = new Map<string, number>();
 	const applying = new Set<string>();
 	$effect(() => {
-		const live = grid.rows.flatMap((r) => Object.values(r.cells)).concat(Object.values(grid.unassigned).flat()).filter((c) => c.place.at === 'phone' && c.locked === '');
+		const live = grid.rows.flatMap((r) => Object.values(r.cells)).concat(Object.values(grid.unassigned).flat()).filter(makesWaiting);
 		const pending = store.data.pendingChanges;
 		untrack(() => {
 			void pending;
 			for (const copy of live) {
-				if (copy.place.at !== 'phone' || applying.has(copy.key)) continue;
-				const conn = copy.place.session.conn;
+				if (applying.has(copy.key)) continue;
+				const conn = copy.place.at === 'phone' ? copy.place.session.conn : copy.locked === '' ? -1 : -2;
 				if (!store.waiting(copy.key).some((p) => tried.get(p.id) !== conn)) continue;
 				applying.add(copy.key);
 				void makeWaiting(ctx, copy, tried).finally(() => applying.delete(copy.key));

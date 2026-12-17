@@ -6,8 +6,10 @@
  * - `seen`: what Keel last saw of each copy, shown while it isn't connected;
  * - `pendingNames`: a device's new name for a copy that couldn't be changed when it was renamed
  *   (given to it the next time it can be);
- * - `pendingChanges` (since 2026-12-17): changes to a phone's copy made while it wasn't connected to
- *   this Keel; the Keel it next connects to makes them (in the order made) and marks them done.
+ * - `pendingChanges` (since 2026-12-17): changes to a copy made while it couldn't be changed (a phone
+ *   not connected to this Keel; a PC's away, or open there); the Keel that next can (the one the
+ *   phone connects to; the PC's own, once the app is closed) makes them in the order made and marks
+ *   them done.
  * Every entry carries the time it was last set: two Keels' data merge entry by entry, the newer
  * wins (`merged`). Nothing is ever deleted, only marked (`gone`, `done`), so a merge can't bring an
  * entry back.
@@ -62,6 +64,8 @@ export interface CopySeen {
 	readonly address?: PcAddressSeen | null;
 	/** (a phone's copy) its version, as the app shows it (since 2026-12-15; missing: not known) */
 	readonly version?: string;
+	/** (a PC's copy) its Keel makes the changes waiting for it (since 2026-12-17; missing: an older Keel) */
+	readonly waits?: boolean;
 	readonly seenAt: number;
 }
 
@@ -89,15 +93,29 @@ export interface PendingName {
 	readonly done?: boolean;
 }
 
-/** A change to a phone's copy (keel/sync's `keel` message: phones.svelte.ts `PhoneChange`) */
+/**
+ * A change to a copy. A phone's: keel/sync's `keel` message (phones.svelte.ts `PhoneChange`); a PC's:
+ * what Keel ↔ Keel asks of an app there (net.svelte.ts `link`, `unlink`, `link-phone`, `unlink-phone`,
+ * `edit`).
+ */
 export interface WaitingChange {
-	/** PCs to add (each a pairing as the phone takes it: its token, if any, only until it's done) */
+	/** (a phone) PCs to add (each a pairing as the phone takes it: its token, if any, only until it's done) */
 	readonly add?: readonly Record<string, unknown>[];
-	/** PCs to remove (their ids in the app) */
+	/** (a phone) PCs to remove (their ids in the app) */
 	readonly remove?: readonly string[];
+	/** (a PC) PCs to pair with (`OtherPc`) */
+	readonly link?: readonly { readonly id: string; readonly name: string; readonly fingerprint: string; readonly lastAddress: string | null }[];
+	/** (a PC) PCs to unpair */
+	readonly unlink?: readonly string[];
+	/** (a PC) phones to accept (`OtherPhone`: the token's hash) */
+	readonly linkPhone?: readonly { readonly id: string; readonly name: string; readonly tokenHash: string }[];
+	/** (a PC) phones to forget */
+	readonly unlinkPhone?: readonly string[];
 	readonly name?: string;
 	readonly dataset?: Dataset;
 	readonly updates?: 'auto' | 'ask';
+	/** (a PC) its backup file (path null: off) */
+	readonly backup?: { readonly path: string | null };
 }
 
 export interface PendingChange {
@@ -151,7 +169,7 @@ export function parsed(value: unknown): StoreData {
 		v: 1,
 		devices: entries(value.devices, (d) => str(d.id) && str(d.name) && (d.kind === 'pc' || d.kind === 'phone') && num(d.at)),
 		assignments: entries(value.assignments, (a) => (a.device === null || str(a.device)) && num(a.at)),
-		seen: entries(value.seen, (c) => str(c.identifier) && str(c.copyId) && (c.kind === 'pc' || c.kind === 'phone') && str(c.name) && num(c.seenAt) && dataset(c.dataset) && paired(c.pcs) && paired(c.phones) && optional(c.updates, (u) => u === 'auto' || u === 'ask') && optional(c.backup, backup) && optional(c.address, address) && optional(c.version, (v) => str(v, 64)) && optional(c.profiles, (l) => Array.isArray(l) && l.length <= 100 && l.every((d) => d !== null && dataset(d)))),
+		seen: entries(value.seen, (c) => str(c.identifier) && str(c.copyId) && (c.kind === 'pc' || c.kind === 'phone') && str(c.name) && num(c.seenAt) && dataset(c.dataset) && paired(c.pcs) && paired(c.phones) && optional(c.updates, (u) => u === 'auto' || u === 'ask') && optional(c.backup, backup) && optional(c.address, address) && optional(c.version, (v) => str(v, 64)) && optional(c.waits, (w) => typeof w === 'boolean') && optional(c.profiles, (l) => Array.isArray(l) && l.length <= 100 && l.every((d) => d !== null && dataset(d)))),
 		pendingNames: entries(value.pendingNames, (p) => str(p.name) && num(p.at)),
 		pendingChanges: entries(value.pendingChanges, (p) => str(p.copy) && isObject(p.change) && waitingChange(p.change) && num(p.at) && num(p.made) && optional(p.error, (e) => str(e, 500))),
 	};
@@ -164,7 +182,12 @@ function waitingChange(c: Record<string, unknown>): boolean {
 		optional(c.remove, (l) => Array.isArray(l) && l.length <= 32 && l.every((id) => str(id))) &&
 		optional(c.name, (n) => str(n, 64)) &&
 		optional(c.dataset, (d) => d !== null && dataset(d)) &&
-		optional(c.updates, (u) => u === 'auto' || u === 'ask')
+		optional(c.updates, (u) => u === 'auto' || u === 'ask') &&
+		optional(c.link, (l) => Array.isArray(l) && l.length <= 32 && l.every((p) => isObject(p) && str(p.id) && str(p.name) && str(p.fingerprint) && (p.lastAddress === null || str(p.lastAddress, 64)))) &&
+		optional(c.unlink, (l) => Array.isArray(l) && l.length <= 32 && l.every((id) => str(id))) &&
+		optional(c.linkPhone, (l) => Array.isArray(l) && l.length <= 32 && l.every((p) => isObject(p) && str(p.id) && str(p.name) && str(p.tokenHash))) &&
+		optional(c.unlinkPhone, (l) => Array.isArray(l) && l.length <= 32 && l.every((id) => str(id))) &&
+		optional(c.backup, (b) => isObject(b) && (b.path === null || str(b.path, 100_000)))
 	);
 }
 
@@ -204,9 +227,13 @@ function newerChanges(a: Readonly<Record<string, PendingChange>>, b: Readonly<Re
 /** What a change sets: its fields, and each PC it adds or removes */
 function targets(change: WaitingChange): string[] {
 	const out: string[] = [];
-	for (const f of ['name', 'dataset', 'updates'] as const) if (change[f] !== undefined) out.push(f);
+	for (const f of ['name', 'dataset', 'updates', 'backup'] as const) if (change[f] !== undefined) out.push(f);
 	for (const p of change.add ?? []) out.push(`pc:${String(p['pcId'])}`);
 	for (const id of change.remove ?? []) out.push(`pc:${id}`);
+	for (const p of change.link ?? []) out.push(`pc:${p.id}`);
+	for (const id of change.unlink ?? []) out.push(`pc:${id}`);
+	for (const p of change.linkPhone ?? []) out.push(`phone:${p.id}`);
+	for (const id of change.unlinkPhone ?? []) out.push(`phone:${id}`);
 	return out;
 }
 

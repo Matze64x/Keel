@@ -866,14 +866,18 @@ copies aren't found); the apps' identifiers are in `keel::known::APPS`, Keel's o
   `{ t: 'backup', n }` ("Write now": every profile's file). The app answers
   `{ t: 'status', v: 1, enabled, updates, backupPath, backupNow }` (keel/sync's DesktopSync;
   `backupNow`: it takes `backup`, its answer adds `backupDone: n` and `backupError` if it failed).
-- **A copy is changed only while it's connected**: this PC's while its app is closed; another PC's
-  while its Keel is connected and the app is closed there (that Keel changes it); a phone's at once
-  while it's connected to this Keel (keel/sync's `keel` message), else the change waits in Keel's
-  device list (`pendingChanges`, since 2026-12-17) and the Keel it next connects to makes it, in the
-  order made (shown as it will be; "Waiting for <phone>": Cancel, which also takes a PC's acceptance of
+- **A copy is changed at once where it can be**: this PC's while its app is closed; another PC's
+  while its Keel is connected and the app is closed there (that Keel changes it); a phone's while
+  it's connected to this Keel (keel/sync's `keel` message). Otherwise the change waits in Keel's
+  device list (`pendingChanges`, since 2026-12-17) and the Keel that next can makes it, in the order
+  made: the one the phone next connects to; the PC's own once the app is closed there (Updates and
+  backup at once through a running app's link). Pairing works that way with either side away: the
+  PC's acceptance of the phone's token and the phone's new PC each wait for their side (shown as it
+  will be, a PC of this PC's own as it is; "Waiting for <phone>": Cancel, which also takes a PC's acceptance of
   a waiting pairing back; a failed try says why and is tried again on its next connection; a newer
   change to the same field or PC, waiting or made at once, replaces a waiting one; a done one stays
-  done whatever another Keel tried later; a Keel from before never makes them: "Update Keel on …").
+  done whatever another Keel tried later; a Keel from before never makes them: a phone there says
+  "Update Keel on …", a PC whose Keel is from before (`seen.waits` missing) is only handed over).
   Everything else is shown as Keel saw it last, read-only. The settings: the device's name (one per device: copies that can't be changed
   then get it the next time they can), the data set's name, the PCs and phones it's paired with
   (Remove takes the pairing from both sides when both can be changed), "Pair with a PC…" (the

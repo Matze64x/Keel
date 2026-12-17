@@ -129,8 +129,12 @@ describe('phones connected to Keel', () => {
 		expect(note).toBe('iPhone still lists this PC: remove it there (its Settings → Devices).');
 		expect(desk.discipline.phones).toEqual([]);
 		expect(desk.toPhone).toHaveLength(1);
-		// (the laptop's side can't be changed: noted)
-		await expect(removePairing(ctx, laptopCopy, 'phone', PHONE.id, null)).rejects.toThrow('Discipline is open on laptop');
+		// (the laptop's side can't be changed now: it waits for it there)
+		expect(await removePairing(ctx, laptopCopy, 'phone', PHONE.id, null)).toBeNull();
+		expect(ctx.store.waiting(laptopCopy.key).map((w) => w.change)).toEqual([{ unlinkPhone: [PHONE.id] }]);
+		// (a Keel there from before doesn't make waiting changes: refused)
+		desk.net.peers = { ...desk.net.peers, laptop: { ...desk.net.peers['laptop']!, appliesPending: false } };
+		await expect(removePairing(ctx, copyOf(desk, hub, ctx, 'dev-laptop'), 'phone', 'other', null)).rejects.toThrow('Discipline is open on laptop');
 	});
 
 	it('renames the phone and its data set through the connection', async () => {
@@ -272,7 +276,10 @@ describe('phones connected to Keel', () => {
 	});
 });
 
-describe('handing over a PC that can’t be changed now', () => {
+/** The laptop's Keel as one from before waiting changes */
+const olderKeel = (desk: Pc) => (desk.net.peers = { ...desk.net.peers, laptop: { ...desk.net.peers['laptop']!, appliesPending: false } });
+
+describe('handing over a PC that can’t be changed now (its Keel from before waiting changes)', () => {
 	it('the phone gets the open laptop without a token (it asks there); the laptop isn’t touched', async () => {
 		const { desk, laptop, hub, ctx } = await connected();
 		laptop.discipline = { ...laptop.discipline, state: 'running' };
@@ -280,6 +287,7 @@ describe('handing over a PC that can’t be changed now', () => {
 		laptop.net.sendInventory();
 		phone(desk, [{ pcId: 'dev-desk', name: 'desk' }]);
 		await phoneConnects(desk);
+		olderKeel(desk);
 		const target = pairingCandidates(gridOf(desk, hub, ctx), copyOf(desk, hub, ctx, PHONE.id))[0]!;
 		const note = await addPcPairing(ctx, copyOf(desk, hub, ctx, PHONE.id), target);
 		expect(note).toBe('laptop asks you to accept iPhone with a code the first time they meet.');
@@ -297,11 +305,115 @@ describe('handing over a PC that can’t be changed now', () => {
 		laptop.open = true;
 		laptop.net.sendInventory();
 		await settle();
+		olderKeel(desk);
 		const target = pairingCandidates(gridOf(desk, hub, ctx), copyOf(desk, hub, ctx, 'dev-desk')).find((c) => c.copyId === 'dev-laptop')!;
 		expect(await addPcPairing(ctx, copyOf(desk, hub, ctx, 'dev-desk'), target)).toContain('asks you to accept');
 		expect(desk.discipline.pcs.map((p) => p.id)).toEqual(['dev-laptop']);
 		expect(desk.addresses.get('dev-laptop')).toBe('192.168.1.20:47680');
 		expect(laptop.discipline.pcs).toEqual([]);
+	});
+});
+
+describe('a PC that can’t be changed now, its Keel making waiting changes', () => {
+	it('a phone pairs with the open laptop: the laptop accepts its token once it can, the phone gets it at once', async () => {
+		const { desk, laptop, hub, ctx } = await connected();
+		laptop.discipline = { ...laptop.discipline, state: 'running' };
+		laptop.open = true;
+		laptop.net.sendInventory();
+		phone(desk, [{ pcId: 'dev-desk', name: 'desk' }]);
+		await phoneConnects(desk);
+		const target = pairingCandidates(gridOf(desk, hub, ctx), copyOf(desk, hub, ctx, PHONE.id))[0]!;
+		expect(await addPcPairing(ctx, copyOf(desk, hub, ctx, PHONE.id), target)).toBe('laptop gets this once Keel can change it there.');
+		const give = (desk.toPhone[1] as KeelMessage).add[0]!;
+		expect(give).toMatchObject({ pcId: 'dev-laptop', port: 47680, fingerprint: 'fp-laptop' });
+		const [w] = ctx.store.waiting(copyOf(desk, hub, ctx, 'dev-laptop').key);
+		expect(w?.change.linkPhone).toEqual([{ id: PHONE.id, name: 'iPhone', tokenHash: await sha256(give.token) }]);
+		expect(laptop.discipline.phones).toEqual([]);
+		// (shown as it will be)
+		expect(copyOf(desk, hub, ctx, 'dev-laptop').phones.map((p) => p.id)).toContain(PHONE.id);
+	});
+
+	it('two PCs pair while one is open: each side links the other once its Keel can', async () => {
+		const { desk, laptop, hub, ctx } = await connected();
+		desk.unlink('dev-laptop');
+		laptop.unlink('dev-desk');
+		laptop.discipline = { ...laptop.discipline, state: 'running' };
+		laptop.open = true;
+		laptop.net.sendInventory();
+		await settle();
+		const target = pairingCandidates(gridOf(desk, hub, ctx), copyOf(desk, hub, ctx, 'dev-desk')).find((c) => c.copyId === 'dev-laptop')!;
+		expect(await addPcPairing(ctx, copyOf(desk, hub, ctx, 'dev-desk'), target)).toBe('laptop gets this once Keel can change it there.');
+		expect(desk.discipline.pcs.map((p) => p.id)).toEqual(['dev-laptop']);
+		expect(ctx.store.waiting(target.key).map((w) => w.change.link?.map((p) => p.id))).toEqual([['dev-desk']]);
+	});
+
+	it('this PC’s open app gets its waiting changes once it’s closed (settings at once through its link)', async () => {
+		const { desk, hub, ctx } = await connected();
+		desk.discipline = { ...desk.discipline, state: 'running' };
+		desk.open = true;
+		const here = copyOf(desk, hub, ctx, 'dev-desk');
+		expect(await setUpdates(ctx, here, 'Discipline', 'ask')).toBe('Made once it’s closed on this PC.');
+		expect(await removePairing(ctx, here, 'pc', 'dev-laptop', null)).toBeNull();
+		// (this PC's shows what it has: the waiting ones are listed in its settings)
+		expect(copyOf(desk, hub, ctx, 'dev-desk').pcs).toHaveLength(1);
+		const tried = new Map<string, number>();
+		await makeWaiting(ctx, copyOf(desk, hub, ctx, 'dev-desk'), tried);
+		expect(ctx.store.waiting(here.key)).toHaveLength(2);
+		desk.discipline = { ...desk.discipline, state: 'closed' };
+		desk.open = false;
+		await makeWaiting(ctx, copyOf(desk, hub, ctx, 'dev-desk'), new Map());
+		expect(ctx.store.waiting(here.key)).toEqual([]);
+		expect(desk.discipline.settings?.updates).toBe('ask');
+		expect(desk.discipline.pcs).toEqual([]);
+	});
+});
+
+describe('waiting changes to PCs: what the review found', () => {
+	it('this PC’s open, linked app: its settings now, the rest once closed (not lost to a failed try)', async () => {
+		const { desk, hub, ctx } = await connected();
+		const set: unknown[] = [];
+		(ctx as { links: Context['links'] }).links = { setSettings: async (_id: string, s: unknown) => void set.push(s) } as unknown as Context['links'];
+		desk.discipline = { ...desk.discipline, state: 'running' };
+		desk.open = true;
+		const key = copyOf(desk, hub, ctx, 'dev-desk').key;
+		ctx.store.wait(key, { unlink: ['dev-laptop'] });
+		ctx.store.wait(key, { updates: 'ask' });
+		const linked = { ...copyOf(desk, hub, ctx, 'dev-desk'), place: { ...copyOf(desk, hub, ctx, 'dev-desk').place, linked: true } } as Copy;
+		const tried = new Map<string, number>();
+		await makeWaiting(ctx, linked, tried);
+		expect(set).toEqual([{ updates: 'ask' }]);
+		expect(ctx.store.waiting(key).map((w) => [w.change, !!w.error])).toEqual([[{ unlink: ['dev-laptop'] }, false]]);
+		desk.discipline = { ...desk.discipline, state: 'closed' };
+		desk.open = false;
+		await makeWaiting(ctx, copyOf(desk, hub, ctx, 'dev-desk'), tried);
+		expect(ctx.store.waiting(key)).toEqual([]);
+		expect(desk.discipline.pcs).toEqual([]);
+	});
+
+	it('a change made at once replaces a waiting one to a PC; removing a PC still waiting to be paired takes it back', async () => {
+		const { desk, laptop, hub, ctx } = await connected();
+		const key = copyOf(desk, hub, ctx, 'dev-laptop').key;
+		ctx.store.wait(key, { updates: 'auto' });
+		await setUpdates(ctx, copyOf(desk, hub, ctx, 'dev-laptop'), 'Discipline', 'ask');
+		expect(ctx.store.waiting(key)).toEqual([]);
+		laptop.discipline = { ...laptop.discipline, state: 'running' };
+		laptop.open = true;
+		laptop.net.sendInventory();
+		await settle();
+		ctx.store.wait(key, { link: [{ id: 'dev-other', name: 'other', fingerprint: 'f'.repeat(64), lastAddress: null }] });
+		await removePairing(ctx, copyOf(desk, hub, ctx, 'dev-laptop'), 'pc', 'dev-other', null);
+		// (taken back, and removed: it may have known it before)
+		expect(ctx.store.waiting(key).map((w) => w.change)).toEqual([{ unlink: ['dev-other'] }]);
+	});
+
+	it('a phone the open laptop knows already isn’t given a new token while the laptop waits', async () => {
+		const { desk, laptop, hub, ctx } = await connected();
+		laptop.discipline = { ...laptop.discipline, state: 'running', phones: [PHONE] };
+		laptop.open = true;
+		laptop.net.sendInventory();
+		phone(desk, [{ pcId: 'dev-desk', name: 'desk' }]);
+		await phoneConnects(desk);
+		await expect(addPcPairing(ctx, copyOf(desk, hub, ctx, PHONE.id), copyOf(desk, hub, ctx, 'dev-laptop'))).rejects.toThrow(/knows iPhone already/);
 	});
 });
 
@@ -332,17 +444,20 @@ describe('Keel settings (Updates, backup)', () => {
 		laptop.discipline = { ...laptop.discipline, state: 'running' };
 		laptop.net.sendInventory();
 		await settle();
+		// (it waits for it; a Keel there from before doesn't make waiting changes)
+		expect(cantSet(copyOf(desk, hub, ctx, 'dev-laptop'), 'Discipline')).toBe('');
+		olderKeel(desk);
 		expect(cantSet(copyOf(desk, hub, ctx, 'dev-laptop'), 'Discipline')).toBe('Discipline is open on laptop: close it to change this.');
 	});
 
 	it('backs up this PC’s apps into one folder, each its own file; one that can’t be changed is said', async () => {
 		const { desk, hub, ctx } = await connected();
-		const skipped = await backUpAllTo(ctx, [{ copy: copyOf(desk, hub, ctx, 'dev-desk'), appName: 'Discipline' }], '/backups', async (a, b) => `${a}/${b}`);
-		expect(skipped).toEqual([]);
+		const done = await backUpAllTo(ctx, [{ copy: copyOf(desk, hub, ctx, 'dev-desk'), appName: 'Discipline' }], '/backups', async (a, b) => `${a}/${b}`);
+		expect(done).toEqual({ skipped: [], waiting: [] });
 		expect(desk.discipline.settings?.backupPath).toBe('/backups/discipline-backup.json');
 		desk.open = true;
 		desk.discipline = { ...desk.discipline, state: 'running' };
-		expect(await backUpAllTo(ctx, [{ copy: copyOf(desk, hub, ctx, 'dev-desk'), appName: 'Discipline' }], '/b', async (a, b) => `${a}/${b}`)).toEqual(['Discipline: Discipline is open on this PC: close it to change this.']);
+		expect(await backUpAllTo(ctx, [{ copy: copyOf(desk, hub, ctx, 'dev-desk'), appName: 'Discipline' }], '/b', async (a, b) => `${a}/${b}`)).toEqual({ skipped: [], waiting: ['Discipline'] });
 	});
 });
 

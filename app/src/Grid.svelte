@@ -82,8 +82,9 @@
 			const folder = await chooseFolder('Back up all apps to');
 			if (!folder) return;
 			const copies = Object.values(cells).map((copy) => ({ copy, appName: columnName(copy.identifier) }));
-			const skipped = await backUpAllTo(ctx, copies, folder, joinPath);
-			if (skipped.length) failures = { ...failures, 'backup-all': `Not changed: ${skipped.join(' ')}` };
+			const { skipped, waiting } = await backUpAllTo(ctx, copies, folder, joinPath);
+			const said = [skipped.length ? `Not changed: ${skipped.join(' ')}` : '', waiting.length ? `Made once closed: ${waiting.join(', ')}.` : ''].filter(Boolean).join(' ');
+			if (said) failures = { ...failures, 'backup-all': said };
 		} catch (e) {
 			fail('backup-all', e);
 		}
