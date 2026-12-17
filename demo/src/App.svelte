@@ -53,8 +53,9 @@
 <!-- as in the apps: the app's own messages (a new version, …) first, then `notices` -->
 <Notices position={demo.onTop ? 'top' : 'bottom'} undo={{ available: demo.undoAvailable, run: () => demo.undone++, keys: 'Mod+z' }}>
 	{#if updates.available && !automatic && !updates.manual && !updateDismissed}
-		<NoticeMessage ondismiss={() => (updateDismissed = true)}>
-			New version available.
+		<NoticeMessage error={!!updates.failure} ondismiss={() => (updateDismissed = true)}>
+			New version available.{#if updates.failure}
+				{updates.failure}{/if}
 			{#snippet actions()}<button class="link" onclick={() => void updates.apply()}>Update</button>{/snippet}
 		</NoticeMessage>
 	{/if}

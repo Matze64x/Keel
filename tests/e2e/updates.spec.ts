@@ -129,9 +129,10 @@ test('manual: Update never stays stuck when the download hangs: it says so and c
 		.catch(() => undefined);
 	await expect(updateNotice(page)).toBeVisible();
 	await updateNotice(page).getByRole('button', { name: 'Update' }).click();
-	// not "Updating…" for ever: after the install timeout it says why, and Update works again
-	await expect(page.getByText(/Can’t update/)).toBeVisible({ timeout: 90_000 });
-	await expect(page.getByRole('button', { name: 'Update' }).first()).toBeEnabled();
+	// not "Updating…" for ever: after the install timeout it says why (in the notice too), and Update works again
+	const notice = page.getByRole('alert').filter({ hasText: 'New version available.' });
+	await expect(notice).toContainText('Can’t update', { timeout: 90_000 });
+	await expect(notice.getByRole('button', { name: 'Update' })).toBeEnabled();
 });
 
 test('automatic: a new version installs in the background and takes over when the app is hidden', async ({ page }) => {

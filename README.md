@@ -167,6 +167,9 @@ The app shell, the same in every app (see [The apps' shared look and flows](#the
   the header, e.g. while the bottom of the screen is the app's), so a message never shifts the
   page. The app's own messages (a new version, a failed backup, …) go in as children, as
   `<NoticeMessage error? ondismiss>text{#snippet actions()}<button class="link">…</button>{/snippet}</NoticeMessage>`.
+  A new version's notice with Update also shows why an update failed (`error={!!updates.failure}`,
+  `updates.failure` after the text, as the demo's App.svelte does): else a failed Update only turns
+  back into "Update".
   While a modal `<dialog>` is open (Keel's Modal or the app's own), the `notices` raised since it
   opened show in it (a second list moves into the topmost one), above it and taking clicks (a modal
   makes the rest of the page inert; a popover above it stays inert too). Each goes away by itself or
