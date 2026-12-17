@@ -113,7 +113,10 @@ export interface PcLink {
 	onClose: (() => void) | null;
 }
 
-export class LinkError extends Error {}
+export class LinkError extends Error {
+	/** For the log: how each address fared (e.g. "100.64.0.3:47680 failed, 192.168.1.20:47680 waiting"), when it couldn't be reached */
+	tried?: string;
+}
 
 /** A refusal of a phone that asked: why (the PC's user refused it, or removed it earlier) */
 export class RefusedError extends LinkError {
@@ -288,7 +291,12 @@ export async function connectToPc(
 		const offer = await peer.createOffer();
 		await peer.setLocalDescription(offer);
 		await peer.setRemoteDescription({ type: 'answer', sdp: answerFor(pc, offer.sdp ?? '', candidates) });
-		await withTimeout(opened, CONNECT_TIMEOUT_MS, `The PC can’t be reached. Is ${names.appName} running there, and is this device on the same network?`);
+		try {
+			await withTimeout(opened, CONNECT_TIMEOUT_MS, `The PC can’t be reached. Is ${names.appName} running there, and is this device on the same network?`);
+		} catch (e) {
+			if (e instanceof LinkError) e.tried = (await pairStates(peer)) ?? undefined;
+			throw e;
+		}
 		const address = await selectedAddress(peer);
 
 		const next = (message: unknown, ms: number) =>
@@ -330,6 +338,28 @@ export async function connectToPc(
 }
 
 /** The PC's address the browser picked ("ip:port"), from its statistics (null if they don't say) */
+/** How the checks of each of the PC's addresses fared (null: the browser doesn't say) */
+async function pairStates(peer: RTCPeerConnection): Promise<string | null> {
+	try {
+		const stats = await peer.getStats();
+		const states = new Map<string, string>();
+		stats.forEach((r: { type?: string; remoteCandidateId?: string; state?: string }) => {
+			if (r.type !== 'candidate-pair' || !r.remoteCandidateId) return;
+			const remote = stats.get(r.remoteCandidateId) as { address?: string; ip?: string; port?: number } | undefined;
+			const ip = remote?.address ?? remote?.ip;
+			if (!ip || !remote?.port) return;
+			const address = `${ip}:${remote.port}`;
+			// (one pair per local address of this device: the best state counts)
+			const rank = (state: string | undefined) => ['succeeded', 'in-progress', 'waiting', 'frozen', 'failed'].indexOf(state ?? '');
+			const old = states.get(address);
+			if (old === undefined || (rank(r.state) >= 0 && (rank(old) < 0 || rank(r.state) < rank(old)))) states.set(address, r.state ?? 'unknown');
+		});
+		return states.size > 0 ? [...states].map(([address, state]) => `${address} ${state}`).join(', ') : null;
+	} catch {
+		return null;
+	}
+}
+
 async function selectedAddress(peer: RTCPeerConnection): Promise<string | null> {
 	try {
 		const stats = await peer.getStats();

@@ -140,6 +140,11 @@ const seconds = (ms: number) => `${Math.round(ms / 100) / 10} s`;
 
 /** "Desk (192.168.1.20:47680)" */
 const describePc = (pc: { name?: string; ip: string; port: number }) => `${pc.name ? `${pc.name} ` : ''}(${pc.ip}:${pc.port})`;
+/** A PC with the addresses tried at once (one: as `describePc`) */
+const describeTried = (pc: { name?: string; ip: string; port: number }, candidates: readonly { address: string }[]) =>
+	candidates.length > 1 ? `${pc.name ? `${pc.name} ` : ''}(${candidates.map((c) => c.address).join(', ')}: all at once)` : describePc(candidates.length === 1 ? { ...pc, ...splitAddress(candidates[0]!.address) } : pc);
+/** A PC with the address a connection runs over (null: the browser didn't say, the address used before) */
+const describeOver = (pc: { name?: string; ip: string; port: number }, used: string | null) => describePc(used ? { ...pc, ...splitAddress(used) } : pc);
 
 function randomId(): string {
 	const bytes = crypto.getRandomValues(new Uint8Array(8));
@@ -445,9 +450,11 @@ export class PhoneSync<D extends object, S> {
 		let link: PcLink | null = null;
 		const started = Date.now();
 		const failed = this.#failures.get(pairing.pcId);
+		// (all its addresses are offered at once: the browser checks them side by side and takes the best that answers)
+		const candidates = dialOrder(addressesOf(pairing));
 		// (quiet while it fails as before)
 		if (failed === undefined) {
-			log.info('sync', `Connecting to ${describePc(pairing)}`);
+			log.info('sync', `Connecting to ${describeTried(pairing, candidates)}`);
 			this.#attemptLogged = true;
 		}
 		try {
@@ -458,7 +465,6 @@ export class PhoneSync<D extends object, S> {
 				log.info('sync', `Asking ${describePc(pairing)} to sync`);
 				this.asking = { pcId: pairing.pcId, pcName: pairing.name, code };
 			};
-			const candidates = dialOrder(addressesOf(pairing));
 			try {
 				link = await connectToPc(pairing, first, this.names, signal, asks ? { pcId: pairing.pcId, onCode } : undefined, candidates);
 			} finally {
@@ -495,7 +501,8 @@ export class PhoneSync<D extends object, S> {
 				return null;
 			}
 			this.problem = errorMessage(e);
-			this.#logFailure(pairing.pcId, `connect:${this.problem}`, `Can’t connect to ${describePc(pairing)} after ${Date.now() - started} ms: ${this.problem}`);
+			const tried = e instanceof LinkError && e.tried ? ` (${e.tried})` : '';
+			this.#logFailure(pairing.pcId, `connect:${this.problem}`, `Can’t connect to ${describeTried(pairing, candidates)} after ${Date.now() - started} ms: ${this.problem}${tried}`);
 			return null;
 		}
 	}
@@ -503,7 +510,7 @@ export class PhoneSync<D extends object, S> {
 	/** Keeps the link of a PC that accepted this device: what it told is saved, and the sync starts */
 	async #finish({ pairing, link, used, started, failed }: { pairing: Pairing; link: PcLink; used: string | null; started: number; failed: string | undefined }): Promise<void> {
 		// (not again while each connection ends before it synced, as the last one did)
-		if (!failed?.startsWith('unsynced:')) log.info('sync', `Connected to ${describePc(pairing)} in ${Date.now() - started} ms`);
+		if (!failed?.startsWith('unsynced:')) log.info('sync', `Connected to ${describeOver(pairing, used)} in ${Date.now() - started} ms`);
 		// (stopped, or paired meanwhile)
 		if (!this.#running || this.#link) return link.close();
 		try {

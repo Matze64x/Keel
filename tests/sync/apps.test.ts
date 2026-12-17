@@ -172,6 +172,18 @@ for (const app of Object.keys(APP_NAMES) as (keyof typeof APP_NAMES)[]) {
 			expect(pc.connections[1]!.answer!.match(/^a=candidate:.*$/gm)).toEqual(['a=candidate:1 1 udp 2130706431 192.168.1.20 47680 typ host', 'a=candidate:2 1 udp 2130706175 100.64.0.7 47680 typ host']);
 		});
 
+		it('logs every address it tries at once, and the one it connected over (not the one used before)', async () => {
+			const { log } = await import('keel/log');
+			await set(names.storageKey, { device: { id: PHONE_ID, name: 'My iPhone' }, pairings: [{ ...storedPairing, addresses: [{ address: '192.168.1.20:47680', lastUsed: 5, lastSeen: 5 }, { address: '100.64.0.7:47680', lastUsed: 0, lastSeen: 5 }] }] });
+			pc.reply = () => ({ t: 'ok', id: PC_ID, name: 'Desk', via: '100.64.0.7:47680' });
+			const { phone } = await phoneOf(app);
+			phone.setEnabled(true);
+			await vi.waitFor(() => expect(phone.status).toBe('connected'));
+			const messages = log.entries.map((e) => e.message);
+			expect(messages).toContain('Connecting to Desk (192.168.1.20:47680, 100.64.0.7:47680: all at once)');
+			expect(messages.some((m) => /^Connected to Desk \(100\.64\.0\.7:47680\) in \d+ ms$/.test(m))).toBe(true);
+		});
+
 		it('the user sets an address’s priority and pin, removes one, and a waiting one takes its place', async () => {
 			const full = Array.from({ length: 8 }, (_, i) => ({ address: `192.168.1.${i + 1}:47680`, lastUsed: 0, lastSeen: 1, pinned: true }));
 			await set(names.storageKey, { device: { id: PHONE_ID, name: 'My iPhone' }, pairings: [{ ...storedPairing, addresses: full, waitingAddress: '100.64.0.7:47680' }] });
