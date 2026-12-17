@@ -145,6 +145,9 @@ pub struct ReachAddress {
     pub pinned: bool,
 }
 
+/// An unpinned address not seen for this long (seconds) before the device's freshest one is forgotten
+pub const STALE_S: u64 = 30 * 86_400;
+
 /// At most this many removed addresses are told (the newest)
 const MAX_REMOVED: usize = 16;
 
@@ -306,19 +309,23 @@ impl Addresses {
             return Learned::Ignored;
         }
         let text = address.to_string();
+        // (as keel/sync's `learn`: the stale ones go after each step; the one learned is kept)
         if let Some(known) = self.find(&text) {
             known.last_seen = known.last_seen.max(now);
+            self.expire(now, Some(address));
             return Learned::Known;
         }
         let entry = KnownAddress { address: text, priority: self.after_order(), pinned: false, last_used: 0, last_seen: now };
         if self.0.len() < MAX_ADDRESSES {
             self.0.push(entry);
+            self.expire(now, Some(address));
             return Learned::Added;
         }
         let Some(oldest) = self.0.iter().enumerate().filter(|(_, a)| !a.pinned).min_by_key(|(_, a)| a.freshness()).map(|(i, _)| i) else {
             return Learned::Full;
         };
         let old = std::mem::replace(&mut self.0[oldest], entry);
+        self.expire(now, Some(address));
         Learned::Replaced(old.address)
     }
 
@@ -358,7 +365,7 @@ impl Addresses {
     /// `known`): a known one's `last_seen` rises to it; a new one is kept if there's room or it's
     /// fresher than the least recently used unpinned one (it waits for no room). Whether anything
     /// changed.
-    pub fn offer(&mut self, address: SocketAddr, seen: u64) -> bool {
+    pub fn offer(&mut self, address: SocketAddr, seen: u64, now: u64) -> bool {
         if kind(address.ip()).is_none() || address.port() == 0 {
             return false;
         }
@@ -374,6 +381,10 @@ impl Addresses {
             }
             return changed;
         }
+        // (already stale: it would only take a place and go again)
+        if seen.saturating_add(STALE_S) < self.newest(now) {
+            return false;
+        }
         let entry = KnownAddress { address: address.to_string(), priority: self.after_order(), pinned: false, last_used: 0, last_seen: seen };
         if self.0.len() < MAX_ADDRESSES {
             self.0.push(entry);
@@ -386,6 +397,23 @@ impl Addresses {
             }
             _ => false,
         }
+    }
+
+    /// Forgets the unpinned addresses not seen for [`STALE_S`] before the freshest one (the
+    /// device used another address since: a device away for a while keeps them all; an address
+    /// without any time, the user's own once unpinned, stays; `keep`, the address a connection runs
+    /// over, too); whether any went. A time further ahead than [`FUTURE_S`] (a wrong clock) doesn't
+    /// count as the freshest. keel/sync's `expire` does the same.
+    pub fn expire(&mut self, now: u64, keep: Option<SocketAddr>) -> bool {
+        let newest = self.newest(now);
+        let before = self.0.len();
+        self.0.retain(|a| a.pinned || a.freshness() == 0 || a.freshness().saturating_add(STALE_S) >= newest || (keep.is_some() && a.socket_addr() == keep));
+        self.0.len() != before
+    }
+
+    /// The freshest time of any address (times beyond a day ahead of `now` left out)
+    fn newest(&self, now: u64) -> u64 {
+        self.0.iter().map(KnownAddress::freshness).filter(|f| *f <= now.saturating_add(FUTURE_S)).max().unwrap_or(0)
     }
 
     /// The port the device is reached on: of the most recently used address (the first of those
@@ -598,6 +626,26 @@ mod tests {
         for ip in local_addresses() {
             assert!(kind(ip).is_some() && !ip.is_loopback(), "{ip}");
         }
+    }
+
+    #[test]
+    fn forgets_unpinned_addresses_not_seen_for_a_month_before_the_freshest_one() {
+        let day = 86_400;
+        let mut list = Addresses::default();
+        list.learn(addr("192.168.1.2:47680"), 100);
+        list.learn(addr("192.168.1.3:47680"), 100);
+        list.set("192.168.1.3:47680", None, true);
+        list.put("192.168.1.4", None, 100).unwrap();
+        list.set("192.168.1.4:47680", None, false);
+        // (the device away for longer than a month: nothing goes)
+        assert!(!list.expire(200, None));
+        list.learn(addr("100.64.0.1:47680"), 100 + 30 * day);
+        assert_eq!(list.0.len(), 4, "exactly a month");
+        // (learning expires too)
+        list.learn(addr("100.64.0.1:47680"), 101 + 30 * day);
+        assert!(!list.expire(101 + 30 * day, None));
+        let left: Vec<&str> = list.0.iter().map(|a| a.address.as_str()).collect();
+        assert_eq!(left, ["192.168.1.3:47680", "192.168.1.4:47680", "100.64.0.1:47680"], "kept, without a time, fresh");
     }
 
     #[test]

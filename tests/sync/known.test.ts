@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addGone, authMessage, editedReachAt, MAX_GONE, MAX_KNOWN_DEVICES, mergeKnown, readKnown, tellKnown, type Gone, type KnownAddress, type KnownEntry } from 'keel/sync';
+import { addGone, authMessage, editedReachAt, expireAddresses as expire, learnAddress as learn, MAX_GONE, MAX_KNOWN_DEVICES, mergeKnown, readKnown, tellKnown, type Gone, type KnownAddress, type KnownEntry } from 'keel/sync';
 
 const PORT = 47680;
 const NOW = 1_000_000;
@@ -199,5 +199,46 @@ describe('shared knowledge: the same rules as the crate', () => {
 		const after = mergeKnown(y.list, y.gone, y.reachAt, tx, PORT, NOW);
 		expect(after.changed).toBe(false);
 		expect(ips(after.list)).toEqual(['192.168.1.5', '192.168.1.77']);
+	});
+});
+
+describe('expire', () => {
+	const day = 86_400;
+	it('forgets unpinned addresses not seen for a month before the freshest one', () => {
+		let list = learn([], '192.168.1.2:47680', 100).list;
+		list = learn(list, '192.168.1.3:47680', 100).list.map((a) => (a.address === '192.168.1.3:47680' ? { ...a, pinned: true } : a));
+		list = [...list, { address: '192.168.1.4:47680', lastUsed: 0, lastSeen: 0 }];
+		expect(expire(list, 200)).toEqual(list);
+		list = learn(list, '100.64.0.1:47680', 100 + 30 * day).list;
+		expect(list).toHaveLength(4);
+		list = learn(list, '100.64.0.1:47680', 101 + 30 * day).list;
+		expect(list.map((a) => a.address)).toEqual(['192.168.1.3:47680', '192.168.1.4:47680', '100.64.0.1:47680']);
+	});
+	it('a stale address told by another device comes and goes; a fresh one stays', () => {
+		const list = learn([], '192.168.1.2:47680', 100 + 40 * day).list;
+		const stale = mergeKnown(list, [], undefined, { id: 'pc', ips: [{ ip: '192.168.1.9', seen: 100 }] }, 47680, 100 + 40 * day);
+		expect(stale.list.map((a) => a.address)).toEqual(['192.168.1.2:47680']);
+		const fresh = mergeKnown(list, [], undefined, { id: 'pc', ips: [{ ip: '192.168.1.9', seen: 100 + 39 * day }] }, 47680, 100 + 40 * day);
+		expect(fresh.list.map((a) => a.address)).toEqual(['192.168.1.2:47680', '192.168.1.9:47680']);
+	});
+});
+
+describe('expire, edge cases', () => {
+	const day = 86_400;
+	const T = 100 + 40 * day;
+	it('a stale told address doesn’t take the place of a typed one', () => {
+		const list: KnownAddress[] = [...Array.from({ length: 7 }, (_, i) => at(`192.168.1.${i + 1}`, T)), at('192.168.1.50', 0)];
+		const merged = mergeKnown(list, [], undefined, { id: 'pc', ips: [{ ip: '192.168.1.99', seen: T - 40 * day }] }, PORT, T);
+		expect(merged.list).toEqual(list);
+	});
+	it('the address a connection runs over stays, however old', () => {
+		const list = [at('192.168.1.2', 100)];
+		const told = { id: 'pc', ips: [{ ip: '100.64.0.1', seen: T }] };
+		expect(ips(mergeKnown(list, [], undefined, told, PORT, T, `192.168.1.2:${PORT}`).list)).toEqual(['100.64.0.1', '192.168.1.2']);
+		expect(ips(mergeKnown(list, [], undefined, told, PORT, T).list)).toEqual(['100.64.0.1']);
+	});
+	it('a time from a wrong clock far ahead doesn’t stop learning', () => {
+		const list = [at('192.168.1.2', T + 365 * day)];
+		expect(ips(learn(list, `192.168.1.3:${PORT}`, T).list)).toEqual(['192.168.1.2', '192.168.1.3']);
 	});
 });

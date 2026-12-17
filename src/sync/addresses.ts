@@ -58,6 +58,31 @@ export function priorityOf(known: KnownAddress): number | null {
 	return kind ? (known.priority ?? DEFAULT_PRIORITY[kind]) : null;
 }
 
+/** An unpinned address not seen for this long (seconds) before the PC's freshest one is forgotten */
+export const STALE_S = 30 * 86_400;
+
+/** Times further ahead than this are a wrong clock: not taken */
+const FUTURE_S = 86_400;
+
+const freshness = (a: KnownAddress) => Math.max(a.lastUsed, a.lastSeen);
+
+/** The freshest time of any address (times beyond a day ahead of `now` left out) */
+function newest(list: readonly KnownAddress[], now: number): number {
+	return Math.max(0, ...list.map(freshness).filter((f) => f <= now + FUTURE_S));
+}
+
+/**
+ * The list without the unpinned addresses not seen for `STALE_S` before the freshest one (the PC
+ * used another address since: a PC away for a while keeps them all; an address without any time, the
+ * user's own once unpinned, stays; `keep`, the address a connection runs over, too). A time further
+ * ahead than `FUTURE_S` (a wrong clock) doesn't count as the freshest. The crate's
+ * `Addresses::expire` does the same.
+ */
+export function expire(list: readonly KnownAddress[], now: number, keep: string | null = null): KnownAddress[] {
+	const top = newest(list, now);
+	return list.filter((a) => a.pinned || freshness(a) === 0 || freshness(a) + STALE_S >= top || a.address === keep);
+}
+
 export type Learned = 'ignored' | 'known' | 'added' | 'replaced' | 'full';
 
 /** Where a new address goes once the user ordered them: after the last (undefined: no order, the kind's default) */
@@ -77,17 +102,17 @@ export function learn(list: readonly KnownAddress[], address: string, now: numbe
 	if (index >= 0) {
 		const old = list[index]!;
 		const next = list.map((a, i) => (i === index ? { ...old, lastSeen: Math.max(old.lastSeen, now), ...(used ? { lastUsed: now } : {}) } : a));
-		return { list: next, learned: 'known' };
+		return { list: expire(next, now, address), learned: 'known' };
 	}
 	const after = afterOrder(list);
 	const entry: KnownAddress = { address, ...(after !== undefined ? { priority: after } : {}), lastUsed: used ? now : 0, lastSeen: now };
-	if (list.length < MAX_ADDRESSES) return { list: [...list, entry], learned: 'added' };
+	if (list.length < MAX_ADDRESSES) return { list: expire([...list, entry], now, address), learned: 'added' };
 	let oldest = -1;
 	list.forEach((a, i) => {
 		if (!a.pinned && (oldest < 0 || Math.max(a.lastUsed, a.lastSeen) < Math.max(list[oldest]!.lastUsed, list[oldest]!.lastSeen))) oldest = i;
 	});
 	if (oldest < 0) return { list: [...list], learned: 'full' };
-	return { list: list.map((a, i) => (i === oldest ? entry : a)), learned: 'replaced' };
+	return { list: expire(list.map((a, i) => (i === oldest ? entry : a)), now, address), learned: 'replaced' };
 }
 
 /**
@@ -226,9 +251,6 @@ export interface Gone {
 export const MAX_KNOWN_DEVICES = 32;
 /** At most this many removed addresses are kept and told per PC (the newest) */
 export const MAX_GONE = 16;
-/** Times further ahead than this are a wrong clock: not taken */
-const FUTURE_S = 86_400;
-
 const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 
 /** Told knowledge (`known` in a connect message or reply): the valid entries, each PC once */
@@ -353,6 +375,8 @@ export function mergeKnown(
 		}
 		const address = `${ip}:${port}`;
 		if (!splitAddress(address)) return;
+		// (already stale: it would only take a place and go again)
+		if (seen + STALE_S < newest(next, now)) return;
 		const after = afterOrder(next);
 		const added: KnownAddress = { address, ...(after !== undefined ? { priority: after } : {}), lastUsed: 0, lastSeen: seen };
 		if (next.length < MAX_ADDRESSES) {
@@ -384,6 +408,7 @@ export function mergeKnown(
 		next = applyReach(next, { ...r.reach, addresses }, port, now, keep);
 		at = told.at;
 	}
+	next = expire(next, now, keep);
 	const changed = at !== reachAt || JSON.stringify(next) !== JSON.stringify(list) || JSON.stringify(tombs) !== JSON.stringify(gone);
 	return { list: next, gone: tombs, reachAt: at, changed };
 }

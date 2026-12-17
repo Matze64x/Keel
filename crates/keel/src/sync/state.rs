@@ -213,7 +213,7 @@ impl PairedPc {
                 continue;
             }
             if let (Some(port), Ok(ip)) = (port, k.ip.parse()) {
-                self.addresses.offer(std::net::SocketAddr::new(ip, port), seen);
+                self.addresses.offer(std::net::SocketAddr::new(ip, port), seen, now);
             }
         }
         // 3. order and pins: the newest. A listed address that's new here counts as seen when the
@@ -225,13 +225,14 @@ impl PairedPc {
             let mut reach = self.reach_with_gone(reach);
             for a in &reach.addresses {
                 if let Ok(ip) = a.ip.trim().parse() {
-                    self.addresses.offer(std::net::SocketAddr::new(ip, port), seen_of(&ip.to_string()));
+                    self.addresses.offer(std::net::SocketAddr::new(ip, port), seen_of(&ip.to_string()), now);
                 }
             }
             reach.addresses.retain(|a| a.ip.trim().parse().is_ok_and(|ip| self.addresses.0.iter().any(|k| k.socket_addr() == Some(std::net::SocketAddr::new(ip, port)))));
             self.addresses.apply_reach(&reach, port, now, keep);
             self.reach_at = Some(reach.at);
         }
+        self.addresses.expire(now, keep);
         *self != before
     }
 
@@ -711,6 +712,41 @@ mod tests {
         z.note_gone("192.168.1.77", 3);
         z.merge_known(&y.tell(), 10, None);
         assert!(z.addresses.0.iter().any(|a| a.address == "192.168.1.77:47681" && a.pinned), "{:?}", z.addresses);
+    }
+
+    #[test]
+    fn a_stale_address_told_by_another_device_is_forgotten_a_fresh_one_kept() {
+        let day = 86_400;
+        let now = 100 + 40 * day;
+        let mut stale = pc_at(&[("192.168.1.2:47680", now)]);
+        let entry = |seen| super::super::net::KnownEntry { id: "pc".into(), ips: vec![super::super::net::KnownIp { ip: "192.168.1.9".into(), seen, gone: None }], reach: None };
+        stale.merge_known(&entry(100), now, None);
+        assert_eq!(ips(&stale), ["192.168.1.2:47680"]);
+        let mut fresh = pc_at(&[("192.168.1.2:47680", now)]);
+        fresh.merge_known(&entry(100 + 39 * day), now, None);
+        assert_eq!(ips(&fresh), ["192.168.1.2:47680", "192.168.1.9:47680"]);
+    }
+
+    #[test]
+    fn expiry_keeps_a_typed_address_the_connection_and_learns_despite_a_wrong_clock() {
+        use super::super::net::{KnownAddress, KnownEntry, KnownIp};
+        let day = 86_400;
+        let t = 100 + 40 * day;
+        let told = |ip: &str, seen| KnownEntry { id: "pc".into(), ips: vec![KnownIp { ip: ip.into(), seen, gone: None }], reach: None };
+        // a stale told address doesn't take the place of a typed one (no time)
+        let mut full = pc_at(&[("192.168.1.1:47680", t), ("192.168.1.2:47680", t), ("192.168.1.3:47680", t), ("192.168.1.4:47680", t), ("192.168.1.5:47680", t), ("192.168.1.6:47680", t), ("192.168.1.7:47680", t)]);
+        full.addresses.0.push(KnownAddress { address: "192.168.1.50:47680".into(), priority: None, pinned: false, last_used: 0, last_seen: 0 });
+        let before = full.addresses.clone();
+        full.merge_known(&told("192.168.1.99", t - 40 * day), t, None);
+        assert_eq!(full.addresses, before);
+        // the address a connection runs over stays, however old
+        let mut kept = pc_at(&[("192.168.1.2:47680", 100)]);
+        kept.merge_known(&told("100.64.0.1", t), t, Some("192.168.1.2:47680".parse().unwrap()));
+        assert_eq!(ips(&kept), ["100.64.0.1:47680", "192.168.1.2:47680"]);
+        // a time from a wrong clock far ahead doesn't stop learning
+        let mut ahead = pc_at(&[("192.168.1.2:47680", t + 365 * day)]);
+        ahead.learn("192.168.1.3:47680".parse().unwrap(), t, false);
+        assert_eq!(ips(&ahead), ["192.168.1.2:47680", "192.168.1.3:47680"]);
     }
 
     #[test]

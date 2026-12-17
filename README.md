@@ -424,7 +424,9 @@ next, and moves to a better address once it answers); once the user ordered them
 Devices also share what they know (`known`, since 2026-12-16): on connecting, each tells the other
 its addresses of the PCs it's paired with, when each was last seen, the ones a user removed, and
 the newest order and pins, so an address learned, removed or reordered on one device reaches all of
-them in that app (the newest wins; IPs only, each device adds its own port of that PC).
+them in that app (the newest wins; IPs only, each device adds its own port of that PC). An
+unkept address not seen for 30 days before that PC's freshest one is forgotten (since 2026-12-17; a
+PC away for a while keeps them all; seen again, it comes back); addresses typed by hand are kept.
 User-facing texts never name Tailscale ("your own networks"). A paired device is accepted from any address (its key or token
 decides); pairing and asking to sync only from the home network or Tailscale. A device asking to
 sync gets Accept, Ignore (it may ask again later) or Block (refused until unblocked). The desktop app's
