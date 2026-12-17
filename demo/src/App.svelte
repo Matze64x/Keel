@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
 	import { Updates } from 'keel/updates';
-	import { NoticeMessage, Notices, notices } from 'keel/ui';
+	import { NoticeMessage, Notices, notices, UpdateNotice } from 'keel/ui';
 	import { demo } from './demo.svelte';
 	import { onMount } from 'svelte';
 	import { POLICY_KEY } from './policy-key';
@@ -25,7 +25,6 @@
 		...(new URLSearchParams(location.search).has('background') ? { background: { mayRestart: () => (window as { keelDemoMayRestart?: boolean }).keelDemoMayRestart === true } } : {}),
 	});
 	let dialog: HTMLDialogElement | undefined = $state();
-	let updateDismissed = $state(false);
 
 	onMount(() => {
 		// (the app's `settled`, e.g. its workspace's settled() and flushBackup(); here it only tells the tests)
@@ -52,13 +51,7 @@
 
 <!-- as in the apps: the app's own messages (a new version, …) first, then `notices` -->
 <Notices position={demo.onTop ? 'top' : 'bottom'} undo={{ available: demo.undoAvailable, run: () => demo.undone++, keys: 'Mod+z' }}>
-	{#if updates.available && !automatic && !updates.manual && !updateDismissed}
-		<NoticeMessage error={!!updates.failure} ondismiss={() => (updateDismissed = true)}>
-			New version available.{#if updates.failure}
-				{updates.failure}{/if}
-			{#snippet actions()}<button class="link" onclick={() => void updates.apply()}>Update</button>{/snippet}
-		</NoticeMessage>
-	{/if}
+	<UpdateNotice {updates} />
 	{#if demo.appMessage}
 		<NoticeMessage ondismiss={() => (demo.appMessage = false)}>
 			An app's own message.
