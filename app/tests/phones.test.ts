@@ -5,7 +5,7 @@
  * removed (on both sides), its name and data set renamed.
  */
 import { describe, expect, it } from 'vitest';
-import { addPcPairing, backUpAllTo, cantSet, removePairing, renameDataset, renameOne, setBackup, setUpdates, type Context } from '../src/actions';
+import { addPcPairing, backUpAllTo, cancelWaiting, cantSet, makeWaiting, removePairing, renameDataset, renameOne, setBackup, setUpdates, type Context } from '../src/actions';
 import { buildGrid, cellStatus, changeableNow, pairingCandidates, type Copy } from '../src/model';
 import { pairApp } from '../src/net.svelte';
 import { PhoneHub } from '../src/phones.svelte';
@@ -374,12 +374,113 @@ describe('the grid', () => {
 		expect(gridOf(desk, hub, ctx).rows.map((r) => r.device.name)).toEqual(['desk', 'Android', 'laptop']);
 		ctx.store.putDevice({ id: 'p1', name: 'iPhone', kind: 'phone' });
 		expect(grid.unassigned[DISCIPLINE] ?? []).toEqual([]);
-		// the phone gone: shown as seen (from the store), not changeable
+		// the phone gone: shown as seen (from the store); its changes wait for it
 		ctx.store.see({ identifier: DISCIPLINE, copyId: PHONE.id, kind: 'phone', name: 'iPhone', dataset: DATASET, pcs: [{ id: 'dev-desk', name: 'desk' }], phones: [] });
 		desk.emit('keel-phone', { identifier: DISCIPLINE, event: 'closed', conn: 3 });
 		await settle();
 		const away = gridOf(desk, hub, ctx).rows.find((r) => r.device.id === 'p1')!.cells[DISCIPLINE]!;
 		expect(away.place.at).toBe('away');
-		expect(away.locked).toBe('Open the app on the phone with sync on to change it here.');
+		expect(away.locked).toBe('');
+	});
+});
+
+describe('changes waiting for a phone', () => {
+	it('a phone that isn’t connected gets its changes the next time it connects, in the order made', async () => {
+		const { desk, hub, ctx } = await connected();
+		const state = phone(desk, [{ pcId: 'dev-desk', name: 'desk' }]);
+		await phoneConnects(desk);
+		ctx.store.see({ identifier: DISCIPLINE, copyId: PHONE.id, kind: 'phone', name: 'iPhone', dataset: DATASET, pcs: [{ id: 'dev-desk', name: 'desk' }], phones: [], updates: 'auto' });
+		desk.emit('keel-phone', { identifier: DISCIPLINE, event: 'closed', conn: 3 });
+		await settle();
+		let away = copyOf(desk, hub, ctx, PHONE.id);
+		expect(away.place.at).toBe('away');
+		expect(await setUpdates(ctx, away, 'Discipline', 'ask')).toBe('iPhone gets this the next time it connects to Keel.');
+		await renameOne(ctx, away, 'Pocket');
+		await removePairing(ctx, away, 'pc', 'dev-desk', copyOf(desk, hub, ctx, 'dev-desk'));
+		// (a newer Updates choice replaces the one waiting)
+		away = copyOf(desk, hub, ctx, PHONE.id);
+		await setUpdates(ctx, away, 'Discipline', 'auto');
+		expect(ctx.store.waiting(away.key).map((w) => Object.keys(w.change).join())).toEqual(['name', 'remove', 'updates']);
+		expect(state.pairings).toEqual([{ pcId: 'dev-desk', name: 'desk' }]);
+		await phoneConnects(desk, PHONE.id, 4);
+		const tried = new Map<string, number>();
+		await makeWaiting(ctx, copyOf(desk, hub, ctx, PHONE.id), tried);
+		expect(state).toMatchObject({ name: 'Pocket', pairings: [], updates: 'auto' });
+		expect(ctx.store.waiting(away.key)).toEqual([]);
+		// (done: nothing of the change is kept)
+		expect(Object.values(ctx.store.data.pendingChanges).every((p) => p.done && Object.keys(p.change).length === 0)).toBe(true);
+	});
+
+	it('one that fails waits with why until the next connection; the others are made; a newer change replaces it', async () => {
+		const { desk, hub, ctx } = await connected();
+		const state = phone(desk, [{ pcId: 'dev-desk', name: 'desk' }], { renames: false });
+		ctx.store.see({ identifier: DISCIPLINE, copyId: PHONE.id, kind: 'phone', name: 'iPhone', dataset: DATASET, pcs: [{ id: 'dev-desk', name: 'desk' }], phones: [] });
+		const away = copyOf(desk, hub, ctx, PHONE.id);
+		await renameOne(ctx, away, 'Pocket');
+		ctx.store.wait(away.key, { remove: ['dev-desk'] });
+		// (shown as it will be)
+		expect(copyOf(desk, hub, ctx, PHONE.id)).toMatchObject({ name: 'Pocket', pcs: [] });
+		await phoneConnects(desk);
+		const tried = new Map<string, number>();
+		await makeWaiting(ctx, copyOf(desk, hub, ctx, PHONE.id), tried);
+		const waiting = ctx.store.waiting(away.key);
+		expect(waiting.map((w) => [Object.keys(w.change).join(), !!w.error])).toEqual([['name', true]]);
+		expect(state.pairings).toEqual([]);
+		// (not again on the same connection)
+		await makeWaiting(ctx, copyOf(desk, hub, ctx, PHONE.id), tried);
+		expect(desk.toPhone.filter((m) => (m as KeelMessage).name === 'Pocket')).toHaveLength(1);
+		// a change made at once replaces a waiting one of the same field: it can't undo it later
+		state.pairings.push({ pcId: 'dev-desk', name: 'desk' });
+		ctx.store.wait(away.key, { add: [{ pcId: 'dev-laptop', name: 'laptop' }] });
+		ctx.store.wait(away.key, { add: [{ pcId: 'dev-desk', name: 'desk' }] });
+		const live = copyOf(desk, hub, ctx, PHONE.id);
+		await removePairing(ctx, live, 'pc', 'dev-desk', null);
+		await expect(renameOne(ctx, copyOf(desk, hub, ctx, PHONE.id), 'Other')).rejects.toThrow();
+		expect(ctx.store.waiting(away.key).map((w) => Object.keys(w.change).join())).toEqual(['name', 'add']);
+	});
+
+	it('a done change stays done, whichever Keel tried it later', () => {
+		const a = new DeviceStore({ invoke: async () => null as never });
+		const id = a.wait('app/phone', { updates: 'ask' }, 1000);
+		const b = new DeviceStore({ invoke: async () => null as never });
+		b.receive(a.data);
+		a.settle(id, null, 2000);
+		b.settle(id, 'It didn’t answer.', 5000);
+		a.receive(b.data);
+		b.receive(a.data);
+		expect(a.waiting('app/phone')).toEqual([]);
+		expect(b.waiting('app/phone')).toEqual([]);
+	});
+
+	it('pairing a phone that isn’t connected: the PC accepts it now, the phone gets it later; cancelled, the PC forgets it again', async () => {
+		const { desk, hub, ctx } = await connected();
+		desk.discipline = { ...desk.discipline, phones: [] };
+		ctx.store.see({ identifier: DISCIPLINE, copyId: PHONE.id, kind: 'phone', name: 'iPhone', dataset: DATASET, pcs: [], phones: [] });
+		const away = copyOf(desk, hub, ctx, PHONE.id);
+		await addPcPairing(ctx, away, copyOf(desk, hub, ctx, 'dev-desk'));
+		expect(desk.discipline.phones.map((p) => p.id)).toEqual([PHONE.id]);
+		const [w] = ctx.store.waiting(away.key);
+		expect(copyOf(desk, hub, ctx, PHONE.id).pcs).toEqual([{ id: 'dev-desk', name: 'desk' }]);
+		const copies = [copyOf(desk, hub, ctx, 'dev-desk')];
+		expect(await cancelWaiting(ctx, copyOf(desk, hub, ctx, PHONE.id), w!.id, copies)).toBeNull();
+		expect(desk.discipline.phones).toEqual([]);
+		// (a PC that knows it already isn't given a new token while the phone is away)
+		desk.discipline = { ...desk.discipline, phones: [PHONE] };
+		await expect(addPcPairing(ctx, copyOf(desk, hub, ctx, PHONE.id), copyOf(desk, hub, ctx, 'dev-desk'))).rejects.toThrow(/knows iPhone already/);
+	});
+
+	it('a phone connected to another Keel: changed through it if that Keel’s version makes waiting changes, else it says to update it', async () => {
+		const { desk, laptop, hub, ctx } = await connected();
+		const session = { identifier: DISCIPLINE, phoneId: PHONE.id, name: 'iPhone', pairings: [{ pcId: 'dev-desk', name: 'desk' }], dataset: DATASET, updates: 'auto' as const };
+		laptop.shared = { ...laptop.shared, sessions: () => [session] };
+		laptop.net.sendInventory();
+		await settle();
+		const there = copyOf(desk, hub, ctx, PHONE.id);
+		expect(there.place.at).toBe('peer-phone');
+		expect(there.locked).toBe('');
+		expect(await setUpdates(ctx, there, 'Discipline', 'ask')).toBeNull();
+		expect(ctx.store.waiting(there.key)).toHaveLength(1);
+		desk.net.peers = { ...desk.net.peers, laptop: { ...desk.net.peers['laptop']!, appliesPending: false } };
+		expect(copyOf(desk, hub, ctx, PHONE.id).locked).toBe('Update Keel on laptop to change it from here.');
 	});
 });

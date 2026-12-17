@@ -34,6 +34,31 @@ describe('Keel’s device list', () => {
 		expect(merged(a, b)).toEqual(merged(b, a));
 	});
 
+	it('waiting changes: a list from before has none; done or failed on one Keel, the same on the other', () => {
+		expect(parsed({ devices: {}, assignments: {}, seen: {}, pendingNames: {} }).pendingChanges).toEqual({});
+		const a = new DeviceStore(backend());
+		const id = a.wait('app/phone', { updates: 'ask', add: [{ pcId: 'pc1', name: 'Desk', token: 'secret' }] }, 1000);
+		const b = new DeviceStore(backend());
+		b.receive(a.data);
+		b.settle(id, 'It didn’t answer.', 2000);
+		a.receive(b.data);
+		expect(a.waiting('app/phone')[0]?.error).toBe('It didn’t answer.');
+		a.settle(id, null, 3000);
+		b.receive(a.data);
+		expect(b.waiting('app/phone')).toEqual([]);
+		expect(JSON.stringify(b.data)).not.toContain('secret');
+		// two Keels each let a change to the same field wait before they merged: only the later counts
+		const c = new DeviceStore(backend());
+		c.wait('app/p2', { updates: 'auto' }, 10);
+		const d = new DeviceStore(backend());
+		d.wait('app/p2', { updates: 'ask' }, 20);
+		c.receive(d.data);
+		c.compact('app/p2');
+		expect(c.waiting('app/p2').map((w) => w.change)).toEqual([{ updates: 'ask' }]);
+		// (malformed ones left out)
+		expect(Object.keys(parsed({ pendingChanges: { x: { copy: 'c', change: { updates: 'often' }, at: 1, made: 1 }, y: { copy: 'c', change: {}, at: 1 } } }).pendingChanges)).toEqual([]);
+	});
+
 	it('leaves malformed entries out', () => {
 		const data = parsed({ devices: { a: { id: 'a', name: 'A', kind: 'phone', at: 1 }, b: { id: 'b', kind: 'tablet', at: 1 } }, assignments: { x: { device: 7, at: 1 } }, seen: 'no' });
 		expect(Object.keys(data.devices)).toEqual(['a']);

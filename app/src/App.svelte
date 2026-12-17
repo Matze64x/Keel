@@ -11,7 +11,7 @@
 	import { invoke } from '@tauri-apps/api/core';
 	import { listen } from '@tauri-apps/api/event';
 	import { untrack } from 'svelte';
-	import { cantRename, renameOne, type Context } from './actions';
+	import { cantRename, makeWaiting, renameOne, type Context } from './actions';
 	import { AppUpdates, CHECK_EVERY_MS } from './app-updates.svelte';
 	import { knownApps, listApps, type InstalledApp, type KnownApp } from './apps';
 	import Grid from './Grid.svelte';
@@ -311,6 +311,25 @@
 					.then(() => store.setPending(copy.key, null))
 					.catch(() => undefined)
 					.finally(() => renaming.delete(copy.key));
+			}
+		});
+	});
+
+	// the changes waiting for a phone (made while it wasn't connected here), once it connects here:
+	// in the order made, each tried once per connection (a failure waits for the next)
+	const tried = new Map<string, number>();
+	const applying = new Set<string>();
+	$effect(() => {
+		const live = grid.rows.flatMap((r) => Object.values(r.cells)).concat(Object.values(grid.unassigned).flat()).filter((c) => c.place.at === 'phone' && c.locked === '');
+		const pending = store.data.pendingChanges;
+		untrack(() => {
+			void pending;
+			for (const copy of live) {
+				if (copy.place.at !== 'phone' || applying.has(copy.key)) continue;
+				const conn = copy.place.session.conn;
+				if (!store.waiting(copy.key).some((p) => tried.get(p.id) !== conn)) continue;
+				applying.add(copy.key);
+				void makeWaiting(ctx, copy, tried).finally(() => applying.delete(copy.key));
 			}
 		});
 	});

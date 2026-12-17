@@ -5,7 +5,9 @@
  *   `<identifier>/<its device id there>`);
  * - `seen`: what Keel last saw of each copy, shown while it isn't connected;
  * - `pendingNames`: a device's new name for a copy that couldn't be changed when it was renamed
- *   (given to it the next time it can be).
+ *   (given to it the next time it can be);
+ * - `pendingChanges` (since 2026-12-17): changes to a phone's copy made while it wasn't connected to
+ *   this Keel; the Keel it next connects to makes them (in the order made) and marks them done.
  * Every entry carries the time it was last set: two Keels' data merge entry by entry, the newer
  * wins (`merged`). Nothing is ever deleted, only marked (`gone`, `done`), so a merge can't bring an
  * entry back.
@@ -87,15 +89,42 @@ export interface PendingName {
 	readonly done?: boolean;
 }
 
+/** A change to a phone's copy (keel/sync's `keel` message: phones.svelte.ts `PhoneChange`) */
+export interface WaitingChange {
+	/** PCs to add (each a pairing as the phone takes it: its token, if any, only until it's done) */
+	readonly add?: readonly Record<string, unknown>[];
+	/** PCs to remove (their ids in the app) */
+	readonly remove?: readonly string[];
+	readonly name?: string;
+	readonly dataset?: Dataset;
+	readonly updates?: 'auto' | 'ask';
+}
+
+export interface PendingChange {
+	/** The copy (`copyKey`) */
+	readonly copy: string;
+	/** Emptied once done */
+	readonly change: WaitingChange;
+	/** When it was made or last changed (ms since 1970) */
+	readonly at: number;
+	/** When it was made (its place in the order) */
+	readonly made: number;
+	/** Why the last try failed (it's tried again the next time the phone connects) */
+	readonly error?: string;
+	/** Made, or cancelled */
+	readonly done?: boolean;
+}
+
 export interface StoreData {
 	readonly v: 1;
 	readonly devices: Readonly<Record<string, PhysicalDevice>>;
 	readonly assignments: Readonly<Record<string, Assignment>>;
 	readonly seen: Readonly<Record<string, CopySeen>>;
 	readonly pendingNames: Readonly<Record<string, PendingName>>;
+	readonly pendingChanges: Readonly<Record<string, PendingChange>>;
 }
 
-export const EMPTY: StoreData = { v: 1, devices: {}, assignments: {}, seen: {}, pendingNames: {} };
+export const EMPTY: StoreData = { v: 1, devices: {}, assignments: {}, seen: {}, pendingNames: {}, pendingChanges: {} };
 
 export const copyKey = (identifier: string, copyId: string) => `${identifier}/${copyId}`;
 
@@ -124,7 +153,19 @@ export function parsed(value: unknown): StoreData {
 		assignments: entries(value.assignments, (a) => (a.device === null || str(a.device)) && num(a.at)),
 		seen: entries(value.seen, (c) => str(c.identifier) && str(c.copyId) && (c.kind === 'pc' || c.kind === 'phone') && str(c.name) && num(c.seenAt) && dataset(c.dataset) && paired(c.pcs) && paired(c.phones) && optional(c.updates, (u) => u === 'auto' || u === 'ask') && optional(c.backup, backup) && optional(c.address, address) && optional(c.version, (v) => str(v, 64)) && optional(c.profiles, (l) => Array.isArray(l) && l.length <= 100 && l.every((d) => d !== null && dataset(d)))),
 		pendingNames: entries(value.pendingNames, (p) => str(p.name) && num(p.at)),
+		pendingChanges: entries(value.pendingChanges, (p) => str(p.copy) && isObject(p.change) && waitingChange(p.change) && num(p.at) && num(p.made) && optional(p.error, (e) => str(e, 500))),
 	};
+}
+
+/** A well-formed waiting change */
+function waitingChange(c: Record<string, unknown>): boolean {
+	return (
+		optional(c.add, (l) => Array.isArray(l) && l.length <= 32 && l.every((p) => isObject(p) && str(p.pcId) && JSON.stringify(p).length <= 2000)) &&
+		optional(c.remove, (l) => Array.isArray(l) && l.length <= 32 && l.every((id) => str(id))) &&
+		optional(c.name, (n) => str(n, 64)) &&
+		optional(c.dataset, (d) => d !== null && dataset(d)) &&
+		optional(c.updates, (u) => u === 'auto' || u === 'ask')
+	);
 }
 
 function newer<T>(a: Readonly<Record<string, T>>, b: Readonly<Record<string, T>>, at: (t: T) => number): Record<string, T> {
@@ -145,7 +186,28 @@ export function merged(a: StoreData, b: StoreData): StoreData {
 		assignments: newer(a.assignments, b.assignments, (x) => x.at),
 		seen: newer(a.seen, b.seen, (c) => c.seenAt),
 		pendingNames: newer(a.pendingNames, b.pendingNames, (p) => p.at),
+		pendingChanges: newerChanges(a.pendingChanges, b.pendingChanges),
 	};
+}
+
+/** Waiting changes merged: a done one always wins (a try that failed later elsewhere mustn't bring it back), else the newer */
+function newerChanges(a: Readonly<Record<string, PendingChange>>, b: Readonly<Record<string, PendingChange>>): Record<string, PendingChange> {
+	const out = newer(a, b, (p) => p.at);
+	for (const key of Object.keys(out)) {
+		if (out[key]!.done) continue;
+		const done = [a[key], b[key]].find((p) => p?.done);
+		if (done) out[key] = done;
+	}
+	return out;
+}
+
+/** What a change sets: its fields, and each PC it adds or removes */
+function targets(change: WaitingChange): string[] {
+	const out: string[] = [];
+	for (const f of ['name', 'dataset', 'updates'] as const) if (change[f] !== undefined) out.push(f);
+	for (const p of change.add ?? []) out.push(`pc:${String(p['pcId'])}`);
+	for (const id of change.remove ?? []) out.push(`pc:${id}`);
+	return out;
 }
 
 export interface StoreBackend {
@@ -254,6 +316,71 @@ export class DeviceStore {
 	pending(key: string): PendingName | null {
 		const p = this.data.pendingNames[key];
 		return p && !p.done ? p : null;
+	}
+
+	/** The changes waiting for a copy, in the order made */
+	waiting(key: string): (PendingChange & { readonly id: string })[] {
+		return Object.entries(this.data.pendingChanges)
+			.filter(([, p]) => p.copy === key && !p.done)
+			.map(([id, p]) => ({ ...p, id }))
+			.sort((a, b) => a.made - b.made || (a.id < b.id ? -1 : 1));
+	}
+
+	/**
+	 * A change made to a copy (at once, or waiting): the waiting ones it sets anew (each of their
+	 * fields and PCs) are no longer wanted (done), so an older one can't undo it later
+	 */
+	supersede(key: string, change: WaitingChange, now = Date.now()): void {
+		const mine = targets(change);
+		const pendingChanges: Record<string, PendingChange> = { ...this.data.pendingChanges };
+		let changed = false;
+		for (const old of this.waiting(key)) {
+			const theirs = targets(old.change);
+			if (theirs.length > 0 && theirs.every((t) => mine.includes(t))) {
+				pendingChanges[old.id] = { copy: key, change: {}, at: Math.max(now, old.at + 1), made: old.made, done: true };
+				changed = true;
+			}
+		}
+		if (changed) this.#set({ ...this.data, pendingChanges });
+	}
+
+	/**
+	 * Marks done the waiting changes to a copy that a later waiting one sets anew (two Keels may each
+	 * have let one wait before they merged: only the later counts)
+	 */
+	compact(key: string, now = Date.now()): void {
+		const list = this.waiting(key);
+		const pendingChanges: Record<string, PendingChange> = { ...this.data.pendingChanges };
+		let changed = false;
+		list.forEach((old, i) => {
+			const theirs = targets(old.change);
+			const later = list.slice(i + 1).flatMap((l) => targets(l.change));
+			if (theirs.length > 0 && theirs.every((t) => later.includes(t))) {
+				pendingChanges[old.id] = { copy: key, change: {}, at: Math.max(now, old.at + 1), made: old.made, done: true };
+				changed = true;
+			}
+		});
+		if (changed) this.#set({ ...this.data, pendingChanges });
+	}
+
+	/** Lets a change to a copy wait for it (the waiting ones it sets anew are done). Returns its id. */
+	wait(key: string, change: WaitingChange, now = Date.now()): string {
+		this.supersede(key, change, now);
+		const id = `${now.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+		// (after every one made before, also within the same millisecond)
+		let made = now;
+		for (const p of Object.values(this.data.pendingChanges)) if (p.made >= made) made = p.made + 1;
+		this.#set({ ...this.data, pendingChanges: { ...this.data.pendingChanges, [id]: { copy: key, change, at: made, made } } });
+		return id;
+	}
+
+	/** A waiting change was made (`error` null) or cancelled (`cancel`), or its try failed (`error`) */
+	settle(id: string, error: string | null, now = Date.now()): void {
+		const old = this.data.pendingChanges[id];
+		if (!old || old.done) return;
+		const at = Math.max(now, old.at + 1);
+		const next: PendingChange = error === null ? { copy: old.copy, change: {}, at, made: old.made, done: true } : { copy: old.copy, change: old.change, at, made: old.made, error: error.slice(0, 500) };
+		this.#set({ ...this.data, pendingChanges: { ...this.data.pendingChanges, [id]: next } });
 	}
 
 	setPending(key: string, name: string | null): void {

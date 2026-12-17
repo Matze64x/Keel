@@ -15,6 +15,7 @@
  *   rename-keel { req, name }              rename this PC (Keel's own name; 2026-12-11)
  *   done { req, ok, error? }                the answer to the requests above
  *   devices { data }                        Keel's device list (store.svelte.ts), merged (2026-12-11)
+ * An inventory since 2026-12-17 says its Keel makes the changes waiting for its phones (`appliesPending`).
  * An inventory since 2026-12-11 also has each app's `dataset`, its PCs' and phones' names, and the
  * phones connected to that Keel (`sessions`). A Keel from before ignores the new messages: a request
  * it doesn't know goes unanswered (NoAnswerError).
@@ -123,6 +124,8 @@ export interface Peer {
 	readonly sessions: readonly PeerSession[];
 	/** Its Keel installs apps there when asked (`t: 'install'`; since 2026-12-15) */
 	readonly installs?: boolean;
+	/** Its Keel makes the changes waiting for the phones connected to it (store `pendingChanges`; since 2026-12-17) */
+	readonly appliesPending?: boolean;
 }
 
 /** A phone another PC's Keel gives this PC's copy of an app (the token's hash: the token goes to the phone only) */
@@ -141,7 +144,7 @@ export interface OtherPc {
 }
 
 type Message =
-	| { t: 'inventory'; v: number; name: string; ip: string | null; apps: PeerApp[]; sessions?: PeerSession[]; installs?: boolean }
+	| { t: 'inventory'; v: number; name: string; ip: string | null; apps: PeerApp[]; sessions?: PeerSession[]; installs?: boolean; appliesPending?: boolean }
 	| { t: 'install'; v: number; req: string; identifier: string }
 	| { t: 'devices'; v: number; data: unknown }
 	| { t: 'edit'; v: number; req: string; identifier: string; name?: string; dataset?: Dataset; updates?: 'auto' | 'ask'; backup?: { path: string | null } }
@@ -428,7 +431,7 @@ export class KeelNet {
 	}
 
 	#inventory(): Message {
-		return { t: 'inventory', v: VERSION, name: this.info?.name ?? 'PC', ip: ipOf(this.info?.address ?? null), apps: this.#apps().map((a) => ({ ...peerApp(a), newVersion: this.newVersionOf(a), changesProfiles: this.profilesChangeable(a.identifier) })), sessions: this.#shared.sessions(), installs: this.installs };
+		return { t: 'inventory', v: VERSION, name: this.info?.name ?? 'PC', ip: ipOf(this.info?.address ?? null), apps: this.#apps().map((a) => ({ ...peerApp(a), newVersion: this.newVersionOf(a), changesProfiles: this.profilesChangeable(a.identifier) })), sessions: this.#shared.sessions(), installs: this.installs, appliesPending: true };
 	}
 
 	/** Tells the connected Keels about Keel's device list (after it changed here) */
@@ -462,7 +465,7 @@ export class KeelNet {
 			case 'inventory':
 				this.peers = {
 					...this.peers,
-					[c.peerId]: { id: c.peerId, name: m.name, ip: m.ip, apps: (Array.isArray(m.apps) ? m.apps : []).map(normalized), sessions: (Array.isArray(m.sessions) ? m.sessions : []).map((s: PeerSession) => ({ ...s, profiles: readProfiles(s?.profiles), app: readAppVersion(s?.app) })), installs: m.installs === true },
+					[c.peerId]: { id: c.peerId, name: m.name, ip: m.ip, apps: (Array.isArray(m.apps) ? m.apps : []).map(normalized), sessions: (Array.isArray(m.sessions) ? m.sessions : []).map((s: PeerSession) => ({ ...s, profiles: readProfiles(s?.profiles), app: readAppVersion(s?.app) })), installs: m.installs === true, appliesPending: m.appliesPending === true },
 				};
 				return;
 			case 'devices':

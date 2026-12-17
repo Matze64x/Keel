@@ -128,8 +128,10 @@ export function buildGrid(input: GridInput): Grid {
 		const a = store.assignments[key];
 		return a?.device && store.devices[a.device] && !store.devices[a.device]!.gone ? a.device : null;
 	};
-	const put = (copy: Omit<Copy, 'key' | 'device' | 'automatic'> & { device?: string }) => {
-		const key = copyKey(copy.identifier, copy.copyId);
+	const put = (given: Omit<Copy, 'key' | 'device' | 'automatic'> & { device?: string }) => {
+		const key = copyKey(given.identifier, given.copyId);
+		// (a phone that isn't connected here shows as it will be once its waiting changes are made)
+		const copy = given.kind === 'phone' && (given.place.at === 'peer-phone' || given.place.at === 'away') ? withWaiting(given, store, key) : given;
 		const automatic = copy.device !== undefined;
 		copies.set(key, { ...copy, key, device: copy.device ?? assignment(key), automatic });
 		return key;
@@ -246,7 +248,8 @@ export function buildGrid(input: GridInput): Grid {
 				place: { at: 'peer-phone', peer, session },
 				newer: phoneNewer(session.identifier, session.app?.version, session.app),
 				...versionOf(session.app),
-				locked: `Connected to Keel on ${peer.name}: change it there.`,
+				// (changes wait in Keel's device list: that Keel makes them, if its version does)
+				locked: peer.appliesPending ? '' : `Update Keel on ${peer.name} to change it from here.`,
 			});
 			hear(session.identifier, pcs, 'pc');
 		}
@@ -268,7 +271,8 @@ export function buildGrid(input: GridInput): Grid {
 			address: seen.address ?? null,
 			place: { at: 'away', seenAt: seen.seenAt },
 			...(seen.kind === 'phone' ? { newer: phoneNewer(seen.identifier, seen.version, null), ...(seen.version ? { version: seen.version } : {}) } : {}),
-			locked: away(seen.kind, input.connected),
+			// (a phone's changes wait for it in Keel's device list)
+			locked: seen.kind === 'phone' ? '' : away(input.connected),
 		});
 		hear(seen.identifier, seen.pcs, 'pc');
 		hear(seen.identifier, seen.phones, 'phone');
@@ -276,7 +280,7 @@ export function buildGrid(input: GridInput): Grid {
 	// only heard of
 	for (const [key, h] of heard) {
 		if (copies.has(key) || !known.some((k) => k.identifier === h.identifier)) continue;
-		put({ ...h, dataset: null, profiles: null, pcs: null, phones: [], updates: null, backup: null, address: null, place: { at: 'away', seenAt: null }, locked: away(h.kind, input.connected) });
+		put({ ...h, dataset: null, profiles: null, pcs: null, phones: [], updates: null, backup: null, address: null, place: { at: 'away', seenAt: null }, locked: h.kind === 'phone' ? '' : away(input.connected) });
 	}
 
 	// rows: the devices with a copy on them (this PC always), by name
@@ -327,8 +331,8 @@ function orderColumns(known: readonly KnownApp[], rows: readonly Row[], unassign
 	return [...known].sort((a, b) => Number(used(b.identifier)) - Number(used(a.identifier)) || byName(a, b));
 }
 
-function away(kind: Kind, connected: boolean): string {
-	if (kind === 'phone') return connected ? 'Open the app on the phone with sync on to change it here.' : 'Turn on Connect, then open the app on the phone with sync on to change it here.';
+/** Why a PC's copy that isn't connected can't be changed */
+function away(connected: boolean): string {
 	return connected ? 'That PC isn’t connected: open Keel there.' : 'Turn on Connect (and open Keel on that PC) to change it here.';
 }
 
@@ -337,6 +341,33 @@ export function pairedName(grid: Grid, identifier: string, paired: PairedSeen): 
 	for (const row of grid.rows) if (row.cells[identifier]?.copyId === paired.id) return row.device.name;
 	return paired.name;
 }
+
+/** A copy as it will be once the changes waiting for it (store `pendingChanges`) are made, in the order made */
+function withWaiting<T extends Pick<Copy, 'name' | 'dataset' | 'pcs' | 'updates'>>(copy: T, store: StoreData, key: string): T {
+	const waiting = Object.values(store.pendingChanges ?? {})
+		.filter((p) => p.copy === key && !p.done)
+		.sort((a, b) => a.made - b.made);
+	let next = copy;
+	for (const { change } of waiting) {
+		let pcs = next.pcs;
+		if (change.remove?.length) pcs = (pcs ?? []).filter((p) => !change.remove!.includes(p.id));
+		for (const p of change.add ?? []) {
+			const id = String(p['pcId']);
+			pcs = [...(pcs ?? []).filter((x) => x.id !== id), { id, name: typeof p['name'] === 'string' ? p['name'] : id }];
+		}
+		next = {
+			...next,
+			pcs,
+			...(change.name ? { name: change.name } : {}),
+			...(change.dataset ? { dataset: change.dataset } : {}),
+			...(change.updates ? { updates: change.updates } : {}),
+		};
+	}
+	return next;
+}
+
+/** A phone's copy whose changes wait (it isn't connected to this Keel): the Keel it next connects to makes them */
+export const waitsForPhone = (c: Copy) => c.kind === 'phone' && (c.place.at === 'peer-phone' || c.place.at === 'away');
 
 /** Whether a PC copy can be changed now (it's then paired on both sides; else it's only handed over and asks there) */
 export const changeableNow = (c: Copy) => c.locked === '' && (c.place.at === 'here' || c.place.at === 'peer');

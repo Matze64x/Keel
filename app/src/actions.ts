@@ -1,6 +1,7 @@
 /**
  * Changes to app copies, each done where the copy is: this PC's (its sync.json, the app closed),
- * another PC's (that PC's Keel, asked over Keel ↔ Keel), a phone's (connected to this Keel). A
+ * another PC's (that PC's Keel, asked over Keel ↔ Keel), a phone's (connected to this Keel; else
+ * the change waits in Keel's device list for the Keel the phone next connects to: `changePhone`). A
  * change between two copies (a pairing) is made on both sides: the side that must accept first
  * (the one that's dialed) before the side that dials, and undone there if the second fails.
  */
@@ -10,9 +11,9 @@ import type { NetHub } from './nets.svelte';
 import type { AppUpdates } from './app-updates.svelte';
 import type { ProfileChange, StandIns } from './stand-ins.svelte';
 import type { Dataset } from './apps';
-import { changeableNow, type Copy, type Row } from './model';
+import { changeableNow, waitsForPhone, type Copy, type Row } from './model';
 import { ipOf, NoAnswerError, type KeelNet, type OtherPc } from './net.svelte';
-import { newToken, sha256, type PhoneHub } from './phones.svelte';
+import { newToken, sha256, type PhoneChange, type PhoneHub } from './phones.svelte';
 import type { DeviceStore, PhysicalDevice } from './store.svelte';
 
 export interface Context {
@@ -33,6 +34,88 @@ export interface Context {
 	readonly reload: () => Promise<void>;
 }
 
+/** What the user is told when a phone's change waits for it */
+export const waitNote = (copy: Copy) => `${copy.name} gets this the next time it connects to Keel.`;
+
+/**
+ * Changes a phone's copy: at once if it's connected to this Keel, else the change waits in Keel's
+ * device list and the Keel it next connects to makes it (returned: a note for the user)
+ */
+export async function changePhone(ctx: Context, copy: Copy, change: PhoneChange): Promise<string | null> {
+	if (copy.place.at === 'phone') {
+		await ctx.hub.change(copy.identifier, copy.copyId, change);
+		// (an older waiting one, e.g. one that failed, mustn't undo it later)
+		ctx.store.supersede(copy.key, change);
+		return null;
+	}
+	if (!waitsForPhone(copy) || copy.locked) throw new Error(copy.locked || 'It can’t be changed from here.');
+	ctx.store.wait(copy.key, change);
+	// (connected to another Keel: that one makes it in a moment)
+	return copy.place.at === 'peer-phone' ? null : waitNote(copy);
+}
+
+/**
+ * Makes the changes waiting for a phone connected to this Keel, in the order made, each tried once
+ * per connection (`tried`: change id → connection); one that fails stays waiting with why (tried
+ * again on the next connection). One doesn't wait for another: a newer change to the same field or
+ * PC replaces the older (store `supersede`), so they don't depend on each other.
+ */
+export async function makeWaiting(ctx: Context, copy: Copy, tried: Map<string, number>): Promise<void> {
+	if (copy.place.at !== 'phone') return;
+	const conn = copy.place.session.conn;
+	// (again until none is left: one may arrive meanwhile)
+	for (;;) {
+		ctx.store.compact(copy.key);
+		const p = ctx.store.waiting(copy.key).find((w) => tried.get(w.id) !== conn);
+		if (!p) return;
+		tried.set(p.id, conn);
+		try {
+			await ctx.hub.change(copy.identifier, copy.copyId, p.change);
+			ctx.store.settle(p.id, null);
+			log.info('keel', `${copy.name}: made a change that waited for it (${describeChange(p.change, (id) => id)})`);
+		} catch (e) {
+			const why = e instanceof Error ? e.message : String(e);
+			ctx.store.settle(p.id, why);
+			log.warn('keel', `${copy.name}: a change that waited for it failed: ${why}`);
+		}
+	}
+}
+
+/**
+ * Cancels a change waiting for a phone. A PC it was to be paired with accepts the phone already (its
+ * token): removed there too if that PC can be changed now (returned otherwise: a note for the user).
+ */
+export async function cancelWaiting(ctx: Context, copy: Copy, id: string, pcs: readonly Copy[]): Promise<string | null> {
+	const entry = ctx.store.waiting(copy.key).find((w) => w.id === id);
+	ctx.store.settle(id, null);
+	const left: string[] = [];
+	for (const p of entry?.change.add ?? []) {
+		if (typeof p['token'] !== 'string') continue;
+		const pc = pcs.find((c) => c.copyId === p['pcId']);
+		if (pc && changeableNow(pc)) {
+			try {
+				await forgetSide(ctx, pc, 'phone', copy.copyId);
+				continue;
+			} catch {
+				// (said below)
+			}
+		}
+		left.push(pc?.name ?? String(p['name'] ?? p['pcId']));
+	}
+	return left.length ? `${left.join(', ')} still ${left.length === 1 ? 'accepts' : 'accept'} ${copy.name}: remove it there.` : null;
+}
+
+/** A waiting change in a few words (`pcName`: a paired PC's name by its id) */
+export function describeChange(change: PhoneChange, pcName: (id: string) => string): string {
+	const parts: string[] = [];
+	for (const p of change.add ?? []) parts.push(`Pair with ${typeof p['name'] === 'string' ? p['name'] : pcName(String(p['pcId']))}`);
+	for (const id of change.remove ?? []) parts.push(`Remove ${pcName(id)}`);
+	if (change.name) parts.push(`Name: ${change.name}`);
+	if (change.dataset) parts.push(`Profile name: ${change.dataset.name}`);
+	if (change.updates) parts.push(`Updates: ${change.updates === 'auto' ? 'Automatic' : 'Manual'}`);
+	return parts.join(', ');
+}
+
 /** Why a copy can't be renamed from Keel ('' if it can): its version may be too old */
 export function cantRename(copy: Copy): string {
 	if (copy.locked) return copy.locked;
@@ -47,7 +130,7 @@ function editable(copy: Copy): void {
 }
 
 /** Renames a copy's data set (the same data set, a newer name) */
-export async function renameDataset(ctx: Context, copy: Copy, name: string): Promise<void> {
+export async function renameDataset(ctx: Context, copy: Copy, name: string): Promise<string | null> {
 	const why = cantRename(copy);
 	if (why) throw new Error(why);
 	const trimmed = name.trim();
@@ -61,20 +144,22 @@ export async function renameDataset(ctx: Context, copy: Copy, name: string): Pro
 		ctx.standIns?.remirror(copy.identifier);
 	}
 	else if (place.at === 'peer') await ctx.net.request(place.peer.id, { t: 'edit', identifier: copy.identifier, dataset });
-	else if (place.at === 'phone') await ctx.hub.change(copy.identifier, copy.copyId, { dataset });
+	else if (copy.kind === 'phone') return changePhone(ctx, copy, { dataset });
 	else throw new Error(copy.locked || 'It can’t be changed from here.');
+	return null;
 }
 
 /** Gives a copy its device's name (throws if it can't be changed now) */
-export async function renameOne(ctx: Context, copy: Copy, name: string): Promise<void> {
+export async function renameOne(ctx: Context, copy: Copy, name: string): Promise<string | null> {
 	const why = cantRename(copy);
 	if (why) throw new Error(why);
-	if (copy.name === name) return;
+	if (copy.name === name) return null;
 	const place = copy.place;
 	if (place.at === 'here') await ctx.invoke('keel_rename', { identifier: copy.identifier, name });
 	else if (place.at === 'peer') await ctx.net.request(place.peer.id, { t: 'edit', identifier: copy.identifier, name });
-	else if (place.at === 'phone') await ctx.hub.change(copy.identifier, copy.copyId, { name });
+	else if (copy.kind === 'phone') return changePhone(ctx, copy, { name });
 	else throw new Error(copy.locked || 'It can’t be changed from here.');
+	return null;
 }
 
 /**
@@ -135,7 +220,7 @@ async function linkSide(ctx: Context, copy: Copy, other: OtherPc): Promise<void>
 async function forgetSide(ctx: Context, copy: Copy, kind: 'pc' | 'phone', id: string): Promise<void> {
 	if (copy.place.at === 'here') await ctx.invoke('keel_forget', { identifier: copy.identifier, kind, id });
 	else if (copy.place.at === 'peer') await ctx.net.request(copy.place.peer.id, kind === 'pc' ? { t: 'unlink', identifier: copy.identifier, pcId: id } : { t: 'unlink-phone', identifier: copy.identifier, phoneId: id });
-	else if (copy.place.at === 'phone') await ctx.hub.change(copy.identifier, copy.copyId, { remove: [id] });
+	else if (copy.kind === 'phone') await changePhone(ctx, copy, { remove: [id] });
 	else throw new Error(copy.locked || 'It can’t be changed from here.');
 }
 
@@ -169,8 +254,9 @@ export async function addPcPairing(ctx: Context, copy: Copy, target: Copy): Prom
 		}
 		return null;
 	}
-	if (copy.place.at !== 'phone') throw new Error(copy.locked || 'It can’t be changed from here.');
+	if (copy.kind !== 'phone') throw new Error(copy.locked || 'It can’t be changed from here.');
 	// a phone: the PC accepts it by a new token first, then the phone gets the PC with that token
+	// (at once, or waiting for it)
 	const place = target.place;
 	const app = place.at === 'here' ? place.app : place.at === 'peer' ? place.app : null;
 	const ip = place.at === 'here' ? ipOf(ctx.net.info?.address ?? null) : place.at === 'peer' ? place.peer.ip : null;
@@ -179,10 +265,12 @@ export async function addPcPairing(ctx: Context, copy: Copy, target: Copy): Prom
 	const token = newToken();
 	const phone = { id: copy.copyId, name: copy.name, tokenHash: await sha256(token) };
 	const knewIt = target.phones.some((p) => p.id === copy.copyId);
+	// (a new token there would lock out the phone until it gets it: it may still have the old one)
+	if (knewIt && copy.place.at !== 'phone') throw new Error(`${target.name} knows ${copy.name} already: remove it there first, or pair while ${copy.name} is connected here.`);
 	if (place.at === 'here') await ctx.invoke('keel_link_phone', { identifier: copy.identifier, phone });
 	else if (place.at === 'peer') await ctx.net.request(place.peer.id, { t: 'link-phone', identifier: copy.identifier, phone });
 	try {
-		await ctx.hub.change(copy.identifier, copy.copyId, {
+		return await changePhone(ctx, copy, {
 			add: [{ pcId: target.copyId, name: target.name, ip, port: app.udpPort, ufrag: app.iceUfrag, pass: app.icePass, fingerprint: app.fingerprint, token }],
 		});
 	} catch (e) {
@@ -190,7 +278,6 @@ export async function addPcPairing(ctx: Context, copy: Copy, target: Copy): Prom
 		if (!knewIt) await forgetSide(ctx, target, 'phone', copy.copyId).catch(() => undefined);
 		throw e;
 	}
-	return null;
 }
 
 /** Hands a PC that can't be changed now (its address and key, as Keel last saw them) to a copy: it asks that PC with a code */
@@ -199,8 +286,8 @@ async function handOver(ctx: Context, copy: Copy, target: Copy): Promise<string>
 	if (!a) throw new Error(`${target.name}’s address isn’t known: open Keel there once.`);
 	if (copy.kind === 'pc') {
 		await linkSide(ctx, copy, { id: target.copyId, name: target.name, fingerprint: a.fingerprint, lastAddress: `${a.ip}:${a.tcpPort}` });
-	} else if (copy.place.at === 'phone') {
-		await ctx.hub.change(copy.identifier, copy.copyId, { add: [{ pcId: target.copyId, name: target.name, ip: a.ip, port: a.udpPort, ufrag: a.ufrag, pass: a.pass, fingerprint: a.fingerprint }] });
+	} else if (copy.kind === 'phone') {
+		await changePhone(ctx, copy, { add: [{ pcId: target.copyId, name: target.name, ip: a.ip, port: a.udpPort, ufrag: a.ufrag, pass: a.pass, fingerprint: a.fingerprint }] });
 	} else {
 		throw new Error(copy.locked || 'It can’t be changed from here.');
 	}
@@ -226,6 +313,10 @@ export async function removePairing(ctx: Context, copy: Copy, kind: 'pc' | 'phon
 	}
 	await forgetSide(ctx, copy, kind, id);
 	if (!other) return null;
+	if (other.kind === 'phone' && other.place.at !== 'phone' && other.locked === '') {
+		await changePhone(ctx, other, { remove: [copy.copyId] });
+		return null;
+	}
 	if (other.locked !== '' || other.place.at === 'away' || other.place.at === 'peer-phone') return `${other.name} still knows this one: remove it there too when it’s connected.`;
 	try {
 		await forgetSide(ctx, other, copy.kind, copy.copyId);
@@ -242,21 +333,24 @@ export function cantSet(copy: Copy, appName: string): string {
 	if (copy.locked) return copy.locked;
 	const place = copy.place;
 	if (place.at === 'phone') return place.session.pairings !== null && copy.updates === null ? `Update ${appName} on ${place.session.name} to change this from Keel.` : '';
+	// (one that isn't connected here: known to take it if it told its choice before)
+	if (waitsForPhone(copy)) return copy.updates === null ? `Update ${appName} on ${copy.name} to change this from Keel.` : '';
 	if (place.at === 'peer' && place.app.settings === undefined) return `Update Keel on ${place.peer.name} to change this from here.`;
 	if ((place.at === 'here' || place.at === 'peer') && copy.backup === null) return `Update ${appName} on ${place.at === 'here' ? 'this PC' : place.peer.name} and open it once to change this here.`;
 	return '';
 }
 
 /** Sets a copy's Updates choice (automatic, or after "Update") */
-export async function setUpdates(ctx: Context, copy: Copy, appName: string, updates: 'auto' | 'ask'): Promise<void> {
+export async function setUpdates(ctx: Context, copy: Copy, appName: string, updates: 'auto' | 'ask'): Promise<string | null> {
 	const why = cantSet(copy, appName);
 	if (why) throw new Error(why);
 	const place = copy.place;
 	if (place.at === 'here' && place.linked && ctx.links) await ctx.links.setSettings(copy.identifier, { updates });
 	else if (place.at === 'here') await ctx.invoke('keel_set_settings', { identifier: copy.identifier, updates, backupPath: null, backupOff: false });
 	else if (place.at === 'peer') await ctx.net.request(place.peer.id, { t: 'edit', identifier: copy.identifier, updates });
-	else if (place.at === 'phone') await ctx.hub.change(copy.identifier, copy.copyId, { updates });
+	else if (copy.kind === 'phone') return changePhone(ctx, copy, { updates });
 	else throw new Error(copy.locked || 'It can’t be changed from here.');
+	return null;
 }
 
 /** Sets (or, with null, turns off) a PC copy's backup file: written at once where it can be (the running app, or Keel in a closed app's place), else at the app's next start */

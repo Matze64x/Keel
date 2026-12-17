@@ -1,13 +1,13 @@
 <!--
 	One app copy's settings, as cards (in a device's row opened on the board, or in the side panel for
 	a copy not on a device). Each card has a class by section (s-notice, s-alias, s-profile, s-sync,
-	s-updates, s-backup, s-message), so the board can line the same sections up across apps: why it can't be
-	changed now (if so), its profiles, Sync (Let Keel sync, its PCs and phones, pairing), Updates,
+	s-updates, s-backup, s-message, s-waiting), so the board can line the same sections up across apps: why it can't be
+	changed now (if so), the changes waiting for a phone, its profiles, Sync (Let Keel sync, its PCs and phones, pairing), Updates,
 	Backup. Shown always; changeable only while the copy is (Copy.locked says why not).
 -->
 <script lang="ts">
 	import { errorMessage } from 'keel/ui';
-	import { addPcPairing, backupFileName, cantRename, cantSet, cantWrite, changeProfiles, removePairing, renameDataset, renameOne, setBackup, setUpdates, writeBackup, type Context } from './actions';
+	import { addPcPairing, backupFileName, cancelWaiting, cantRename, describeChange, cantSet, cantWrite, changeProfiles, removePairing, renameDataset, renameOne, setBackup, setUpdates, writeBackup, type Context } from './actions';
 	import { chooseBackupFile } from './dialogs';
 	import { changeableNow, pairedName, pairingCandidates, seenText, type Copy, type Grid } from './model';
 
@@ -61,6 +61,9 @@
 		}
 	}
 	const candidates = $derived(pairingCandidates(grid, copy));
+	/** The changes waiting for this phone (made by the Keel it next connects to) */
+	const waiting = $derived(copy.kind === 'phone' ? (void ctx.store.data.pendingChanges, ctx.store.waiting(copy.key)) : []);
+	const allCopies = $derived([...grid.rows.map((r) => r.cells[copy.identifier]), ...(grid.unassigned[copy.identifier] ?? [])].filter((c): c is Copy => c !== undefined));
 	const findCopy = (id: string) => [...grid.rows.map((r) => r.cells[copy.identifier]), ...(grid.unassigned[copy.identifier] ?? [])].find((c) => c?.copyId === id) ?? null;
 
 	async function act(action: () => Promise<string | null | void>) {
@@ -123,6 +126,22 @@
 			{#if copy.locked}<p>{copy.locked}</p>{:else if cantRename(copy)}<p>{cantRename(copy)}</p>{/if}
 			{#if setWhy && setWhy !== copy.locked}<p>{setWhy}</p>{/if}
 		</div>
+	</div>
+{/if}
+
+{#if waiting.length > 0}
+	<div class="card s-waiting">
+		<h3>Waiting for {copy.name}</h3>
+		{#each waiting as w (w.id)}
+			<div class="card-row">
+				<div class="grow">
+					<div class="label">{describeChange(w.change, (id) => pairedName(grid, copy.identifier, { id, name: allCopies.find((c) => c.copyId === id)?.name ?? id }))}</div>
+					{#if w.error}<div class="sub">Last try: {w.error}</div>{/if}
+				</div>
+				<button type="button" class="small" disabled={busy} onclick={() => void act(() => cancelWaiting(ctx, copy, w.id, allCopies))}>Cancel</button>
+			</div>
+		{/each}
+		{#if copy.place.at !== 'peer-phone'}<p class="card-note">Made the next time it connects to Keel.</p>{/if}
 	</div>
 {/if}
 
