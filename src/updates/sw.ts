@@ -9,7 +9,7 @@
  * `startServiceWorker`.
  */
 /// <reference lib="webworker" />
-import { get } from '../kv';
+import { createStore, get } from '../kv';
 import { cleanupOutdatedCaches, PrecacheController, PrecacheRoute } from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
 import { mayInstall, type UpdatePolicy } from './policy';
@@ -24,6 +24,33 @@ export interface ServiceWorkerOptions {
 	readonly policyKey: string;
 }
 
+/** A message to the app's pages, which log it (`updates.svelte.ts`) */
+export const SW_LOG = 'KEEL_SW_LOG';
+
+/** How long the service worker waits at most for the update policy */
+const POLICY_READ_MS = 5000;
+
+/** Tells the app's pages (also ones it doesn't control yet) what it does */
+function say(text: string): void {
+	void self.clients
+		.matchAll({ includeUncontrolled: true, type: 'window' })
+		.then((clients) => {
+			for (const client of clients) client.postMessage({ type: SW_LOG, text });
+		})
+		.catch(() => undefined);
+}
+
+/** The stored update policy (undefined: none, unreadable, or no answer within POLICY_READ_MS) */
+async function readPolicy(policyKey: string): Promise<UpdatePolicy | undefined> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), POLICY_READ_MS)));
+	try {
+		return await Promise.race([get<UpdatePolicy>(policyKey, createStore()).catch(() => undefined), late]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 export function startServiceWorker({ policyKey }: ServiceWorkerOptions): void {
 	const precache = new PrecacheController();
 	// (vite-plugin-pwa replaces `self.__WB_MANIFEST` with the list of the build's files)
@@ -32,9 +59,23 @@ export function startServiceWorker({ policyKey }: ServiceWorkerOptions): void {
 	self.addEventListener('install', (event) => {
 		event.waitUntil(
 			(async () => {
-				const policy = await get<UpdatePolicy>(policyKey).catch(() => undefined);
-				if (!mayInstall(policy, !self.registration.active, Date.now())) throw new Error('A new version waits until the user updates');
-				await precache.install(event);
+				const first = !self.registration.active;
+				// (the page's log tells what happens here, `SW_LOG`: an install that never ends holds up every
+				// later update until the app restarts)
+				if (!first) say('A new version is installing: reading the update setting');
+				// (a connection of its own, and at most POLICY_READ_MS: a read that doesn't answer counts
+				// as no policy, which lets it install, as an unreadable one always did)
+				const policy = await readPolicy(policyKey);
+				const may = mayInstall(policy, first, Date.now());
+				if (!first) say(policy === undefined ? 'The update setting can’t be read: installing' : may ? 'The update setting allows it: downloading the app' : 'Refused: it waits until the user updates');
+				if (!may) throw new Error('A new version waits until the user updates');
+				try {
+					await precache.install(event);
+				} catch (e) {
+					if (!first) say(`Downloading the app failed: ${e instanceof Error ? e.message : String(e)}`);
+					throw e;
+				}
+				if (!first) say('Downloaded: the new version is installed');
 			})(),
 		);
 	});

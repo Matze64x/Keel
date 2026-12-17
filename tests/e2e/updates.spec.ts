@@ -94,6 +94,10 @@ test('manual updates: a new version waits until Update, then takes over', async 
 	expect(await runningVersion(page)).toBe('next');
 	await expect(updateNotice(page)).toHaveCount(0);
 	await expect(page.getByLabel('Manual')).toBeChecked();
+	// the log tells what the service worker did (where an update stops, if it does)
+	const logged = () => page.evaluate(() => (window as never as { __keelLog: { entries: { message: string }[] } }).__keelLog.entries.map((e) => e.message).join('\n'));
+	await expect.poll(logged).toContain('Service worker: The update setting allows it: downloading the app');
+	await expect.poll(logged).toContain('Service worker: Downloaded: the new version is installed');
 });
 
 test('manual: Update tapped while the server still has the old service worker (just published): it keeps trying', async ({ page }) => {

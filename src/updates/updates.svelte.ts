@@ -186,6 +186,11 @@ export class Updates {
 		// a home screen app's storage is kept anyway; for a browser tab, ask to keep it too
 		void navigator.storage?.persist?.().catch(() => false);
 		await this.#savePolicy(false);
+		// (what the service worker does while a new version installs: the log tells where an update stops)
+		navigator.serviceWorker.addEventListener('message', (event: MessageEvent) => {
+			const data = event.data as { type?: unknown; text?: unknown } | null;
+			if (data?.type === 'KEEL_SW_LOG' && typeof data.text === 'string') log.info('updates', `Service worker: ${data.text.slice(0, 300)}`);
+		});
 		const { registerSW } = await import('virtual:pwa-register');
 		registerSW({
 			immediate: true,
@@ -363,7 +368,8 @@ export class Updates {
 						'',
 					).catch(() => false);
 					if (!answered) {
-						log.warn('updates', 'The new version’s download doesn’t answer');
+						const state = (worker: ServiceWorker | null) => worker?.state ?? 'none';
+						log.warn('updates', `The new version’s download doesn’t answer (installing: ${state(registration.installing)}, waiting: ${state(registration.waiting)}, active: ${state(registration.active)})`);
 						throw new Error(NOT_ARRIVED);
 					}
 					// (a failed try ends early: still at most one every RETRY_EVERY_MS, each may download the whole app)
