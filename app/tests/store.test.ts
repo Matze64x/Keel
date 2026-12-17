@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { profileText } from '../src/model';
-import { DeviceStore, EMPTY, merged, parsed } from '../src/store.svelte';
+import { DeviceStore, EMPTY, merged, parsed, SEEN_EVERY_MS } from '../src/store.svelte';
 import { settle, twoPcs } from './helpers';
 
 const backend = () => {
@@ -57,6 +57,16 @@ describe('Keel’s device list', () => {
 		expect(c.waiting('app/p2').map((w) => w.change)).toEqual([{ updates: 'ask' }]);
 		// (malformed ones left out)
 		expect(Object.keys(parsed({ pendingChanges: { x: { copy: 'c', change: { updates: 'often' }, at: 1, made: 1 }, y: { copy: 'c', change: {}, at: 1 } } }).pendingChanges)).toEqual([]);
+	});
+
+	it('a copy still there is recorded as seen again every few minutes, not more often', () => {
+		const store = new DeviceStore(backend());
+		const copy = { identifier: 'app', copyId: 'c', kind: 'phone' as const, name: 'iPhone', dataset: null, pcs: [], phones: [] };
+		store.see(copy, 1000);
+		store.see(copy, 1000 + SEEN_EVERY_MS - 1);
+		expect(store.data.seen['app/c']?.seenAt).toBe(1000);
+		store.see(copy, 1000 + SEEN_EVERY_MS);
+		expect(store.data.seen['app/c']?.seenAt).toBe(1000 + SEEN_EVERY_MS);
 	});
 
 	it('leaves malformed entries out', () => {

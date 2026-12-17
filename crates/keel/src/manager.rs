@@ -223,6 +223,11 @@ impl PhoneServer {
         Ok(())
     }
 
+    /// Reads the endpoint's copy of the app's state (what it learned since, unsaved, included)
+    pub fn read<T>(&self, read: impl FnOnce(&SyncState) -> T) -> T {
+        read(&self.state.lock().unwrap())
+    }
+
     /// How this PC wants to be reached, told to the phones from now on (`sync::net::Reach`)
     pub fn set_reach(&self, reach: Option<crate::sync::net::Reach>) {
         self.state.lock().unwrap().reach = reach;

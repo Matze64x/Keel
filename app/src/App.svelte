@@ -27,7 +27,9 @@
 	import { NetHub } from './nets.svelte';
 	import ReachSection from './ReachSection.svelte';
 	import { settings } from './settings.svelte';
-	import { DeviceStore } from './store.svelte';
+	import { DeviceStore, SEEN_EVERY_MS } from './store.svelte';
+	import { syncAddresses } from './known';
+	import { log } from 'keel/log';
 	import { restartWhen, updates } from './updates.svelte';
 
 	/** How often the apps' state is read while connected (an app opened or closed here) */
@@ -277,8 +279,15 @@
 		untrack(() => net.sendInventory());
 	});
 
-	// what's live is kept: the PCs as devices, their apps on them, what each copy looks like now
+	// what's live is kept: the PCs as devices, their apps on them, what each copy looks like now (and,
+	// every few minutes, that it's still there: when it was last seen goes to every Keel)
+	let seenTick = $state(0);
 	$effect(() => {
+		const timer = setInterval(() => seenTick++, SEEN_EVERY_MS);
+		return () => clearInterval(timer);
+	});
+	$effect(() => {
+		void seenTick;
 		const pc = thisPc;
 		const peers = Object.values(net.peers);
 		const copies = [...grid.rows.flatMap((r) => Object.values(r.cells)), ...Object.values(grid.unassigned).flat()];
@@ -292,6 +301,36 @@
 				store.see({ identifier: copy.identifier, copyId: copy.copyId, kind: copy.kind, name: copy.name, dataset: copy.dataset, profiles: copy.profiles, pcs: copy.pcs, phones: copy.phones, updates: copy.updates, backup: copy.backup, address: copy.address ?? store.data.seen[copy.key]?.address ?? null, ...(copy.version ? { version: copy.version } : {}), ...(copy.place.at === 'here' ? { waits: copy.waits === true } : {}) });
 			}
 		});
+	});
+
+	// the PCs' addresses as Keel's data: gathered from this PC's apps, shared with the other Keels, and
+	// given back to every app here (known.ts): a few seconds after a change, and every few minutes
+	let addressRound: ReturnType<typeof setTimeout> | undefined;
+	let addressesBusy = false;
+	const addressesGiven = new Map<string, string>();
+	// (only when the addresses change, not at every change of the device list)
+	const addressesNow = $derived(JSON.stringify(store.data.addresses));
+	let givenTick = -1;
+	$effect(() => {
+		void addressesNow;
+		// (given again every few minutes: an app may not have been able to take it, or lost it)
+		if (seenTick !== givenTick) addressesGiven.clear();
+		givenTick = seenTick;
+		const list = apps;
+		const pc = thisPc?.id ?? null;
+		if (!list) return;
+		clearTimeout(addressRound);
+		const run = () => {
+			// (one round at a time: this one again after it)
+			if (addressesBusy) return void (addressRound = setTimeout(run, 3000));
+			addressesBusy = true;
+			void syncAddresses({ invoke }, store, list, pc, undefined, addressesGiven)
+				.then((changed) => changed.length && log.info('keel', `Addresses of the PCs given to ${changed.join(', ')}`))
+				.catch(() => undefined)
+				.finally(() => (addressesBusy = false));
+		};
+		addressRound = setTimeout(run, 3000);
+		return () => clearTimeout(addressRound);
 	});
 
 	// a device's new name, given to the copies that couldn't be renamed then, once they can be

@@ -123,7 +123,7 @@
 	<div class="notice s-notice" role="note">
 		<span class="mark" aria-hidden="true">!</span>
 		<div>
-			{#if copy.locked}<p>{copy.locked}{#if canWait(copy)} Changes made here wait until then.{/if}</p>{:else if cantRename(copy)}<p>{cantRename(copy)}</p>{/if}
+			{#if copy.locked}<p>{copy.locked}{#if canWait(copy)}{' '}Changes made here wait until then.{/if}</p>{:else if cantRename(copy)}<p>{cantRename(copy)}</p>{/if}
 			{#if setWhy && setWhy !== copy.locked}<p>{setWhy}</p>{/if}
 		</div>
 	</div>

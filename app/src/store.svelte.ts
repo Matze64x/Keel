@@ -9,7 +9,9 @@
  * - `pendingChanges` (since 2026-12-17): changes to a copy made while it couldn't be changed (a phone
  *   not connected to this Keel; a PC's away, or open there); the Keel that next can (the one the
  *   phone connects to; the PC's own, once the app is closed) makes them in the order made and marks
- *   them done.
+ *   them done;
+ * - `addresses` (since 2026-12-17): what the Keels know of each PC's addresses, by device (from every
+ *   app's copies on every PC: keel/sync's `known`, IPs only), merged into each app's copies here.
  * Every entry carries the time it was last set: two Keels' data merge entry by entry, the newer
  * wins (`merged`). Nothing is ever deleted, only marked (`gone`, `done`), so a merge can't bring an
  * entry back.
@@ -17,6 +19,7 @@
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { log } from 'keel/log';
 import { errorMessage } from 'keel/ui';
+import { MAX_ADDRESSES, MAX_GONE, readKnown, STALE_S, type Reach } from 'keel/sync';
 import type { Dataset } from './apps';
 
 export type Kind = 'pc' | 'phone';
@@ -133,6 +136,12 @@ export interface PendingChange {
 	readonly done?: boolean;
 }
 
+/** What's known of one PC's addresses: per IP when it was last seen and removed (Unix seconds), its order and pins (keel/sync `KnownEntry` without its id) */
+export interface DeviceAddresses {
+	readonly ips: readonly { readonly ip: string; readonly seen: number; readonly gone?: number }[];
+	readonly reach?: Reach;
+}
+
 export interface StoreData {
 	readonly v: 1;
 	readonly devices: Readonly<Record<string, PhysicalDevice>>;
@@ -140,9 +149,10 @@ export interface StoreData {
 	readonly seen: Readonly<Record<string, CopySeen>>;
 	readonly pendingNames: Readonly<Record<string, PendingName>>;
 	readonly pendingChanges: Readonly<Record<string, PendingChange>>;
+	readonly addresses: Readonly<Record<string, DeviceAddresses>>;
 }
 
-export const EMPTY: StoreData = { v: 1, devices: {}, assignments: {}, seen: {}, pendingNames: {}, pendingChanges: {} };
+export const EMPTY: StoreData = { v: 1, devices: {}, assignments: {}, seen: {}, pendingNames: {}, pendingChanges: {}, addresses: {} };
 
 export const copyKey = (identifier: string, copyId: string) => `${identifier}/${copyId}`;
 
@@ -172,7 +182,48 @@ export function parsed(value: unknown): StoreData {
 		seen: entries(value.seen, (c) => str(c.identifier) && str(c.copyId) && (c.kind === 'pc' || c.kind === 'phone') && str(c.name) && num(c.seenAt) && dataset(c.dataset) && paired(c.pcs) && paired(c.phones) && optional(c.updates, (u) => u === 'auto' || u === 'ask') && optional(c.backup, backup) && optional(c.address, address) && optional(c.version, (v) => str(v, 64)) && optional(c.waits, (w) => typeof w === 'boolean') && optional(c.profiles, (l) => Array.isArray(l) && l.length <= 100 && l.every((d) => d !== null && dataset(d)))),
 		pendingNames: entries(value.pendingNames, (p) => str(p.name) && num(p.at)),
 		pendingChanges: entries(value.pendingChanges, (p) => str(p.copy) && isObject(p.change) && waitingChange(p.change) && num(p.at) && num(p.made) && optional(p.error, (e) => str(e, 500))),
+		addresses: readAddresses(value.addresses),
 	};
+}
+
+/** Told addresses by device: each read as keel/sync reads a told `known` (valid IPs and times, capped) */
+function readAddresses(value: unknown): Record<string, DeviceAddresses> {
+	if (!isObject(value)) return {};
+	const out: Record<string, DeviceAddresses> = {};
+	for (const [device, v] of Object.entries(value).slice(0, 200)) {
+		if (device.length > 200 || !isObject(v)) continue;
+		const [entry] = readKnown([{ ...v, id: 'x' }]);
+		if (entry) out[device] = { ips: entry.ips, ...(entry.reach ? { reach: entry.reach } : {}) };
+	}
+	return out;
+}
+
+/**
+ * Two devices' knowledge of a PC's addresses merged: per IP the later seen and the later removal,
+ * the newer order and pins; then the stale ones dropped (not seen for `STALE_S` before the
+ * freshest, unless kept) and capped as keel/sync tells them. The same in any order.
+ */
+export function mergedAddresses(a: DeviceAddresses | undefined, b: DeviceAddresses | undefined): DeviceAddresses {
+	const ips = new Map<string, { seen: number; gone?: number }>();
+	for (const x of [...(a?.ips ?? []), ...(b?.ips ?? [])]) {
+		const old = ips.get(x.ip);
+		const gone = Math.max(old?.gone ?? -1, x.gone ?? -1);
+		ips.set(x.ip, { seen: Math.max(old?.seen ?? 0, x.seen), ...(gone >= 0 ? { gone } : {}) });
+	}
+	const ra = a?.reach;
+	const rb = b?.reach;
+	const reach = !ra ? rb : !rb ? ra : rb.at > ra.at || (rb.at === ra.at && JSON.stringify(rb) > JSON.stringify(ra)) ? rb : ra;
+	const kept = new Set((reach?.addresses ?? []).filter((r) => r.pinned).map((r) => r.ip));
+	const all = [...ips].map(([ip, v]) => ({ ip, ...v }));
+	const present = all.filter((x) => x.gone === undefined || x.seen > x.gone);
+	const newest = Math.max(0, ...present.map((x) => x.seen));
+	const order = (x: { ip: string; seen: number }, y: { ip: string; seen: number }) => y.seen - x.seen || (x.ip < y.ip ? -1 : 1);
+	const keep = present.filter((x) => kept.has(x.ip) || x.seen + STALE_S >= newest).sort(order).slice(0, MAX_ADDRESSES);
+	const removed = all
+		.filter((x) => x.gone !== undefined && x.seen <= x.gone)
+		.sort((x, y) => y.gone! - x.gone! || (x.ip < y.ip ? -1 : 1))
+		.slice(0, MAX_GONE);
+	return { ips: [...keep, ...removed].sort((x, y) => (x.ip < y.ip ? -1 : 1)), ...(reach ? { reach } : {}) };
 }
 
 /** A well-formed waiting change */
@@ -210,6 +261,7 @@ export function merged(a: StoreData, b: StoreData): StoreData {
 		seen: newer(a.seen, b.seen, (c) => c.seenAt),
 		pendingNames: newer(a.pendingNames, b.pendingNames, (p) => p.at),
 		pendingChanges: newerChanges(a.pendingChanges, b.pendingChanges),
+		addresses: Object.fromEntries([...new Set([...Object.keys(a.addresses), ...Object.keys(b.addresses)])].map((d) => [d, mergedAddresses(a.addresses[d], b.addresses[d])])),
 	};
 }
 
@@ -240,6 +292,9 @@ function targets(change: WaitingChange): string[] {
 export interface StoreBackend {
 	invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
 }
+
+/** How often a copy that's still there is recorded as seen again (ms) */
+export const SEEN_EVERY_MS = 10 * 60_000;
 
 /** How long changes gather before they're written */
 const SAVE_MS = 500;
@@ -330,19 +385,30 @@ export class DeviceStore {
 		this.#set({ ...this.data, assignments: { ...this.data.assignments, [key]: { device, at: Math.max(at, (old?.at ?? 0) + 1) } } });
 	}
 
-	/** What was just seen of a copy (saved only if it differs from what's stored) */
-	see(copy: Omit<CopySeen, 'seenAt'>): void {
+	/**
+	 * What was just seen of a copy: saved if it differs from what's stored, or the time it was seen
+	 * is older than `SEEN_EVERY_MS` (so every Keel shows when any Keel last saw it)
+	 */
+	see(copy: Omit<CopySeen, 'seenAt'>, now = Date.now()): void {
 		const old = this.data.seen[copyKey(copy.identifier, copy.copyId)];
-		if (old) {
+		if (old && now - old.seenAt < SEEN_EVERY_MS) {
 			const { seenAt: _, ...rest } = old;
 			if (JSON.stringify(rest) === JSON.stringify(copy)) return;
 		}
-		this.#set({ ...this.data, seen: { ...this.data.seen, [copyKey(copy.identifier, copy.copyId)]: { ...copy, seenAt: Date.now() } } });
+		this.#set({ ...this.data, seen: { ...this.data.seen, [copyKey(copy.identifier, copy.copyId)]: { ...copy, seenAt: Math.max(now, (old?.seenAt ?? 0) + 1) } } });
 	}
 
 	pending(key: string): PendingName | null {
 		const p = this.data.pendingNames[key];
 		return p && !p.done ? p : null;
+	}
+
+	/** What's known of a PC's addresses merged in (from an app's copy, or this PC's own) */
+	learnAddresses(device: string, told: DeviceAddresses): void {
+		const old = this.data.addresses[device];
+		const next = mergedAddresses(old, told);
+		if (JSON.stringify(next) === JSON.stringify(old ?? null)) return;
+		this.#set({ ...this.data, addresses: { ...this.data.addresses, [device]: next } });
 	}
 
 	/** The changes waiting for a copy, in the order made */

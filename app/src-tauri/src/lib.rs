@@ -259,6 +259,38 @@ fn change_app(app: &AppHandle, serving: &Serving, nets: &Nets, identifier: &str,
     .map_err(|e| e.to_string())
 }
 
+/// What this PC's copy of an app knows of the PCs it's paired with (`known`, as it tells the devices
+/// it connects to: each PC's addresses, removed ones, order and pins). Only of an app Keel can change
+/// now (closed, or synced by Keel); else an error.
+#[tauri::command(async)]
+fn keel_known_read(app: AppHandle, serving: State<'_, Serving>, nets: State<'_, Nets>, identifier: String) -> Result<serde_json::Value, String> {
+    let tell = |s: &keel::sync::state::SyncState| serde_json::to_value(s.tell_known("")).unwrap_or_default();
+    // (answering phones in its place: the endpoint's copy, which has what it learned since; not
+    // through `change`, which reads the file anew)
+    if let Some(server) = serving.0.lock().unwrap().get(&identifier).filter(|s| s.serving()) {
+        return Ok(server.read(tell));
+    }
+    let mut told = serde_json::Value::Null;
+    change_app(&app, &serving, &nets, &identifier, |s| {
+        told = tell(s);
+        false
+    })?;
+    Ok(told)
+}
+
+/// Merges what Keel knows of the PCs' addresses (`known`, from the other apps and Keels) into an
+/// app's copy here, as a device it connects to would tell it; whether anything changed
+#[tauri::command(async)]
+fn keel_known_merge(app: AppHandle, serving: State<'_, Serving>, nets: State<'_, Nets>, identifier: String, known: serde_json::Value) -> Result<bool, String> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let mut changed = false;
+    change_app(&app, &serving, &nets, &identifier, |s| {
+        changed = s.merge_known(&known, "", now, |_| None);
+        changed
+    })?;
+    Ok(changed)
+}
+
 /// Removes a paired phone or PC from a closed app
 #[tauri::command(async)]
 fn keel_forget(app: AppHandle, serving: State<'_, Serving>, nets: State<'_, Nets>, identifier: String, kind: String, id: String) -> Result<(), String> {
@@ -1471,7 +1503,7 @@ pub fn run() {
         .manage(Clients::default())
         .manage(Nets::default())
         .manage(AppUpdates::default())
-        .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_set_settings, keel_forget, keel_rename, keel_rename_dataset, keel_mirror_dataset, keel_mirror_profiles, keel_app_update_check, keel_app_latest, keel_app_update_install, keel_app_install, keel_installs_apps, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close, keel_module_read, keel_workspace_open, keel_workspace_read, keel_workspace_commit, keel_pc_send, keel_pc_close, keel_link_open, keel_link_send, keel_link_close, keel_net_start, keel_net_stop, keel_net_call, keel_nets, keel_set_keel_syncs, keel_reach, keel_set_reach, keel_background, keel_set_background, keel_set_autostart, keel_set_connect_at_start, keel_quit])
+        .invoke_handler(keel::generate_handler![keel_known, keel_apps, keel_set_settings, keel_forget, keel_known_read, keel_known_merge, keel_rename, keel_rename_dataset, keel_mirror_dataset, keel_mirror_profiles, keel_app_update_check, keel_app_latest, keel_app_update_install, keel_app_install, keel_installs_apps, keel_store_read, keel_store_write, keel_link_pc, keel_link_phone, keel_phones_serve, keel_phones_stop, keel_phone_send, keel_phone_close, keel_module_read, keel_workspace_open, keel_workspace_read, keel_workspace_commit, keel_pc_send, keel_pc_close, keel_link_open, keel_link_send, keel_link_close, keel_net_start, keel_net_stop, keel_net_call, keel_nets, keel_set_keel_syncs, keel_reach, keel_set_reach, keel_background, keel_set_background, keel_set_autostart, keel_set_connect_at_start, keel_quit])
         .run(tauri::generate_context!())
         .expect("error while running Keel");
 }

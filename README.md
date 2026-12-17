@@ -866,6 +866,15 @@ copies aren't found); the apps' identifiers are in `keel::known::APPS`, Keel's o
   `{ t: 'backup', n }` ("Write now": every profile's file). The app answers
   `{ t: 'status', v: 1, enabled, updates, backupPath, backupNow }` (keel/sync's DesktopSync;
   `backupNow`: it takes `backup`, its answer adds `backupDone: n` and `backupError` if it failed).
+- **The PCs' addresses are Keel's data** (since 2026-12-17, `app/src/known.ts`): every few minutes
+  and after a change, Keel gathers what this PC's apps know of the PCs they're paired with (the
+  crate's `tell_known`, command `keel_known_read`) and this PC's own addresses (`keel_reach`) by
+  physical device into its device list (`addresses`, shared with the other Keels: per IP the later
+  seen and removal, the newer order and pins), and merges that back into every app here
+  (`keel_known_merge`, as a device it connects to would tell it). Only apps Keel can change now
+  (closed, or synced by Keel). A PC's row lists its addresses (Addresses: order, Keep, Remove, add
+  by hand), each change going to every app on the user's devices; a copy seen again records it at
+  most every 10 minutes (`SEEN_EVERY_MS`), so every Keel shows when any Keel last saw it.
 - **A copy is changed at once where it can be**: this PC's while its app is closed; another PC's
   while its Keel is connected and the app is closed there (that Keel changes it); a phone's while
   it's connected to this Keel (keel/sync's `keel` message). Otherwise the change waits in Keel's

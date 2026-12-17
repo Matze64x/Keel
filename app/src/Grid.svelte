@@ -9,6 +9,7 @@
 <script lang="ts">
 	import { errorMessage } from 'keel/ui';
 	import { backUpAllTo, installApp, renameDevice, type Context } from './actions';
+	import PcAddresses from './PcAddresses.svelte';
 	import { chooseFolder, joinPath } from './dialogs';
 	import CopySettings from './CopySettings.svelte';
 	import Icon from './Icon.svelte';
@@ -212,6 +213,7 @@
 								{#if failures['backup-all']}<p class="card-note note" role="status">{failures['backup-all']}</p>{/if}
 							</div>
 						{/if}
+						{#if row.device.kind === 'pc' && row.device.id !== thisPcId}<PcAddresses store={ctx.store} device={row.device.id} />{/if}
 						{#if row.device.kind === 'phone'}
 							<div class="card">
 								<div class="card-row">
