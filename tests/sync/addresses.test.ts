@@ -66,6 +66,8 @@ describe('the user’s addresses (as the crate’s Addresses::put and order)', (
 		expect(added[1]).toEqual({ address: '100.101.1.2:47680', pinned: true, lastUsed: 0, lastSeen: 0 });
 		expect(() => putAddress([used], '8.8.8.8', null)).toThrow('own networks');
 		expect(() => putAddress([used], 'laptop', null)).toThrow('isn’t an IP address');
+		// (a phone's number keyboard may have only `,` for `.`)
+		expect(putAddress([used], ' 100,101,1,2 ', null)[1]?.address).toBe('100.101.1.2:47680');
 		expect(() => putAddress(added, '100.101.1.2', null)).toThrow('in the list already');
 		const changed = putAddress([{ ...used, priority: 30, pinned: true }], '192.168.1.11', used.address);
 		expect(changed).toEqual([{ address: '192.168.1.11:47680', priority: 30, pinned: true, lastUsed: 0, lastSeen: 0 }]);

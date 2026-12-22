@@ -33,6 +33,11 @@ function ipv4Parts(ip: string): number[] | null {
 	return parts.map(Number);
 }
 
+/** An IP as the user typed it, read: a phone's number keyboard may have only `,` for `.` */
+export function typedIp(text: string): string {
+	return text.trim().replaceAll(',', '.');
+}
+
 /** The kind of an IPv4 address, or null for one that isn't used (the internet, loopback) */
 export function addressKind(ip: string): AddressKind | null {
 	const parts = ipv4Parts(ip);
@@ -122,7 +127,7 @@ export function learn(list: readonly KnownAddress[], address: string, now: numbe
  * Throws what's wrong (for the user).
  */
 export function put(list: readonly KnownAddress[], ip: string, replacing: string | null): KnownAddress[] {
-	ip = ip.trim();
+	ip = typedIp(ip);
 	if (!splitAddress(`${ip}:1`)) throw new Error('That isn’t an IP address.');
 	if (!addressKind(ip)) throw new Error('Only addresses on your own networks can be used.');
 	const old = replacing === null ? -1 : list.findIndex((a) => a.address === replacing);

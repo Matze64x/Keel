@@ -23,7 +23,7 @@
  */
 import { log } from '../log';
 import { keelLink, KeelUnavailableError, type KeelMode, type KeelTransport } from '../desktop/keel-link';
-import type { AddressKind } from './addresses';
+import { typedIp, type AddressKind } from './addresses';
 import type { SyncStartup } from './phone-sync.svelte';
 import { backupPathProblem } from '../desktop/paths';
 import { errorMessage } from '../ui/errors';
@@ -716,7 +716,7 @@ export class DesktopSync<D extends object, S> {
 
 	/** The user's address of a paired PC, by its IP: a new one, or in place of `replacing` */
 	async putPcAddress(peerId: string, ip: string, replacing: string | null = null): Promise<void> {
-		await this.#call('sync_pc_address_put', { peerId, ip, replacing });
+		await this.#call('sync_pc_address_put', { peerId, ip: typedIp(ip), replacing });
 		await this.refreshPcs();
 	}
 

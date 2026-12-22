@@ -6,7 +6,7 @@
  * user removed or kept) reaches the other apps, also on other PCs, without them ever connecting.
  * Only apps Keel can change now (closed, or synced by Keel); a running app learns it from the others.
  */
-import { addressKind, readKnown, readReach, type Reach } from 'keel/sync';
+import { addressKind, readKnown, readReach, typedIp, type Reach } from 'keel/sync';
 import type { InstalledApp } from './apps';
 import { copyKey, type DeviceAddresses, type DeviceStore } from './store.svelte';
 
@@ -150,7 +150,7 @@ export function editedAddresses(entry: DeviceAddresses | undefined, rows: readon
 
 /** The list with the user's address `ip` added last, kept (throws what's wrong, for the user) */
 export function addAddress(rows: readonly AddressRow[], ip: string): AddressRow[] {
-	const trimmed = ip.trim();
+	const trimmed = typedIp(ip);
 	if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(trimmed)) throw new Error('That isn’t an IP address.');
 	if (!addressKind(trimmed)) throw new Error('Only addresses on your own networks can be used.');
 	if (rows.some((r) => r.ip === trimmed)) throw new Error('That address is in the list already.');

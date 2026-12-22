@@ -9,7 +9,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { errorMessage } from '../ui/errors';
 	import Segmented from '../ui/Segmented.svelte';
-	import { priorityOf, splitAddress } from './addresses';
+	import { priorityOf, splitAddress, typedIp } from './addresses';
 	import { DesktopSync, type PairingQr } from './desktop-sync.svelte';
 	import { parsePairingCode } from './pairing-code';
 	import { addressesOf, type PhoneSync, type SyncStartup } from './phone-sync.svelte';
@@ -245,9 +245,18 @@
 		});
 	}
 
+	/** Shows a typed `,` as `.` (a phone's number keyboard may have no `.`), keeping the caret */
+	function dots(e: Event & { currentTarget: HTMLInputElement }) {
+		const input = e.currentTarget;
+		if (!input.value.includes(',')) return;
+		const caret = input.selectionStart;
+		input.value = input.value.replaceAll(',', '.');
+		input.setSelectionRange(caret, caret);
+	}
+
 	/** A new IP for an address, or a new address (`replacing` null) */
 	function putAddress(pcId: string, ip: string, replacing: string | null) {
-		if (replacing !== null && ip.trim() === ipOf(replacing)) return;
+		if (replacing !== null && typedIp(ip) === ipOf(replacing)) return;
 		void act(async () => {
 			if (desktop) await desktop.putPcAddress(pcId, ip, replacing);
 			else await phone!.putAddress(pcId, ip, replacing);
@@ -337,6 +346,7 @@
 								aria-label="Address {i + 1}"
 								value={ipOf(row.address)}
 								disabled={!canChange}
+								oninput={dots}
 								onchange={(e) => putAddress(pcId, e.currentTarget.value, row.address)}
 							/>
 							<span class="muted small">{noteOf(row, rows, connectedAddress)}</span>
@@ -365,7 +375,10 @@
 					putAddress(pcId, adding, null);
 				}}
 			>
-				<input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="New address" placeholder="IP address" disabled={!canChange} bind:value={adding} />
+				<input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="New address" placeholder="IP address" disabled={!canChange} bind:value={adding} oninput={(e) => {
+					dots(e);
+					adding = e.currentTarget.value;
+				}} />
 				<button type="submit" disabled={!canChange || !adding.trim()}>Add</button>
 			</form>
 		{/if}

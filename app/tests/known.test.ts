@@ -70,6 +70,7 @@ describe('the PCs’ addresses as Keel’s data', () => {
 		]);
 		expect(() => addAddress(rows, '8.8.8.8')).toThrow('own networks');
 		expect(() => addAddress(rows, '100.64.0.7')).toThrow('already');
+		expect(() => addAddress(rows, '100,64,0,7')).toThrow('already');
 		s.learnAddresses('laptop', editedAddresses(s.data.addresses['laptop'], addAddress(rows, '10.0.0.3'), null, NOW * 1000 + 5));
 		// (added again by hand after its removal: listed, kept, not seen since)
 		expect(addressRows(s.data.addresses['laptop']).at(-1)).toEqual({ ip: '10.0.0.3', seen: 0, pinned: true });

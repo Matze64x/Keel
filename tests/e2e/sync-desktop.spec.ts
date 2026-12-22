@@ -633,10 +633,14 @@ test('a PC’s details: its addresses in the order they’re tried, moved, chang
 	await expect(details).toContainText('It also has 10.9.9.9, but all 8 are kept');
 	await details.getByRole('button', { name: 'Move 100.64.0.9 up' }).click();
 	await expect.poll(async () => (await fake(page)).calls).toContain(`order ${LAPTOP_ID} 100.64.0.9:47680 192.168.1.30:47680`);
-	await details.getByLabel('Address 1').fill('192.168.1.31');
+	// (a phone's number keyboard may have only `,` for `.`)
+	await details.getByLabel('Address 1').clear();
+	await details.getByLabel('Address 1').pressSequentially('192,168,1,31');
+	await expect(details.getByLabel('Address 1')).toHaveValue('192.168.1.31');
 	await details.getByLabel('Address 1').press('Enter');
 	await expect.poll(async () => (await fake(page)).calls).toContain(`put address ${LAPTOP_ID} 192.168.1.31 192.168.1.30:47680`);
-	await details.getByLabel('New address').fill('10.0.0.5');
+	await details.getByLabel('New address').pressSequentially('10,0,0,5');
+	await expect(details.getByLabel('New address')).toHaveValue('10.0.0.5');
 	await details.getByRole('button', { name: 'Add' }).click();
 	await expect.poll(async () => (await fake(page)).calls).toContain(`put address ${LAPTOP_ID} 10.0.0.5 null`);
 	await addresses.nth(0).getByLabel('Keep').check();

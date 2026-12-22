@@ -1078,6 +1078,10 @@ the rest is this list, which each app follows.
 - **Empty screens**: `EmptyState`: what's missing plus the button that adds the first one.
 - **Theme**: Automatic (default) / Light / Dark per device; colors by role as above.
 - **Notices**: keel's `Notices` at the bottom; errors in a dialog as red text (`role="alert"`) in it.
+- **Phone keyboard**: a number keyboard (`inputmode="decimal"`) may offer only the locale's
+  decimal separator, e.g. a `,` and no `.`: a field with it reads `,` and `.` alike (amounts,
+  IP addresses), and a date field takes `,` as a separator too. A field that needs other keys
+  (letters, `-`) gets a keyboard with them.
 - **Desktop keyboard**: "?" lists them; at least Mod+, (Settings), Mod+Z / Mod+Shift+Z / Mod+Y,
   Mod+O (Import), Mod+S (Export), `n` (new), `g <letter>` (tabs), Escape (back). (Cogito: the
   app-wide ones; its games are played with the mouse.)
