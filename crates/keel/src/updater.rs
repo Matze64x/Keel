@@ -136,21 +136,7 @@ pub fn mode_of(copy: Installation<'_>) -> Mode {
     if !is_release_version(copy.version) {
         return Mode::Other;
     }
-    let Some(exe) = copy.exe else { return Mode::Other };
-    let Some(dir) = exe.parent() else { return Mode::Other };
-    let installed = match copy.os {
-        Os::Linux => {
-            exe.file_name().is_some_and(|name| name == copy.binary)
-                && copy.home.is_some_and(|home| {
-                    let bin = home.join(".local").join("bin");
-                    // (the program's path is the canonical one: ~/.local/bin may be a link)
-                    dir == bin || bin.canonicalize().is_ok_and(|bin| dir == bin)
-                })
-        }
-        Os::Windows => dir.join("uninstall.exe").is_file(),
-        Os::Other => false,
-    };
-    if installed { Mode::Installed } else { Mode::Other }
+    if crate::uninstall::installed_in(&copy).is_some() { Mode::Installed } else { Mode::Other }
 }
 
 /// The entry of `latest.json` this platform's copies update from: `linux-x86_64-installer` (the
@@ -164,15 +150,15 @@ pub fn target(os: Os, arch: &str) -> Option<String> {
     }
 }
 
-/// This copy's mode.
-pub fn mode<R: Runtime>(app: &AppHandle<R>) -> Mode {
+/// `f` of this copy
+pub(crate) fn with_installation<R: Runtime, T>(app: &AppHandle<R>, f: impl FnOnce(&Installation<'_>) -> T) -> T {
     let exe = tauri::utils::platform::current_exe().ok();
     let home = app.path().home_dir().ok();
     let version = app.package_info().version.to_string();
     // (the program's name: tauri.conf.json's mainBinaryName where the crate is named otherwise,
     // e.g. Keel's desktop app, crate keel-app, program keel)
     let binary = app.config().main_binary_name.clone().unwrap_or_else(|| app.package_info().crate_name.to_string());
-    let copy = Installation {
+    f(&Installation {
         os: Os::CURRENT,
         arch: std::env::consts::ARCH,
         exe: exe.as_deref(),
@@ -181,14 +167,18 @@ pub fn mode<R: Runtime>(app: &AppHandle<R>) -> Mode {
         portable: app.try_state::<DataDir>().is_some_and(|dir| dir.portable),
         home: home.as_deref(),
         debug: cfg!(debug_assertions),
-    };
+    })
+}
+
+/// This copy's mode.
+pub fn mode<R: Runtime>(app: &AppHandle<R>) -> Mode {
     // (an AppImage would be replaced by Tauri's own step; none is built, so it's not installed here)
     #[cfg(target_os = "linux")]
     let appimage = app.env().appimage.is_some();
     // (Tauri knows AppImages only on Linux)
     #[cfg(not(target_os = "linux"))]
     let appimage = false;
-    match mode_of(copy) {
+    match with_installation(app, |copy| mode_of(*copy)) {
         Mode::Installed if appimage => Mode::Other,
         mode => mode,
     }
@@ -273,6 +263,7 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     if app.try_state::<UpdaterState>().is_none() {
         app.manage(UpdaterState::default());
     }
+    app.manage(crate::uninstall::UninstallState::default());
     let state = app.state::<UpdaterState>();
     match config_problem(app.config().plugins.0.get("updater"), !cfg!(debug_assertions)) {
         Some(problem) => {
@@ -296,6 +287,10 @@ pub struct Status {
     pub version: String,
     /// Why updates are off (tauri.conf.json's plugins.updater), if they are
     pub problem: Option<String>,
+    /// The app's name
+    pub name: String,
+    /// It can uninstall itself ([`crate::uninstall`])
+    pub uninstalls: bool,
 }
 
 /// A newer version, as `latest.json` announces it.
@@ -337,7 +332,13 @@ fn page_of<R: Runtime>(app: &AppHandle<R>, update: &Update) -> Option<String> {
 
 pub fn status<R: Runtime>(app: &AppHandle<R>) -> Status {
     let problem = app.try_state::<UpdaterState>().and_then(|state| state.problem.get().cloned());
-    Status { mode: mode(app), version: app.package_info().version.to_string(), problem }
+    Status {
+        mode: mode(app),
+        version: app.package_info().version.to_string(),
+        problem,
+        name: app.package_info().name.clone(),
+        uninstalls: with_installation(app, crate::uninstall::can_uninstall),
+    }
 }
 
 /// Asks the release's `latest.json` whether a newer version is out.
@@ -985,6 +986,10 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
     tauri::plugin::Builder::new("keel-updater")
         .on_event(|app, event| {
             if let RunEvent::Exit = event {
+                // (being uninstalled: an update would install it again)
+                if crate::uninstall::under_way(app) {
+                    return crate::uninstall::at_exit(app);
+                }
                 let wanted = app.try_state::<UpdaterState>().is_some_and(|state| state.lock().on_exit);
                 if wanted && let Some((update, package)) = take_downloaded(app) {
                     // (install_package logs how it went)

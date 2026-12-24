@@ -1,7 +1,8 @@
 <!--
 	Settings → App, the same in every app: the version, the update controls (Check for updates /
 	Update / Download, and the Updates choice where the app updates itself), Copy log, the
-	open-source licenses, and the log to read (collapsed). SettingsDialog shows it as its last section; on its own, the app writes the heading.
+	open-source licenses, the log to read (collapsed), and in an installed desktop app Uninstall… (asked
+	first, with or without its data). SettingsDialog shows it as its last section; on its own, the app writes the heading.
 
 	`updates`: the app's Updates (keel/updates); the log is keel/log's.
 -->
@@ -9,6 +10,8 @@
 	import { log } from '../log';
 	import OpenSourceLicenses from '../ui/OpenSourceLicenses.svelte';
 	import LogView from './LogView.svelte';
+	import { errorMessage } from '../ui/errors';
+	import Modal from '../ui/Modal.svelte';
 	import Segmented from '../ui/Segmented.svelte';
 	import { notices } from '../ui/notice-list.svelte';
 	import { APP_VERSION, type Updates } from '../updates/updates.svelte';
@@ -19,6 +22,31 @@
 	async function copyLog() {
 		if (await log.copy()) notices.info('Log copied. Paste it into a message.');
 		else notices.error('Can’t copy the log here.');
+	}
+
+	let asking = $state(false);
+	let deleteData = $state(true);
+	let uninstalling = $state(false);
+	let failure = $state<string | null>(null);
+
+	function ask() {
+		deleteData = true;
+		failure = null;
+		asking = true;
+	}
+
+	async function uninstall() {
+		uninstalling = true;
+		failure = null;
+		try {
+			// (the app exits: it stays "Uninstalling…" until then)
+			await updates.uninstall(deleteData);
+		} catch (e) {
+			failure = errorMessage(e);
+			uninstalling = false;
+			// (closed meanwhile: shown again, with what failed)
+			asking = true;
+		}
 	}
 </script>
 
@@ -63,7 +91,24 @@
 		</div>
 		<LogView />
 	</div>
+	{#if updates.uninstalls !== null}
+		<div class="card">
+			<button type="button" class="danger" disabled={updates.updating || uninstalling} onclick={ask}>Uninstall…</button>
+		</div>
+	{/if}
 </div>
+
+{#if asking}
+	<Modal title="Uninstall {updates.uninstalls}?" compact onclose={() => (asking = false)}>
+		<label class="data"><input type="checkbox" bind:checked={deleteData} disabled={uninstalling} /> Also delete its data on this PC</label>
+		{#if deleteData}<p class="muted small">Other devices and backup files keep theirs.</p>{/if}
+		{#if failure}<p class="error" role="alert">{failure}</p>{/if}
+		<div class="buttons">
+			<button type="button" disabled={uninstalling} onclick={() => (asking = false)}>Cancel</button>
+			<button type="button" class="primary danger" disabled={uninstalling} onclick={() => void uninstall()}>{uninstalling ? 'Uninstalling…' : 'Uninstall'}</button>
+		</div>
+	</Modal>
+{/if}
 
 <style>
 	.app-section {
@@ -82,7 +127,7 @@
 		border-radius: 0.75rem;
 	}
 	/* (the log, when opened, takes the card's width) */
-	.card > :global(:last-child) {
+	.card > :global(:last-child:not(button)) {
 		align-self: stretch;
 	}
 	p {
@@ -99,6 +144,18 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.5rem 0.75rem;
+	}
+	.data {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		min-height: var(--tap, 2.5rem);
+	}
+	.buttons {
+		display: flex;
+		justify-content: flex-end;
+		gap: 0.5rem;
+		margin-top: 1rem;
 	}
 	.choice {
 		display: flex;

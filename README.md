@@ -953,7 +953,8 @@ key). Installed copies update themselves from this repository's releases.
   Takes anything shaped like `DataWorkspace` (keel/workspace's `Workspace` is).
 - `<AppSection updates>`: Settings → App: the version, the update controls (Check for updates /
   Update / Download with their status, the Updates choice Automatic / Manual with "On this device
-  only.", none in a portable copy), Copy log (with its notice) and `OpenSourceLicenses`.
+  only.", none in a portable copy), Copy log (with its notice) and `OpenSourceLicenses`; in a desktop
+  copy its installer put there also "Uninstall…" (see `keel::uninstall` below).
   `updates.automatic` reads the app's setting.
 
 #### `KeelSettings`: the settings Keel's desktop app changes
@@ -1196,6 +1197,24 @@ Windows ends it with the session and the next start finds the update again. Inst
 ends the process on Windows (Tauri's updater exits for the installer): Keel's handler runs after
 the plugins the app registers on the builder, but an app's own `RunEvent::Exit` handler (in
 `App::run`) doesn't run then.
+
+### Uninstalling (`keel::uninstall`)
+
+With the feature `updater`, Settings → App (`AppSection`) has "Uninstall…" in a copy its installer put
+there (`updates.uninstalls`; also one built locally), not in a portable one. It asks first, with "Also
+delete its data on this PC" (on), then:
+
+- Linux: removes the program, `applications/<binary>.desktop` and the 32, 128 and 256 px
+  `hicolor` icons `<binary>.png`: what the app's `linux-installer-stub.sh` writes. An installer that
+  writes more must tell Keel: `keel::uninstall` has the list.
+- Windows: starts the installer's `uninstall.exe` quietly as the app exits.
+- The data: the system's folders named by the app's identifier (data, config, cache, the webview's),
+  as the app exits, and once more right after by a small process of its own (the webview's processes end a
+  moment later). Backups and exports are never touched.
+
+The app's `keel-update.json` goes in any case, so Keel's desktop app doesn't update (install) it
+again. An app that other apps depend on or that set up more (e.g. starting at login) has
+`app.manage(keel::uninstall::UninstallHooks { refuse, exit })`.
 
 ### One-time setup (per app)
 

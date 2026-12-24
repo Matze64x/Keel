@@ -535,8 +535,13 @@ async fn install_update(app: &AppHandle, identifier: &str, known: &'static keel:
     // (kept until it's installed: a failed try can be made again)
     let update = app.state::<AppUpdates>().found.lock().unwrap().get(identifier).cloned().ok_or("No update to install: check first.")?;
     let version = update.version.clone();
+    // (uninstalled since the check, its data kept: never installed again by an update)
+    let info = || -> Result<keel::updater::UpdateInfo, String> {
+        let info = keel::updater::read_update_info(dir)?.ok_or_else(|| format!("{} isn’t installed any more.", known.name))?;
+        keel::updater::app_update_problem(&info).map_or(Ok(info), Err)
+    };
     // (it may have updated itself meanwhile, when it exited)
-    let installed = keel::updater::read_update_info(dir)?.map(|info| info.version).unwrap_or_default();
+    let installed = info()?.version;
     if !keel::updater::is_newer(&version, &installed) {
         app.state::<AppUpdates>().found.lock().unwrap().remove(identifier);
         return Ok(installed);
@@ -567,6 +572,7 @@ async fn install_update(app: &AppHandle, identifier: &str, known: &'static keel:
     if app_starting(app, identifier, dir) || (_locked.is_none() && !served()) {
         return Err(running());
     }
+    info()?;
     let cache = app.path().app_cache_dir().map_err(|e| format!("Can't find Keel's cache folder: {e}"))?;
     log::info!("updating {} to {version}", known.name);
     keel::updater::install_app(&update, package, dir, &cache).await?;
@@ -1089,6 +1095,20 @@ fn route_link(app: &AppHandle, e: keel::sync::local::LinkEvent) {
         // (Keel's window syncs the connections there are now in the app's place again)
         let _ = app.emit("keel-net-detached", serde_json::json!({ "identifier": e.identifier, "connections": net.net.connections() }));
     }
+    // (it closed because it was uninstalled with its data: Keel's networking for it, saving its
+    // state, would bring its folder back)
+    if e.event == "closed"
+        && !newer
+        && let Ok(root) = data_root(app)
+        && !root.join(&e.identifier).join(keel::desktop::lock::LOCK_FILE).exists()
+    {
+        // (the map let go of before it stops)
+        let net = app.state::<Nets>().0.lock().unwrap().remove(&e.identifier);
+        if let Some(net) = net {
+            log::info!("{}: its data is gone, no longer syncing for it", e.identifier);
+            net.net.stop();
+        }
+    }
     let _ = app.emit("keel-link", e);
 }
 
@@ -1375,23 +1395,48 @@ fn ensure_tray(app: &AppHandle) -> Result<(), String> {
 /// How long Keel's window may take to save before Keel quits anyway
 const QUIT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Quit (from the tray): Keel's window saves what's due first (`keel-quit`, then `keel_quit`)
-fn quit_keel(app: &AppHandle) {
-    // (an app whose window is Keel's client keeps its data through Keel: it couldn't save any more)
+/// Why Keel can't quit now: an app whose window is Keel's client keeps its data through Keel, it
+/// couldn't save any more
+fn depended_on(app: &AppHandle) -> Option<String> {
     let state = app.state::<Clients>();
     let mut clients: Vec<&str> = {
         let set = state.0.lock().unwrap();
         keel::known::APPS.iter().filter(|k| set.contains(k.identifier)).map(|k| k.name).collect()
     };
-    if !clients.is_empty() {
-        clients.sort_unstable();
+    clients.sort_unstable();
+    (!clients.is_empty()).then(|| format!("Close {} first: Keel keeps its data while it’s open.", clients.join(", ")))
+}
+
+/// Keel is being uninstalled: it no longer starts with the PC, the apps it synced for sync themselves
+/// again (they'd wait for Keel at their start otherwise), and it quits
+fn exit_uninstalled(app: &AppHandle) {
+    use tauri_plugin_autostart::ManagerExt;
+    let _ = app.autolaunch().disable();
+    if let Ok(root) = data_root(app) {
+        for known in keel::known::APPS {
+            let dir = root.join(known.identifier);
+            if settings_view(&dir).is_some_and(|s| s.keel_syncs)
+                && let Err(e) = manager::set_keel_syncs(known, &dir, false)
+            {
+                log::warn!("{}: can't hand its sync back: {e}", known.name);
+            }
+        }
+    }
+    save_and_quit(app);
+}
+
+/// Quit (from the tray)
+fn quit_keel(app: &AppHandle) {
+    if let Some(why) = depended_on(app) {
         use tauri_plugin_dialog::DialogExt;
-        app.dialog()
-            .message(format!("Close {} first: Keel keeps its data while it’s open.", clients.join(", ")))
-            .title("Keel")
-            .show(|_| {});
+        app.dialog().message(why).title("Keel").show(|_| {});
         return;
     }
+    save_and_quit(app);
+}
+
+/// Keel's window saves what's due first (`keel-quit`, then `keel_quit`)
+fn save_and_quit(app: &AppHandle) {
     if app.emit("keel-quit", ()).is_err() {
         app.exit(0);
         return;
@@ -1475,6 +1520,7 @@ pub fn run() {
     keel::desktop::builder(&KEEL)
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![keel::desktop::BACKGROUND_ARG])))
         .manage(Tray::default())
+        .manage(keel::uninstall::UninstallHooks { refuse: depended_on, exit: exit_uninstalled })
         .setup(|app| {
             keel::desktop::setup(app, &KEEL)?;
             let handle = app.handle().clone();

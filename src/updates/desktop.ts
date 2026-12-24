@@ -19,6 +19,10 @@ export interface DesktopStatus {
 	readonly version: string;
 	/** Why updates are off (tauri.conf.json's plugins.updater isn't sound), if they are */
 	readonly problem: string | null;
+	/** The app's name */
+	readonly name: string;
+	/** It can uninstall itself (its installer put it there) */
+	readonly uninstalls: boolean;
 }
 
 /** A newer version, as the release's latest.json announces it */
@@ -51,4 +55,6 @@ export const download = (): Promise<void> => invoke('updater_download');
 /** Installs the update and restarts the app into it, `hidden`: in the background (doesn't come back when it works) */
 export const install = (hidden = false): Promise<void> => invoke('updater_install', hidden ? { hidden } : {});
 export const installOnExit = (enabled: boolean): Promise<void> => invoke('updater_install_on_exit', { enabled });
+/** Uninstalls the app (`deleteData`: with its data on this PC) and exits it */
+export const uninstall = (deleteData: boolean): Promise<void> => invoke('updater_uninstall', { deleteData });
 export const openPage = (): Promise<void> => invoke('updater_open_page');

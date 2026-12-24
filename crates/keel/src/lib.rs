@@ -11,6 +11,9 @@ pub mod desktop;
 pub mod sync;
 #[cfg(feature = "updater")]
 pub mod updater;
+/// Uninstalling the app from within
+#[cfg(feature = "updater")]
+pub mod uninstall;
 /// For Keel's own desktop app: the installed apps and their sync state
 #[cfg(feature = "manager")]
 pub mod manager;
@@ -124,6 +127,7 @@ macro_rules! __updater_commands {
             $crate::updater::updater_install,
             $crate::updater::updater_install_on_exit,
             $crate::updater::updater_open_page,
+            $crate::uninstall::updater_uninstall,
             $($command),*
         ]
     };

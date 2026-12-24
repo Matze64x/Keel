@@ -154,6 +154,8 @@ export class Updates {
 	 * rather than "Update")
 	 */
 	manual = $state(false);
+	/** Desktop: the app's name, if it can uninstall itself (its installer put it there; not a portable copy), else null */
+	uninstalls = $state<string | null>(null);
 
 	readonly #options: UpdatesOptions;
 	#registration: ServiceWorkerRegistration | undefined;
@@ -240,6 +242,7 @@ export class Updates {
 		const desktop = await import('./desktop');
 		const status = await desktop.status();
 		log.info('updates', status ? `Desktop app ${APP_VERSION}, updates: ${status.mode}` : 'Desktop app without updates');
+		if (status?.uninstalls) this.uninstalls = status.name;
 		if (!status || status.mode === 'development' || status.mode === 'unsupported') return () => {};
 		this.#desktop = desktop;
 		this.release = status.version;
@@ -452,6 +455,24 @@ export class Updates {
 			this.busy = false;
 			this.updating = false;
 		}
+	}
+
+	/**
+	 * Desktop: uninstalls the app and exits it; `deleteData`: with its data on this PC. Its changes
+	 * are saved first (the backup file stays). Comes back only if it fails (throws what's wrong, for the user).
+	 */
+	async uninstall(deleteData: boolean): Promise<void> {
+		log.info('updates', `Uninstalling${deleteData ? ' with the data' : ''}`);
+		const desktop = await import('./desktop');
+		try {
+			await within(this.#settled(), SETTLE_TIMEOUT_MS, 'The app’s changes aren’t saved yet. Try again in a moment.');
+		} catch (e) {
+			// (data to delete anyway, e.g. unreadable, doesn't keep the app installed)
+			if (!deleteData) throw e;
+			log.warn('updates', `Uninstalling without saving: ${errorText(e)}`);
+		}
+		await log.flushWithin(LOG_FLUSH_MS);
+		await desktop.uninstall(deleteData);
 	}
 
 	/** The update setting (the app's, read through `isAutomatic`): new versions automatically, or after "Update" */

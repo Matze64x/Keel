@@ -10,6 +10,8 @@ interface Fake {
 	mode: 'installed' | 'portable' | 'other' | 'development' | 'unsupported';
 	/** Why updates are off (status) */
 	problem?: string | null;
+	/** It can uninstall itself (status) */
+	uninstalls?: boolean;
 	/** What `updater_check` finds (null: up to date) */
 	found: { version: string; display: string | null; notes: string | null; date: string | null; page: string | null } | null;
 	/** What fails, by command name, with the Rust side's message */
@@ -24,13 +26,15 @@ async function installFakeTauri(page: Page, fake: Omit<Fake, 'calls' | 'failures
 	await page.addInitScript((initial) => {
 		const fake: Fake = { ...initial, failures: initial.failures ?? {}, calls: [] };
 		const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
-			updater_status: () => ({ mode: fake.mode, version: '2026.1130.7', problem: fake.problem ?? null }),
+			updater_status: () => ({ mode: fake.mode, version: '2026.1130.7', problem: fake.problem ?? null, name: 'Demo', uninstalls: fake.uninstalls ?? false }),
 			updater_check: () => fake.found,
 			updater_download: () => undefined,
 			// (the real one restarts the app: never answers)
 			updater_install: () => new Promise(() => undefined),
 			updater_install_on_exit: () => undefined,
 			updater_open_page: () => undefined,
+			// (the real one exits the app: never answers)
+			updater_uninstall: () => new Promise(() => undefined),
 		};
 		addEventListener('keel-demo-settled', () => fake.calls.push('settled'));
 		Object.assign(window, {
@@ -38,7 +42,7 @@ async function installFakeTauri(page: Page, fake: Omit<Fake, 'calls' | 'failures
 			__TAURI_INTERNALS__: {
 				metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } },
 				invoke: async (cmd: string, args: Record<string, unknown>) => {
-					fake.calls.push(cmd === 'updater_install_on_exit' ? `${cmd}(${String(args['enabled'])})` : cmd === 'updater_install' && args['hidden'] ? `${cmd}(hidden)` : cmd);
+					fake.calls.push(cmd === 'updater_install_on_exit' ? `${cmd}(${String(args['enabled'])})` : cmd === 'updater_uninstall' ? `${cmd}(${String(args['deleteData'])})` : cmd === 'updater_install' && args['hidden'] ? `${cmd}(hidden)` : cmd);
 					const failure = fake.failures[cmd];
 					if (failure) throw failure;
 					const command = commands[cmd];
@@ -217,4 +221,46 @@ test('a tauri.conf.json without a sound plugins.updater: shown, nothing checked'
 	await expect(page.getByRole('alert')).toHaveText(problem);
 	await page.waitForTimeout(500);
 	expect(await calls(page)).toEqual(['updater_status']);
+});
+
+test('Uninstall… asks first, saves, and deletes the data unless told to keep it', async ({ page }) => {
+	await installFakeTauri(page, { mode: 'installed', found: null, uninstalls: true, failures: { updater_uninstall: 'Can’t remove /home/me/.local/bin/demo: denied' } });
+	await open(page, false);
+	const ask = page.getByRole('button', { name: 'Uninstall…' });
+	const dialog = page.getByRole('dialog', { name: 'Uninstall Demo?' });
+	const uninstalls = async () => (await calls(page)).filter((c) => c === 'settled' || c.startsWith('updater_uninstall'));
+	await ask.click();
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await expect(dialog).toHaveCount(0);
+	expect(await uninstalls()).toEqual([]);
+	// a failure is shown, and the app goes on
+	await ask.click();
+	await expect(dialog.getByText('Other devices and backup files keep theirs.')).toBeVisible();
+	await dialog.getByRole('button', { name: 'Uninstall', exact: true }).click();
+	await expect(dialog.getByRole('alert')).toContainText('Can’t remove');
+	// (saved also then: the backup file stays)
+	expect(await uninstalls()).toEqual(['settled', 'updater_uninstall(true)']);
+	await setFake(page, { failures: {} });
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await ask.click();
+	await dialog.getByLabel('Also delete its data on this PC').uncheck();
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	// (each time anew: the data goes unless it's unchecked)
+	await ask.click();
+	await expect(dialog.getByLabel('Also delete its data on this PC')).toBeChecked();
+	await dialog.getByLabel('Also delete its data on this PC').uncheck();
+	await dialog.getByRole('button', { name: 'Uninstall', exact: true }).click();
+	await expect(dialog.getByRole('button', { name: 'Uninstalling…' })).toBeDisabled();
+	await expect.poll(uninstalls).toEqual(['settled', 'updater_uninstall(true)', 'settled', 'updater_uninstall(false)']);
+	// (closed meanwhile: not a second time)
+	await page.keyboard.press('Escape');
+	await expect(dialog).toHaveCount(0);
+	await expect(ask).toBeDisabled();
+});
+
+test('a copy its installer didn’t put there has no Uninstall…', async ({ page }) => {
+	await installFakeTauri(page, { mode: 'portable', found: null });
+	await open(page, false);
+	await expect(page.getByRole('button', { name: 'Check for updates' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Uninstall…' })).toHaveCount(0);
 });
